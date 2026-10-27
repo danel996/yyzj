@@ -1,15 +1,17 @@
 <template>
-  <ModulePanel title="工作面围岩压力反演（3D）" :sub="subText">
+  <ModulePanel :sub="subText">
+    <template #title>
+      {{ titleBase }} - <span class="mode-badge" :class="`mode-${mode}`">{{ modeText }}</span>
+    </template>
     <template #stats>
-      <StatBox label="最大反演压力" :value="`${fmt(stats.max, 1)} MPa`" :level="stats.maxLevel" />
-      <StatBox label="平均反演压力" :value="`${fmt(stats.avg, 1)} MPa`" />
+      <StatBox :label="statsLabel.max" :value="`${fmt(stats.max, 1)} MPa`" :level="stats.maxLevel" />
+      <StatBox :label="statsLabel.avg" :value="`${fmt(stats.avg, 1)} MPa`" />
       <StatBox label="超预警区占比" :value="`${stats.overShare.toFixed(1)}%`" :level="stats.shareLevel" />
     </template>
 
     <div class="chart-wrap">
       <div ref="chartEl" class="module-chart"></div>
-      <div v-if="!store.reading" class="chart-empty">等待服务端数据…</div>
-      <div v-else-if="!model.points.length" class="chart-empty">本刀无有效支架压力</div>
+      <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
     </div>
   </ModulePanel>
 </template>
@@ -22,80 +24,52 @@ import { useECharts } from '@/composables/useECharts';
 import { HYDRAULIC } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
+import type { CutValues, SurfaceCut } from '@/api/types';
 
 /**
- * 工作面围岩压力 3D 反演。
+ * 工作面围岩压力 3D 颜色映射图（参照 Origin 的 3d_color_map）。
  *
- * 数据只来自服务端推送的当前刀 172 个支架压力，不生成随机点：
- * 支架沿工作面长度方向等距分布，压力向宽度和深度方向做固定衰减，形成三维压力场。
- * 无效读数（移架/未初撑、超量程）不参与反演。
+ * 坐标：x=工作面距离（最近 N 刀的推进距离）、y=工作面宽度（172 个支架）、z=顶板压力。
+ * 实测/预测分别取服务端 /api/v1/surface 返回的 values / predicted，绘制成
+ * 连续 surface 曲面；颜色按压力值映射，黑色网格线，右侧色标。
  */
-const FACE_LENGTH = 1000;
-const FACE_WIDTH = 300;
-const SEAM_THICKNESS = 30;
-/** 每个支架生成的采样点数；越密越像体积云，但会拖慢 3D 渲染 */
-const POINTS_PER_SUPPORT = 16;
+const props = defineProps<{ mode: 'actual' | 'prediction' }>();
 
+const FACE_WIDTH = 300;
 const store = useScreenStore();
+const isActual = computed(() => props.mode === 'actual');
+const titleBase = '工作面围岩压力';
+const modeText = computed(() => (isActual.value ? '实测' : '预测'));
+const emptyText = computed(() => (isActual.value ? '等待实测曲面…' : '等待预测曲面…'));
+const statsLabel = computed(() =>
+  isActual.value ? { max: '最大实测压力', avg: '平均实测压力' } : { max: '最大预测压力', avg: '平均预测压力' }
+);
+
 const chartEl = ref<HTMLDivElement>();
 const chart = useECharts(chartEl);
 
-const axisStyle = { color: '#90caf9', fontSize: 8 };
+const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
-interface FieldPoint {
-  /** [工作面长度, 宽度, 深度, 反演压力] */
-  value: [number, number, number, number];
-  /** 用于区分正常区与超预警区，渲染时拆成两组 */
-  high: boolean;
+interface SurfaceRow extends SurfaceCut {
+  vals: CutValues;
 }
 
-/** 确定性伪随机：同一支架/采样点在不同刀之间位置不变，避免画面闪烁 */
-function noise(a: number, b: number, salt: number): number {
-  const value = Math.sin(a * 12.9898 + b * 78.233 + salt * 37.719) * 43758.5453;
-  return value - Math.floor(value);
-}
+const rows = computed<SurfaceRow[]>(() => {
+  const items = store.surface?.items ?? [];
+  return items
+    .map((item) => ({ ...item, vals: (isActual.value ? item.values : item.predicted) ?? [] }))
+    .filter((item) => item.vals.length > 0 && item.vals.some((value) => isValid(value)));
+});
+
+const nSupports = computed(() => store.surface?.n_supports || store.nSupports);
 
 const model = computed(() => {
-  const reading = store.reading;
-  const points: FieldPoint[] = [];
-  if (!reading) return { points, max: null as number | null, avg: null as number | null, overShare: 0, validSupports: 0 };
-
-  const supports = reading.values.length;
-  const spacing = FACE_LENGTH / supports;
-  let max = 0;
-  let sum = 0;
-  let over = 0;
-  let validSupports = 0;
-
-  reading.values.forEach((raw, index) => {
-    if (!isValidPressure(raw, HYDRAULIC.minValid, HYDRAULIC.maxValid)) return;
-    const pressure = raw as number;
-    validSupports += 1;
-    // 172 个支架沿 1000 m 工作面长度方向等距分布
-    const supportX = ((index + 0.5) / supports) * FACE_LENGTH;
-    for (let k = 0; k < POINTS_PER_SUPPORT; k += 1) {
-      // 首个采样点固定在工作面中部顶板，保证最大值等于该支架实测压力
-      const x = k === 0 ? supportX : Math.min(FACE_LENGTH, Math.max(0, supportX + (noise(index, k, 1) - 0.5) * spacing * 1.6));
-      const y = k === 0 ? FACE_WIDTH / 2 : noise(index, k, 2) * FACE_WIDTH;
-      const z = k === 0 ? 0 : noise(index, k, 3) * SEAM_THICKNESS;
-      // 工作面中部压力最高，向两侧煤壁略微衰减；压力由顶板向底板衰减
-      const lateral = 1 - 0.15 * (Math.abs(y - FACE_WIDTH / 2) / (FACE_WIDTH / 2));
-      const depth = 1 - 0.22 * (z / SEAM_THICKNESS);
-      const value = Number((pressure * lateral * depth).toFixed(2));
-      points.push({ value: [x, y, z, value], high: value >= store.warnMpa });
-      max = Math.max(max, value);
-      sum += value;
-      if (value >= store.warnMpa) over += 1;
-    }
-  });
-
-  return {
-    points,
-    max: points.length ? max : null,
-    avg: points.length ? sum / points.length : null,
-    overShare: points.length ? (over / points.length) * 100 : 0,
-    validSupports
-  };
+  const valid = rows.value.flatMap((row) => row.vals.filter((value): value is number => isValid(value)));
+  if (!valid.length) return { max: null as number | null, avg: null as number | null, overShare: 0, rowCount: rows.value.length };
+  const max = Math.max(...valid);
+  const avg = valid.reduce((sum, value) => sum + value, 0) / valid.length;
+  const over = valid.filter((value) => value >= store.warnMpa).length;
+  return { max, avg, overShare: (over / valid.length) * 100, rowCount: rows.value.length };
 });
 
 const stats = computed(() => {
@@ -109,75 +83,109 @@ const stats = computed(() => {
   };
 });
 
+const hasData = computed(() => rows.value.length > 0 && model.value.max !== null);
+
 const subText = computed(() => {
-  const reading = store.reading;
-  if (!reading) return '1000m×300m×30m / 等待数据';
-  return `1000m×300m×30m / 第 ${reading.cut_no} 刀 · ${model.value.validSupports}/${reading.values.length} 个支架压力插值`;
+  if (!rows.value.length) return `1000m×300m / ${emptyText.value}`;
+  const first = rows.value[0];
+  const last = rows.value[rows.value.length - 1];
+  return `最近 ${rows.value.length} 刀 / ${nSupports.value} 个支架 / ${isActual.value ? '实测' : '模型预测'} / 第 ${first.cut_no}–${last.cut_no} 刀`;
 });
 
+/** 同一刀内无效支架用最近有效值补齐，避免曲面出现空洞 */
+function fillValue(values: CutValues, index: number): number {
+  const raw = values[index];
+  if (isValid(raw)) return raw as number;
+  for (let offset = 1; offset < values.length; offset += 1) {
+    const left = values[index - offset];
+    const right = values[index + offset];
+    if (isValid(left)) return left as number;
+    if (isValid(right)) return right as number;
+  }
+  return 0;
+}
+
+/** ECharts surface 需要规则网格：dataShape=[刀数, 支架数]，数据按刀号外层、支架内层排列 */
+function surfaceData(): { data: [number, number, number][]; shape: [number, number]; xMax: number } {
+  const data: [number, number, number][] = [];
+  const list = rows.value;
+  const n = nSupports.value;
+  const firstX = list[0]?.distance_m ?? list[0]?.cut_no ?? 0;
+  let xMax = 1;
+  list.forEach((row) => {
+    const x = Math.max(0, (row.distance_m ?? row.cut_no) - firstX);
+    xMax = Math.max(xMax, x);
+    for (let i = 0; i < n; i += 1) {
+      const y = ((i + 0.5) / n) * FACE_WIDTH;
+      data.push([x, y, fillValue(row.vals, i)]);
+    }
+  });
+  return { data, shape: [list.length, n], xMax: Math.max(50, xMax) };
+}
+
 function buildOption() {
-  const normal = model.value.points.filter((point) => !point.high).map((point) => point.value);
-  const high = model.value.points.filter((point) => point.high).map((point) => point.value);
+  const { data, shape, xMax } = surfaceData();
+  const maxZ = Math.max(60, Math.ceil((model.value.max ?? 60) / 5) * 5);
   return {
     backgroundColor: 'transparent',
     tooltip: {
       formatter: (params: any) => {
-        const [x, y, z, value] = params.value as [number, number, number, number];
-        return `${params.seriesName}<br>工作面长度：${x.toFixed(0)} m<br>宽度：${y.toFixed(0)} m<br>深度：${z.toFixed(0)} m<br>反演压力：<b>${value.toFixed(1)} MPa</b>`;
+        const [x, y, z] = params.value as [number, number, number];
+        return `${params.seriesName}<br>工作面距离：${x.toFixed(0)} m<br>宽度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
       }
     },
     visualMap: {
       show: true,
-      min: 10,
-      max: 50,
-      dimension: 3,
-      seriesIndex: [0, 1],
-      left: 6,
-      top: 'center',
-      itemWidth: 12,
-      itemHeight: 70,
+      min: 0,
+      max: maxZ,
+      dimension: 2,
+      seriesIndex: 0,
+      right: 10,
+      top: 'middle',
+      itemWidth: 14,
+      itemHeight: 92,
+      text: [String(maxZ), '0'],
       textStyle: { color: '#90caf9', fontSize: 9 },
       inRange: {
-        color: ['#313695', '#4575b4', '#74add1', '#abd9e9', '#e0f3f8', '#ffffbf', '#fee090', '#fdae61', '#f46d43', '#d73027', '#a50026']
+        color: ['#2b0a6b', '#3b0f8f', '#2f37c8', '#1e88e5', '#00bcd4', '#43a047', '#c6e600', '#ffeb3b', '#ff9800', '#e53935', '#b71c1c']
       }
     },
     xAxis3D: {
       type: 'value',
-      name: '工作面长度(m)',
+      name: '工作面距离(m)',
       min: 0,
-      max: FACE_LENGTH,
+      max: xMax,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: { ...axisStyle, interval: 250 }
+      axisLabel: { color: '#90caf9', fontSize: 8 }
     },
     yAxis3D: {
       type: 'value',
-      name: '宽度(m)',
+      name: '工作面宽度(m)',
       min: 0,
       max: FACE_WIDTH,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: axisStyle
+      axisLabel: { color: '#90caf9', fontSize: 8 }
     },
     zAxis3D: {
       type: 'value',
-      name: '深度(m)',
+      name: '顶板压力(MPa)',
       min: 0,
-      max: SEAM_THICKNESS,
+      max: maxZ,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: axisStyle
+      axisLabel: { color: '#90caf9', fontSize: 8 }
     },
     grid3D: {
       boxWidth: 300,
-      boxHeight: 50,
+      boxHeight: 100,
       boxDepth: 90,
       viewControl: {
-        distance: 240,
+        distance: 235,
         alpha: 30,
-        beta: 42,
-        autoRotate: true,
-        autoRotateSpeed: 5,
+        beta: 40,
+        autoRotate: false,
         minDistance: 140,
         maxDistance: 480,
         panMouseButton: 'left',
@@ -186,31 +194,29 @@ function buildOption() {
       light: { main: { intensity: 1.2, shadow: true, shadowQuality: 'high' }, ambient: { intensity: 0.3 } },
       axisPointer: { lineStyle: { color: '#ff9100' } },
       axisLine: { lineStyle: { color: '#1e3a5a' } },
-      postEffect: { enable: true, bloom: { enable: true, bloomIntensity: 0.1 } }
+      postEffect: { enable: false }
     },
     series: [
       {
-        name: '正常压力',
-        type: 'scatter3D',
-        data: normal,
-        symbolSize: 4,
-        itemStyle: { opacity: 0.62 },
-        emphasis: { itemStyle: { color: '#ffeb3b' } }
-      },
-      {
-        name: '超预警压力',
-        type: 'scatter3D',
-        data: high,
-        symbolSize: 6,
-        itemStyle: { opacity: 0.95 },
-        emphasis: { itemStyle: { color: '#ffeb3b' } }
+        name: isActual.value ? '实测压力' : '预测压力',
+        type: 'surface',
+        coordinateSystem: 'cartesian3D',
+        data,
+        dataShape: shape,
+        shading: 'color',
+        wireframe: {
+          show: true,
+          lineStyle: { color: 'rgba(0,0,0,0.32)', width: 0.4 }
+        },
+        itemStyle: { opacity: 0.96 },
+        emphasis: { itemStyle: { opacity: 1 } }
       }
     ]
   };
 }
 
 function render() {
-  if (!store.reading || !model.value.points.length) {
+  if (!hasData.value) {
     chart.clear();
     return;
   }
@@ -219,7 +225,7 @@ function render() {
 }
 
 watch(
-  () => [store.reading, store.warnMpa, store.dangerMpa],
+  () => [store.surface, store.warnMpa, store.dangerMpa],
   () => render()
 );
 

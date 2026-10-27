@@ -42,6 +42,7 @@ def client(cfg, bootstrapped, sim_params):
 def test_status_and_predict(client, cfg):
     s = client.get("/api/v1/status").json()
     assert s["model"]["version"] == "v0001" and s["latest_cut"]["cut_no"] == 422
+    assert s["model"]["behind_cuts"] == 0 and s["model"]["age_hours"] is not None
     assert s["pending_count"] == 0 and s["pending_backlog"] is False
     assert s["pending_threshold"] == cfg.review.pending_block_alert
     assert s["settings"]["review_mode"] == "hybrid"
@@ -78,6 +79,7 @@ def test_ingest_ws_and_review(client):
         assert {"reading", "prediction", "evaluation"} <= types
     assert client.get("/api/v1/cuts/latest").json()["cut_no"] == 434
     assert client.get("/api/v1/predict/latest").json()["target_cut"] == 435
+    assert client.get("/api/v1/status").json()["model"]["behind_cuts"] == 12
 
     assert client.put("/api/v1/settings", json={"review_mode": "manual"}).json()["review_mode"] == "manual"
     assert client.put("/api/v1/settings", json={"warn_mpa": 50}).status_code == 422
@@ -93,6 +95,7 @@ def test_ingest_ws_and_review(client):
 
     d = client.get("/api/v1/review/cuts/435").json()
     assert d["prev_values"] and d["predicted_values"] and d["review_reason"] == "manual"
+    assert all({"rule", "count", "supports"} <= set(item) for item in d["issues_detail"])
     r = client.post("/api/v1/review/cuts/435/approve", json={"exclude_supports": [5, 6]}).json()
     assert r["status"] == "approved" and r["excluded"] == [5, 6]
     assert client.post("/api/v1/review/cuts/436/reject", json={"reason": ""}).status_code == 422
@@ -101,6 +104,22 @@ def test_ingest_ws_and_review(client):
     assert client.post("/api/v1/review/batch-approve", json={"all_pending": True}).json()["approved"] == 1
     assert client.get("/api/v1/status").json()["pending_count"] == 0
     client.put("/api/v1/settings", json={"review_mode": "hybrid"})
+
+
+def test_history_endpoints(client):
+    """历史数据：刀列表与单支架跨刀序列；详情复用 /review/cuts/{cut_no}。"""
+    cuts = client.get("/api/v1/history/cuts?limit=50").json()
+    assert cuts and cuts[0]["cut_no"] >= cuts[-1]["cut_no"]
+    assert "values" not in cuts[0]
+    support = client.get("/api/v1/history/supports/5?limit=50").json()
+    assert support["support"] == 5 and len(support["items"]) == len(cuts)
+    assert support["items"][0]["value"] is not None
+    assert client.get("/api/v1/history/supports/0").status_code == 422
+    detail = client.get(f"/api/v1/review/cuts/{cuts[0]['cut_no']}").json()
+    assert detail["values"] and len(detail["values"]) == 172
+    surface = client.get("/api/v1/surface?limit=20").json()
+    assert surface["n_supports"] == 172 and len(surface["items"]) <= 20
+    assert surface["items"][0]["values"] and len(surface["items"][0]["values"]) == 172
 
 
 def test_hybrid_auto_excludes_without_blocking(client):

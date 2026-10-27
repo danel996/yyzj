@@ -14,8 +14,11 @@ import time
 import traceback
 
 from yyzj.config import load_config
-from yyzj.storage.db import Db
+from yyzj.storage.db import APPROVED, Db
 from yyzj.trainer import core
+
+
+HEARTBEAT_SECONDS = 600
 
 
 def log(msg):
@@ -44,6 +47,7 @@ def daemon(cfg, db):
     log(f"训练器启动，本地库 {cfg.db_path}")
     if db.active_version(cfg.face.id) is None:
         core.bootstrap(cfg, db, log=log)
+    last_heartbeat = 0.0
     while True:
         try:
             settings = core.load_settings(cfg, db)
@@ -57,6 +61,17 @@ def daemon(cfg, db):
                 log(f"新增审核通过数据达到阈值，自动{'增量' if mode == 'finetune' else '全量'}训练")
                 run_request(cfg, db, mode, settings)
                 continue
+            now_ts = time.time()
+            if now_ts - last_heartbeat >= HEARTBEAT_SECONDS:
+                active = db.active_version(cfg.face.id)
+                if active:
+                    n_new = db.count_status(cfg.face.id, APPROVED, after_cut=active["train_to_cut"])
+                    n_pending = db.count_status(cfg.face.id, "pending")
+                    log(f"心跳：模型 {active['version']} 训练截止 {active['train_to_cut']}，"
+                        f"新增已通过 {n_new} 刀，待审 {n_pending} 刀")
+                else:
+                    log("心跳：没有 active 模型")
+                last_heartbeat = now_ts
         except Exception:
             traceback.print_exc()
         time.sleep(cfg.train.poll_seconds)

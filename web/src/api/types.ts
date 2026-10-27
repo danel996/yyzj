@@ -33,11 +33,13 @@ export interface CutSummary {
   reviewed_at: string | null;
   reason: string | null;
   excluded: number[];
-  /** 质检命中的规则名 */
+  /** 数据检查命中的规则名 */
   issues: string[];
-  /** 质检判定的异常支架号（从 1 开始） */
+  /** 结构化数据检查结果：规则、命中支架数、支架号 */
+  issues_detail?: { rule: string; count: number; supports: number[] }[];
+  /** 数据检查判定的异常支架号（从 1 开始） */
   bad_supports: number[];
-  /** 进入待审的系统原因：manual / 拦截规则 / excluded_ratio / sampled / regression / deviation */
+  /** 进入待处理的系统原因：manual / 拦截规则 / excluded_ratio / sampled / regression / deviation */
   review_reason?: string | null;
   values?: CutValues;
 }
@@ -84,6 +86,12 @@ export interface ModelInfo {
   metrics?: ModelMetrics | null;
   train_to_cut?: number | null;
   includes_sim?: boolean;
+  /** 模型创建/训练时间（ISO 字符串） */
+  created_at?: string | null;
+  /** 距上次训练的小时数 */
+  age_hours?: number | null;
+  /** 最新刀号 - 模型训练截止刀号 */
+  behind_cuts?: number | null;
 }
 
 export interface ModelVersion {
@@ -139,6 +147,33 @@ export interface TrainRequest {
 export interface ReviewList {
   pending_count: number;
   items: CutSummary[];
+}
+
+/** 单个支架的历史实测压力点 */
+export interface HistorySupportPoint {
+  cut_no: number;
+  distance_m: number;
+  cut_time: string | null;
+  value: number | null;
+}
+
+export interface HistorySupport {
+  support: number;
+  items: HistorySupportPoint[];
+}
+
+/** 围岩压力 3D 曲面的单刀数据 */
+export interface SurfaceCut {
+  cut_no: number;
+  distance_m: number;
+  cut_time: string | null;
+  values: CutValues;
+  predicted: CutValues | null;
+}
+
+export interface SurfaceData {
+  n_supports: number;
+  items: SurfaceCut[];
 }
 
 export interface Snapshot {

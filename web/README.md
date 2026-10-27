@@ -44,13 +44,13 @@ src/
   assets/styles/            深色主题变量（index.scss）与 Element Plus 覆写（element.scss）
   components/               ModulePanel / StatBox 通用壳
   views/dashboard/
-    index.vue               顶栏 + 左侧（液压支架 / 3D 反演）+ 右侧（预警）+ 抽屉
+    index.vue               顶栏 + 2×2 面板（实测/预测 × 液压/围岩）+ 审核/预警抽屉 + 历史抽屉
     components/
-      ScreenHeader.vue      标题、连接/数据源/模型与实测 MAE、待审入口（积压高亮）、时钟
-      InversionPanel.vue    围岩压力 3D 反演（172 支架压力扩散插值，echarts-gl）
-      HydraulicPanel.vue    液压支架实测 + 下一刀预测（服务端驱动）
-      AlertList.vue         服务端推送的告警（不含演示数据）
-      ReviewDrawer.vue      数据审核 / 模型管理抽屉（el-drawer / el-table / el-segmented / ElMessage 等）
+      ScreenHeader.vue      标题、连接/数据源/模型与实测 MAE、历史数据、待处理入口（积压高亮）、时钟
+      InversionPanel.vue    围岩压力 3D 颜色映射曲面（实测/预测，echarts-gl surface）
+      HydraulicPanel.vue    液压支架实测/预测曲线（mode=actual/prediction）
+      ReviewDrawer.vue      数据审核 / 模型管理 / 预警信息抽屉
+      HistoryDrawer.vue     历史数据：按刀（172 支架实测/预测/偏差）或按支架（跨刀曲线），支持 CSV
 legacy/                     改造前的单文件大屏（回退用，现场验收通过后删除）
 ```
 
@@ -66,9 +66,10 @@ legacy/                     改造前的单文件大屏（回退用，现场验�
 
 大屏只展示有真实数据源的内容，**不拼接任何前端模拟数据**：
 
-- 液压支架：全部来自服务端（WebSocket 快照 + 每刀读数 + 预测 + `/cuts` 历史），阈值取 `settings.warn_mpa/danger_mpa`。
-- 3D 围岩压力反演：由当前刀 172 个支架压力沿工作面长度映射，并向宽度/深度做固定衰减，形成三维点云；不使用随机模拟数据。无效支架读数不参与反演。
-- 预警：只显示服务端告警（快照里的最近 20 条 + 后续实时消息）。
+- 液压支架：全部来自服务端（WebSocket 快照 + 每刀读数 + 预测 + `/cuts` 历史），阈值取 `settings.warn_mpa/danger_mpa`。实测用实线、预测用虚线，分两个面板显示。
+- 围岩压力 3D 颜色映射：取 `/surface` 最近 300 刀的实测/预测矩阵，x=工作面距离、y=工作面宽度、z=顶板压力，绘制连续曲面并按压力着色；右侧色标、黑色网格，参照 `3d_color_map.jpg`。无效读数用邻近有效值补齐。
+- 预警：只显示服务端告警（快照里的最近 20 条 + 后续实时消息），已合并到审核抽屉的“预警信息”页签。
+- 历史数据：`/history/cuts` 提供刀列表，`/history/supports/{n}` 提供单支架跨刀序列，详情复用 `/review/cuts/{cut_no}`；旧服务端无 `/history/*` 时自动退回 `/cuts`。
 - 审核抽屉：`/review/cuts`、`/models`、`/settings`、`/train/*`，全部为服务端数据。
 
 改造前的 InSAR / 光纤应力 / 光纤振动 / FBG 面板与 `SIM_ALERTS` 演示告警已删除

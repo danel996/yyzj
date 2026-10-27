@@ -8,7 +8,8 @@ import type {
   Prediction,
   RealtimeMessage,
   Settings,
-  Snapshot
+  Snapshot,
+  SurfaceData
 } from '@/api/types';
 import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, WS_URL } from '@/config';
 
@@ -47,6 +48,9 @@ export const useScreenStore = defineStore('screen', () => {
   const reading = ref<HydraulicCut | null>(null);
   const prediction = ref<Prediction | null>(null);
   const alerts = ref<AlertItem[]>([]);
+  /** 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵 */
+  const surface = ref<SurfaceData | null>(null);
+  let surfaceLoading = false;
 
   // ---------- 抽屉刷新信号 ----------
   /** 待审/审核结果变化时自增，抽屉据此重新拉列表 */
@@ -189,6 +193,18 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   // ---------- HTTP ----------
+  async function loadSurface(limit = 300) {
+    if (surfaceLoading) return;
+    surfaceLoading = true;
+    try {
+      surface.value = await api.fetchSurface(limit);
+    } catch {
+      // 保留上一次曲面；服务端不可用时不要清空大屏
+    } finally {
+      surfaceLoading = false;
+    }
+  }
+
   async function saveSettings(patch: Partial<Settings>) {
     const next = await api.putSettings(patch);
     applySettings(next);
@@ -210,6 +226,7 @@ export const useScreenStore = defineStore('screen', () => {
     reading,
     prediction,
     alerts,
+    surface,
     warnMpa,
     dangerMpa,
     reviewTick,
@@ -220,6 +237,7 @@ export const useScreenStore = defineStore('screen', () => {
     disconnect,
     // 操作
     saveSettings,
+    loadSurface,
     applyPending,
     applyBacklog
   };

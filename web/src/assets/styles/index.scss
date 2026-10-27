@@ -47,35 +47,25 @@ body {
 
 .main-container {
   display: flex;
-  flex-direction: row;
   flex: 1;
   min-height: 0;
   padding: 8px;
-  gap: 8px;
   overflow: hidden;
 }
 
-/* 左侧主列：液压支架在上、3D 反演在下；右侧预警占满整列高度 */
-.left-col {
-  display: flex;
-  flex-direction: column;
-  flex: 3;
-  min-width: 0;
+/* 2×2 面板：左上/右上为液压支架实测/预测，左下/右下为围岩压力 3D 实测/预测 */
+.panel-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
+  flex: 1;
+  min-height: 0;
 }
 
-.left-col > .hydraulic-cell {
-  flex: 1;
-}
-
-.left-col > .inversion-cell {
-  flex: 1;
-}
-
-.main-container > .alerts-cell {
-  flex: 1;
-  min-width: 300px;
-  max-width: 420px;
+.panel-cell {
+  min-width: 0;
+  min-height: 0;
 }
 
 /* ===== 模块面板 ===== */
@@ -121,6 +111,34 @@ body {
   font-size: 10px;
   color: var(--screen-dim);
   white-space: nowrap;
+}
+
+/* 面板标题中的“实测/预测”胶囊：用边框和背景区分，视觉上像小按钮 */
+.module-title .mode-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 2px;
+  padding: 1px 7px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 1px;
+  vertical-align: middle;
+}
+
+.module-title .mode-actual {
+  color: var(--screen-safe);
+  background: rgba(0, 230, 118, 0.14);
+  box-shadow: 0 0 6px rgba(0, 230, 118, 0.25);
+}
+
+.module-title .mode-prediction {
+  color: #e1bee7;
+  background: rgba(225, 190, 231, 0.15);
+  box-shadow: 0 0 6px rgba(225, 190, 231, 0.24);
 }
 
 .module-controls {

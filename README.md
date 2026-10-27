@@ -16,12 +16,12 @@
 
 ### 1.1 环境
 
-| 项 | 说明 |
-| --- | --- |
-| 解释器 | 项目自带 `.pixi/envs/default/python.exe`（Python 3.10.9，含 TensorFlow 2.20 / scikit-learn / FastAPI 等全部依赖） |
-| 体积 | 整个项目约 **2.3 GB**，其中 `.pixi/` 约 2.0 GB、`web/node_modules` 约 250 MB（可删） |
-| 操作系统 | Windows 10 / 11 64 位。运行库（MSVC vcruntime、UCRT）已随 `.pixi` 一并携带 |
-| Node.js | **不需要**。前端产物 `web/dist` 已随项目提供 |
+| 项       | 说明                                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| 解释器   | 项目自带 `.pixi/envs/default/python.exe`（Python 3.10.9，含 TensorFlow 2.20 / scikit-learn / FastAPI 等全部依赖） |
+| 体积     | 整个项目约 **2.3 GB**，其中 `.pixi/` 约 2.0 GB、`web/node_modules` 约 250 MB（可删）                              |
+| 操作系统 | Windows 10 / 11 64 位。运行库（MSVC vcruntime、UCRT）已随 `.pixi` 一并携带                                        |
+| Node.js  | **不需要**。前端产物 `web/dist` 已随项目提供                                                                      |
 
 **只使用 `.pixi/envs/default/python.exe`**：`.bat` 直接调用它，找不到就报错退出，不会回退到系统 `python`
 （避免现场机器上一个版本不对的 Python 被误用）。手工执行命令时请写完整路径：
@@ -49,13 +49,13 @@
 
 双击顺序不限，**建议先 `bootstrap.bat` 跑完再开其他三个**：
 
-| 双击 | 等价命令 | 作用 |
-| --- | --- | --- |
-| `bootstrap.bat` | `python run.py bootstrap` | 导入历史 422 刀并训练初始模型 v0001（首次约几分钟，只需一次） |
-| `sim.bat` | `python run.py sim` | 仿真“对方数据库”，默认每 10 s 写一刀。演示审核用 `sim.bat --scenario faulty` |
-| `serve.bat` | `python run.py serve` | 大屏 <http://127.0.0.1:8000/>，接口文档 `/docs` |
-| `trainer.bat` | `python run.py trainer` | 训练器守护进程，按审核通过的新数据自动更新模型 |
-| `check.bat` | `python run.py check` | 环境自检，出问题时先跑它 |
+| 双击            | 等价命令                  | 作用                                                                         |
+| --------------- | ------------------------- | ---------------------------------------------------------------------------- |
+| `bootstrap.bat` | `python run.py bootstrap` | 导入历史 422 刀并训练初始模型 v0001（首次约几分钟，只需一次）                |
+| `sim.bat`       | `python run.py sim`       | 仿真“对方数据库”，默认每 10 s 写一刀。演示审核用 `sim.bat --scenario faulty` |
+| `serve.bat`     | `python run.py serve`     | 大屏 <http://127.0.0.1:8000/>，接口文档 `/docs`                              |
+| `trainer.bat`   | `python run.py trainer`   | 训练器守护进程，按审核通过的新数据自动更新模型                               |
+| `check.bat`     | `python run.py check`     | 环境自检，出问题时先跑它                                                     |
 
 所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`。
 
@@ -73,13 +73,13 @@
 
 不用批处理时，直接 `python run.py <命令>`（参数含义见 `python run.py help`）：
 
-| 命令 | 说明 |
-| --- | --- |
-| `python run.py test` | pytest（用临时 `var/` 和小模型，不影响正式数据） |
-| `python run.py reset` | 清空运行数据：删除整个 `var/`（本地库、模型版本、仿真库），回到首次运行前。对接真实库前执行 |
-| `python run.py trainer once --mode full` | 立即训练一次，不跑守护进程 |
-| `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外 |
-| `python run.py web-build` | 构建前端（需 Node.js；首次会自动 `npm install`） |
+| 命令                                               | 说明                                                                                        |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `python run.py test`                               | pytest（用临时 `var/` 和小模型，不影响正式数据）                                            |
+| `python run.py reset`                              | 清空运行数据：删除整个 `var/`（本地库、模型版本、仿真库），回到首次运行前。对接真实库前执行 |
+| `python run.py trainer once --mode full`           | 立即训练一次，不跑守护进程                                                                  |
+| `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
+| `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |
 
 `web/dist` 不存在时 `serve` 回退到改造前的单文件大屏 `web/legacy/` 并打印提示。
 
@@ -212,14 +212,14 @@ Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
 
 #### 1.6.5 开发与现场部署对照
 
-| 场景 | 推荐方式 | 关键命令 | 说明 |
-| --- | --- | --- | --- |
-| 开发机，已有 `.pixi/` | 直接用项目环境 | `.pixi\envs\default\python.exe run.py check` | 最快；不需要安装 pixi，也不需要重建依赖 |
-| 开发机，首次/重建 | pixi | `pixi install` → `pixi run bootstrap` | 推荐；按 `pixi.lock` 锁定版本 |
-| 开发机，不想装 pixi | pip + venv | `pip install -r requirements.txt` → `python run.py ...` | 备用方案；不要用 `.bat` |
-| 现场，标准部署 | 整目录复制 | `check.bat` → `bootstrap.bat` | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
-| 现场，补装数据库驱动 | pip 到项目环境 | `.pixi\envs\default\python.exe -m ensurepip` → `pip install ...` | 见 1.8 节；离线用 `wheels\` |
-| 现场，`.pixi` 损坏 | 重新复制或异地重建 | 在联网 Windows 机器 `pixi install`，再整目录复制 | 不建议在现场重新装 Python 依赖 |
+| 场景                  | 推荐方式           | 关键命令                                                         | 说明                                                       |
+| --------------------- | ------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------- |
+| 开发机，已有 `.pixi/` | 直接用项目环境     | `.pixi\envs\default\python.exe run.py check`                     | 最快；不需要安装 pixi，也不需要重建依赖                    |
+| 开发机，首次/重建     | pixi               | `pixi install` → `pixi run bootstrap`                            | 推荐；按 `pixi.lock` 锁定版本                              |
+| 开发机，不想装 pixi   | pip + venv         | `pip install -r requirements.txt` → `python run.py ...`          | 备用方案；不要用 `.bat`                                    |
+| 现场，标准部署        | 整目录复制         | `check.bat` → `bootstrap.bat`                                    | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
+| 现场，补装数据库驱动  | pip 到项目环境     | `.pixi\envs\default\python.exe -m ensurepip` → `pip install ...` | 见 1.8 节；离线用 `wheels\`                                |
+| 现场，`.pixi` 损坏    | 重新复制或异地重建 | 在联网 Windows 机器 `pixi install`，再整目录复制                 | 不建议在现场重新装 Python 依赖                             |
 
 pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动路径始终是 `.bat` + 自带 `.pixi` 解释器**。
 
@@ -236,13 +236,13 @@ pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动�
 `yyzj/ingest/sources.py` 基于 SQLAlchemy 2.0，通过反射读取对方宽表，查询由 SQLAlchemy 按数据库方言生成。
 **代码层面支持所有 SQLAlchemy 能连接的数据库；项目当前只内置 SQLite，其它数据库需要自行安装驱动。**
 
-| 数据库 | SQLAlchemy URL 示例 | 所需驱动 | 当前状态 |
-| --- | --- | --- | --- |
-| SQLite | `sqlite:///var/sim_remote.db` | 无（Python 标准库） | **开箱即用**，默认与测试使用 |
-| MySQL / MariaDB | `mysql+pymysql://user:password@host:3306/dbname` | `PyMySQL` | 安装驱动后可用 |
-| SQL Server | `mssql+pyodbc://user:password@host:1433/dbname?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pyodbc` + 操作系统级 ODBC Driver | 安装驱动后可用 |
-| Oracle | `oracle+oracledb://user:password@host:1521/?service_name=ORCL` | `oracledb` | 安装驱动后可用 |
-| PostgreSQL | `postgresql+psycopg://user:password@host:5432/dbname` | `psycopg` | 安装驱动后可用 |
+| 数据库          | SQLAlchemy URL 示例                                                                                             | 所需驱动                          | 当前状态                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------- | ---------------------------- |
+| SQLite          | `sqlite:///var/sim_remote.db`                                                                                   | 无（Python 标准库）               | **开箱即用**，默认与测试使用 |
+| MySQL / MariaDB | `mysql+pymysql://user:password@host:3306/dbname`                                                                | `PyMySQL`                         | 安装驱动后可用               |
+| SQL Server      | `mssql+pyodbc://user:password@host:1433/dbname?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pyodbc` + 操作系统级 ODBC Driver | 安装驱动后可用               |
+| Oracle          | `oracle+oracledb://user:password@host:1521/?service_name=ORCL`                                                  | `oracledb`                        | 安装驱动后可用               |
+| PostgreSQL      | `postgresql+psycopg://user:password@host:5432/dbname`                                                           | `psycopg`                         | 安装驱动后可用               |
 
 安装驱动时**必须装进项目自带的 `.pixi` 解释器**（现场不要使用系统 Python）。自带环境默认没有 pip，
 首次安装前先引导一次（离线可用，无需联网）：
@@ -285,10 +285,10 @@ SQL Server 除了 `pyodbc`，还需要在 Windows 上安装 **Microsoft ODBC Dri
 
 项目根目录提供两个双击脚本，使用 Windows 自带的 `robocopy` 与 PowerShell `Compress-Archive`，无需安装额外打包工具：
 
-| 脚本 | 用途 | 包含 | 排除 | 输出 |
-| --- | --- | --- | --- | --- |
-| `package-dev.bat` | 开发源码包 | 源码、`web/dist`、配置、文档、测试 | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip` |
-| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**`.pixi/` 完整运行环境（含 `.pyc`）** | `.venv/`、`web/node_modules/`、`var/`、`packages/`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
+| 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
+| -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
+| `package-dev.bat`    | 开发源码包 | 源码、`web/dist`、配置、文档、测试                       | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip`    |
+| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**`.pixi/` 完整运行环境（含 `.pyc`）** | `.venv/`、`web/node_modules/`、`var/`、`packages/`、缓存                    | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`；开发包还会排除 `*.pyc`。部署包**不排除 `.pixi` 内的任何文件**，避免破坏自带解释器。
 
@@ -357,30 +357,33 @@ package-deploy.bat
 - `sim.bat --scenario faulty` 会提高异常比例并注入整支架失效、突跳，用于演示审核流程。
 - 仿真器固定写 `var/sim_remote.db`，与 `[source].url` 解耦，不会写到现场库；节奏、场景、种子分别用 `--interval` / `--scenario` / `--seed` 控制。
 
-### 2.5 质检与人工审核
+### 2.5 数据检查与人工处理
 
-审核单位是一刀（172 个支架一批）。质检规则分两类：**拦截**（整刀进待审）与**自动剔除**（只影响命中支架，整刀照常入库）。
+> 界面用词以 `docs/界面术语表.md` 为准：数据检查 / 待处理 / 已确认 / 自动放行 / 已作废 / 忽略支架。
+> 代码、数据库字段与 API 参数仍保留 `qc`、`pending`、`excluded` 等内部名称，不影响现有接口。
 
-| 规则 | 处理 | 说明（阈值默认值见 `yyzj/config.py` 的 `ReviewCfg`，可在 `config.toml [review]` 覆盖） |
-| --- | --- | --- |
-| `invalid` | 拦截 | `-1`/空值占比超过 `max_invalid_ratio`（8%） |
-| `over_range` | 拦截 | 超出 `[invalid_value, max_valid_mpa]` 的值数量超过 `max_over_range`（8 个） |
-| `order` | 拦截 | 刀号重复、推进距离或进刀时间倒退 |
-| `shape` | 拦截 | 支架数与工作面不一致 |
-| `stuck` | 自动剔除 | 同一支架连续 `stuck_cuts`（3）刀读数不变 → 该支架本刀视为无效 |
-| `jump` | 自动剔除 | 与上一刀相比变化超过 `jump_mpa`（15 MPa） → 该支架本刀视为无效 |
+审核单位是一刀（172 个支架一批）。数据检查规则分两类：**拦截**（整刀转待处理）与**自动忽略**（只影响命中支架，整刀照常入库）。
 
-- 自动剔除的支架占比超过 `max_excluded_ratio`（15%）时升级为拦截（`excluded`），避免半刀传感器同时坏死却整刀入训。
-- **软升级线** `upgrade_excluded_ratio`（默认 8%）：剔除占比在 8%–15% 之间时，`quality.py` 仍判 `ok`，但 hybrid 会把整刀转待审；不新增拦截规则，也不改变 `max_excluded_ratio` 的硬线语义。
-- **确定性抽样** `sample_rate`（默认 0.04）：正常刀按 `cut_no` 的哈希抽一部分进待审，用于发现规则未覆盖的异常；同一刀重放/补数结论一致。设 0 关闭抽样，设 1 全部进待审。
-- **评分后升级**：连续 `REGRESS_RUN=2` 刀实测 MAE 高于“沿用上一刀”基线时，若 `escalate_on_regression=true`，当刀自动转待审；单支架预测偏差 `≥ dev_mpa`（默认 4.0 MPa）的个数 `≥ dev_supports`（默认 12）时也转待审。两项都需要评分后回写状态，不改变 `cuts.status` 取值。
-- 待审原因写入 `cuts.qc.review_reason`：拦截规则名 / `manual` / `excluded_ratio` / `sampled` / `regression` / `deviation`。大屏显示为“质检拦截 / 人工模式 / 剔除占比 / 抽样 / 模型回归 / 偏差过大”。
-- **`hybrid`（默认）**：质检通过的刀自动通过（`auto_approved`），触发拦截规则的刀进入待审（`pending`）。
-- **`manual`**：全部待审；仅用于现场验收期或对模型可信度存疑的阶段。
+| 规则         | 处理     | 说明（阈值默认值见 `yyzj/config.py` 的 `ReviewCfg`，可在 `config.toml [review]` 覆盖） |
+| ------------ | -------- | -------------------------------------------------------------------------------------- |
+| `invalid`    | 拦截     | `-1`/空值占比超过 `max_invalid_ratio`（8%）                                            |
+| `over_range` | 拦截     | 超出 `[invalid_value, max_valid_mpa]` 的值数量超过 `max_over_range`（8 个）            |
+| `order`      | 拦截     | 刀号重复、推进距离或进刀时间倒退                                                       |
+| `shape`      | 拦截     | 支架数与工作面不一致                                                                   |
+| `stuck`      | 自动忽略 | 同一支架连续 `stuck_cuts`（3）刀读数不变 → 该支架本刀视为无效                          |
+| `jump`       | 自动忽略 | 与上一刀相比变化超过 `jump_mpa`（15 MPa） → 该支架本刀视为无效                         |
+
+- 自动忽略的支架占比超过 `max_excluded_ratio`（15%）时升级为拦截（`excluded`），避免半刀传感器同时坏死却整刀入训。
+- **软升级线** `upgrade_excluded_ratio`（默认 8%）：忽略占比在 8%–15% 之间时，`quality.py` 仍判 `ok`，但 hybrid 会把整刀转待处理。
+- **确定性抽样** `sample_rate`（默认 0.04）：正常刀按 `cut_no` 的哈希抽一部分进待处理，用于发现规则未覆盖的异常；同一刀重放/补数结论一致。设 0 关闭抽样，设 1 全部进待处理。
+- **评分后升级**：连续 `REGRESS_RUN=2` 刀实测 MAE 高于“沿用上一刀”基线时，若 `escalate_on_regression=true`，当刀自动转待处理；单支架预测偏差 `≥ dev_mpa`（默认 4.0 MPa）的个数 `≥ dev_supports`（默认 12）时也转待处理。两项都需要评分后回写状态，不改变 `cuts.status` 取值。
+- 待处理原因写入 `cuts.qc.review_reason`：拦截规则名 / `manual` / `excluded_ratio` / `sampled` / `regression` / `deviation`。界面显示为“数据异常 / 人工复核（全部）/ 失效支架过多 / 定期抽检 / 模型误差偏高 / 预测与实际不符”。
+- **`hybrid`（默认）**：数据正常的刀自动放行（`auto_approved`），触发拦截规则的刀进入待处理（`pending`）。
+- **`manual`**：全部人工确认；仅用于现场验收期或对模型可信度存疑的阶段。
 - **`auto` 不再是运行模式**；历史导入的刀仍以 `auto_approved` 入库，但那是一次性数据导入，不是运行策略。
-- 数据使用规则：训练只使用 `approved`/`auto_approved` 的刀，被剔除支架视为无效；实时预测使用除 `rejected` 外的全部数据（待审也参与推理，保证实时性）；`-1` 等无效值在任何模式下都由清洗屏蔽。
-- 审核操作：通过、剔除部分支架后通过、驳回、批量通过；已通过的刀事后也可驳回。
-- 待审积压超过 `pending_block_alert`（默认 50 刀）时，大屏顶栏常亮告警并写 `events`；积压期间训练只吃已通过数据，模型会停在某个时间点——这是“宁可模型旧，不可模型脏”的设计行为，不自动降级为 `auto`，但必须让人看见。
+- 数据使用规则：训练只使用 `approved` / `auto_approved` 的刀，被忽略支架视为无效；实时预测使用除 `rejected` 外的全部数据（待处理也参与推理，保证实时性）；`-1` 等无效值在任何模式下都由清洗屏蔽。
+- 审核操作：确认、忽略部分支架后确认、作废、批量确认、批量作废；已确认的刀事后也可作废。
+- 待处理积压超过 `pending_block_alert`（默认 50 刀）时，大屏顶栏常亮告警并写 `events`；积压期间训练只吃已确认/自动放行的数据，模型会停在某个时间点——这是“宁可模型旧，不可模型脏”的设计行为，不自动降级为 `auto`，但必须让人看见。
 
 ### 2.6 模型上线（冠军/挑战者）
 
@@ -389,7 +392,9 @@ package-deploy.bat
 - **验证**：固定使用最近 `holdout_cuts`（30）刀连续段，训练只用其之前的数据；该窗口必须整段落在当前 active 版本训练截止之后，否则报“等待新数据”。
 - **通过条件**：`challenger_mae <= champion_mae × (1 + promote_tolerance=2%)` **且** `challenger_mae <= persistence_mae × (1 - baseline_margin=3%)`。
 - **状态机**：`rejected`（未通过，只记数据库，不写模型目录）/ `candidate`（第一轮通过，等待第二轮）/ `active`（第二轮仍通过）。`auto_promote=true` 时自动走到 `active`，否则停在 `candidate` 等大屏确认；同一冠军 + 同一训练方式连续 `promote_min_rounds=2` 轮通过才上线，冠军变更或任一轮失败即清零。
-- **回归告警**：连续 2 刀实测 MAE 高于“沿用上一刀”基线时推送 level 1 告警，**不自动回滚**；`escalate_on_regression=true` 时当刀还会自动转待审。
+- **回归告警**：连续 2 刀实测 MAE 高于“沿用上一刀”基线时推送 level 1 告警，**不自动回滚**；`escalate_on_regression=true` 时当刀还会自动转待处理。
+- **训练器心跳**：空闲时每 10 分钟打印一行日志（active 版本、训练截止刀号、新增已确认/自动放行刀数、待处理数），用于发现“训练静默停摆”。
+- **模型陈旧度**：`/status` 的 `model` 字段返回 `age_hours`（距上次训练小时数）与 `behind_cuts`（最新刀号 - 训练截止刀号）；大屏顶栏显示“训练 X 前 · 落后 N 刀”，>48 h/60 刀黄色，>7 天/150 刀红色。
 - **版本与回滚**：任何非 rejected 历史版本都可在大屏一键上线；服务检测到 active 变化后热加载，无需重启。`prune_versions` 保留最近 20 个版本 + 所有非仿真版本 + active 版本，其余只删模型文件，保留 `meta.json`；已清理版本不能再上线。
 - **版本号**：全局 `vNNNN` 递增；未通过版本只消耗版本号、不生成目录，因此目录编号可能跳号。
 
@@ -424,7 +429,7 @@ yyzj/
   server/__main__.py       CLI：--host / --port / --no-ingest
 web/                        Vite + Vue3 + Element Plus 大屏，构建产物 dist/ 由 serve 托管
   src/store/modules/screen.ts   实时状态中心
-  src/views/dashboard/          顶栏、3D 围岩压力反演、液压支架面板、预警列表、审核/模型抽屉
+  src/views/dashboard/          顶栏、液压支架实测/预测、围岩压力 3D 颜色映射、审核/模型/预警抽屉、历史数据抽屉
   legacy/                       改造前单文件大屏（回退对照，现场验收后删除）
 tests/                     pytest：配置、核心算法、端到端流水线
 var/                       运行期数据（不入库）：yyzj.db、sim_remote.db、models/vNNNN/
@@ -442,39 +447,39 @@ var/                       运行期数据（不入库）：yyzj.db、sim_remote
 
 ### 4.1 config.toml 中的部署参数
 
-| 项 | 默认 | 现场是否要改 | 作用 / 消费位置 |
-| --- | --- | --- | --- |
-| `[face] id` | `40109` | 换工作面时改 | 工作面标识，作为 `cuts.face_id`、`model_versions.face_id` |
-| `[face] n_supports` | `172` | 换工作面时改 | 支架数。**必须与对方库支架列数一致**，否则整刀质检结果为 shape 不符、全部进待审 |
-| `[face] step_m` | `0.865` | 换工作面时改 | 每刀推进距离，用于推算下一刀目标位置（`server/service.py`） |
-| `[face] history_xlsx` | `datas/...xlsx` | 换工作面时改 | 首次 `bootstrap` 的历史宽表与仿真器拟合来源 |
-| `[paths] var_dir` | `var` | 换盘时改 | 本地库与模型目录位置 |
-| `[clean] invalid_value` | `-1.0` | 现场传感器约定不同时改 | 无效值；也用于质检 over_range 下界 |
-| `[clean] min_valid_mpa` | `5.0` | 按现场调整 | 低于此值视为移架/未初撑，不作训练目标与预测评分 |
-| `[clean] max_valid_mpa` | `60.0` | 按现场调整 | 超量程判定上限，同时出现在质检报错文案里 |
-| `[alerts] warn_mpa` | `35.0` | 按矿上标准 | 预警阈值初始值；之后在大屏改，存 `settings` 表 |
-| `[alerts] danger_mpa` | `38.0` | 按矿上标准 | 危险阈值初始值；必须大于 `warn_mpa` |
-| `[review] default_mode` | `hybrid` | 需要默认全人工时改 | 审核模式初始值（`hybrid` / `manual`）；大屏修改后以 `settings` 表为准 |
-| `[review] max_invalid_ratio` | `0.08` | 调试质检时改 | 无效读数占比超过该值，整刀拦截转待审（`core/quality.py`） |
-| `[review] max_over_range` | `8` | 调试质检时改 | 超出 `[invalid_value, max_valid_mpa]` 的读数个数超过该值，整刀拦截转待审 |
-| `[review] stuck_cuts` | `3` | 调试质检时改 | 连续 N 刀读数完全相同视为卡死，自动剔除该支架；设为 `1` 关闭 |
-| `[review] jump_mpa` | `15.0` | 调试质检时改 | 与上一刀相比突变超过该值（MPa），自动剔除该支架 |
-| `[review] max_excluded_ratio` | `0.15` | 调试质检时改 | 自动剔除支架占比超过该值，升级为整刀拦截转待审 |
-| `[review] upgrade_excluded_ratio` | `0.08` | 调试审核灵敏度时改 | 剔除占比超过该软线（仍低于 15%）时，hybrid 直接转待审 |
-| `[review] sample_rate` | `0.04` | 按现场审核能力改 | 正常刀确定性抽样进待审的比例；0 关闭，1 全部抽样 |
-| `[review] escalate_on_regression` | `true` | 需要静默回归时改 false | 连续多刀实测 MAE 高于基线时，当刀自动转待审 |
-| `[review] dev_mpa` | `4.0` | 调试偏差升级时改 | 单支架预测偏差阈值（MPa） |
-| `[review] dev_supports` | `12` | 调试偏差升级时改 | 偏差支架数达到该值自动转待审；0 关闭 |
-| `[review] pending_block_alert` | `50` | 按现场审核能力改 | 待审积压告警阈值；达到后大屏标红并推送一次告警 |
-| `[source] url` | `sqlite:///var/sim_remote.db` | **必改** | 对方库连接串。`sqlite:///相对路径` 按 `config.toml` 所在目录解析；其他库写完整 SQLAlchemy URL |
-| `[source] table` | `pressure_cuts` | **必改** | 对方宽表表名 |
-| `[source] cut_col` | `相对刀数` | **必改** | 刀号列名（整数、递增，作为增量水位线） |
-| `[source] distance_col` | `推进距离` | **必改** | 推进距离列名（米，浮点） |
-| `[source] time_col` | `进刀时间` | **必改** | 进刀时间列名（`YYYY-MM-DD HH:MM:SS`） |
-| `[source] support_col` | `{i}#` | **必改（若列名不同）** | 支架列模板，`{i}` 从 1 到 `n_supports` |
-| `[source] tag` | `sim` | **必改** | 数据来源标记（`sim` / `remote`），用于区分仿真与现场数据；现场用 `remote` |
-| `[server] host` | `127.0.0.1` | 内网共享时改 `0.0.0.0` | 监听地址；非本机时会打印安全提示（无需登录，仅限内网） |
-| `[server] port` | `8000` | 端口冲突时改 | 大屏与 API 端口 |
+| 项                                | 默认                          | 现场是否要改           | 作用 / 消费位置                                                                               |
+| --------------------------------- | ----------------------------- | ---------------------- | --------------------------------------------------------------------------------------------- |
+| `[face] id`                       | `40109`                       | 换工作面时改           | 工作面标识，作为 `cuts.face_id`、`model_versions.face_id`                                     |
+| `[face] n_supports`               | `172`                         | 换工作面时改           | 支架数。**必须与对方库支架列数一致**，否则整刀质检结果为 shape 不符、全部进待审               |
+| `[face] step_m`                   | `0.865`                       | 换工作面时改           | 每刀推进距离，用于推算下一刀目标位置（`server/service.py`）                                   |
+| `[face] history_xlsx`             | `datas/...xlsx`               | 换工作面时改           | 首次 `bootstrap` 的历史宽表与仿真器拟合来源                                                   |
+| `[paths] var_dir`                 | `var`                         | 换盘时改               | 本地库与模型目录位置                                                                          |
+| `[clean] invalid_value`           | `-1.0`                        | 现场传感器约定不同时改 | 无效值；也用于质检 over_range 下界                                                            |
+| `[clean] min_valid_mpa`           | `5.0`                         | 按现场调整             | 低于此值视为移架/未初撑，不作训练目标与预测评分                                               |
+| `[clean] max_valid_mpa`           | `60.0`                        | 按现场调整             | 超量程判定上限，同时出现在质检报错文案里                                                      |
+| `[alerts] warn_mpa`               | `35.0`                        | 按矿上标准             | 预警阈值初始值；之后在大屏改，存 `settings` 表                                                |
+| `[alerts] danger_mpa`             | `38.0`                        | 按矿上标准             | 危险阈值初始值；必须大于 `warn_mpa`                                                           |
+| `[review] default_mode`           | `hybrid`                      | 需要默认全人工时改     | 审核模式初始值（`hybrid` / `manual`）；大屏修改后以 `settings` 表为准                         |
+| `[review] max_invalid_ratio`      | `0.08`                        | 调试质检时改           | 无效读数占比超过该值，整刀拦截转待审（`core/quality.py`）                                     |
+| `[review] max_over_range`         | `8`                           | 调试质检时改           | 超出 `[invalid_value, max_valid_mpa]` 的读数个数超过该值，整刀拦截转待审                      |
+| `[review] stuck_cuts`             | `3`                           | 调试质检时改           | 连续 N 刀读数完全相同视为卡死，自动剔除该支架；设为 `1` 关闭                                  |
+| `[review] jump_mpa`               | `15.0`                        | 调试质检时改           | 与上一刀相比突变超过该值（MPa），自动剔除该支架                                               |
+| `[review] max_excluded_ratio`     | `0.15`                        | 调试质检时改           | 自动剔除支架占比超过该值，升级为整刀拦截转待审                                                |
+| `[review] upgrade_excluded_ratio` | `0.08`                        | 调试审核灵敏度时改     | 剔除占比超过该软线（仍低于 15%）时，hybrid 直接转待审                                         |
+| `[review] sample_rate`            | `0.04`                        | 按现场审核能力改       | 正常刀确定性抽样进待审的比例；0 关闭，1 全部抽样                                              |
+| `[review] escalate_on_regression` | `true`                        | 需要静默回归时改 false | 连续多刀实测 MAE 高于基线时，当刀自动转待审                                                   |
+| `[review] dev_mpa`                | `4.0`                         | 调试偏差升级时改       | 单支架预测偏差阈值（MPa）                                                                     |
+| `[review] dev_supports`           | `12`                          | 调试偏差升级时改       | 偏差支架数达到该值自动转待审；0 关闭                                                          |
+| `[review] pending_block_alert`    | `50`                          | 按现场审核能力改       | 待审积压告警阈值；达到后大屏标红并推送一次告警                                                |
+| `[source] url`                    | `sqlite:///var/sim_remote.db` | **必改**               | 对方库连接串。`sqlite:///相对路径` 按 `config.toml` 所在目录解析；其他库写完整 SQLAlchemy URL |
+| `[source] table`                  | `pressure_cuts`               | **必改**               | 对方宽表表名                                                                                  |
+| `[source] cut_col`                | `相对刀数`                    | **必改**               | 刀号列名（整数、递增，作为增量水位线）                                                        |
+| `[source] distance_col`           | `推进距离`                    | **必改**               | 推进距离列名（米，浮点）                                                                      |
+| `[source] time_col`               | `进刀时间`                    | **必改**               | 进刀时间列名（`YYYY-MM-DD HH:MM:SS`）                                                         |
+| `[source] support_col`            | `{i}#`                        | **必改（若列名不同）** | 支架列模板，`{i}` 从 1 到 `n_supports`                                                        |
+| `[source] tag`                    | `sim`                         | **必改**               | 数据来源标记（`sim` / `remote`），用于区分仿真与现场数据；现场用 `remote`                     |
+| `[server] host`                   | `127.0.0.1`                   | 内网共享时改 `0.0.0.0` | 监听地址；非本机时会打印安全提示（无需登录，仅限内网）                                        |
+| `[server] port`                   | `8000`                        | 端口冲突时改           | 大屏与 API 端口                                                                               |
 
 ### 4.2 yyzj/config.py 中的默认值（需要时把整段写回 config.toml）
 
@@ -485,24 +490,24 @@ var/                       运行期数据（不入库）：yyzj.db、sim_remote
 train_every_n_cuts = 15
 ```
 
-| 分组（`yyzj/config.py`） | 关键项 | 作用 / 相关位置 |
-| --- | --- | --- |
-| `SourceCfg` | `poll_seconds=2.0`、`batch_limit=50` | 采集轮询间隔与单批上限（`server/app.py` 启动轮询、`ingest/sources.py`） |
-| `SimulatorCfg` | `url`、`interval_seconds=10`、`seed=42`、`scenario="normal"` | 仿真器默认值；**`url` 固定为 `var/sim_remote.db`，与 `[source].url` 解耦，仿真器不会写到现场库**。想改节奏/场景用命令行：`python -m yyzj.ingest.simulator --interval 5 --scenario faulty --seed 3` |
-| `ReviewCfg` | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50` | 质检阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警。这些项已写入 `config.toml [review]`，可直接在文件里调 |
-| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、模型结构（`core/models.py`）。`lags` 会随模型包保存，改它需要重训 |
-| `ServerCfg` | `allowed_origins=[]` | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加 |
+| 分组（`yyzj/config.py`） | 关键项                                                                                                                                                                                                                                                                                                                                                                              | 作用 / 相关位置                                                                                                                                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SourceCfg`              | `poll_seconds=2.0`、`batch_limit=50`                                                                                                                                                                                                                                                                                                                                                | 采集轮询间隔与单批上限（`server/app.py` 启动轮询、`ingest/sources.py`）                                                                                                                            |
+| `SimulatorCfg`           | `url`、`interval_seconds=10`、`seed=42`、`scenario="normal"`                                                                                                                                                                                                                                                                                                                        | 仿真器默认值；**`url` 固定为 `var/sim_remote.db`，与 `[source].url` 解耦，仿真器不会写到现场库**。想改节奏/场景用命令行：`python -m yyzj.ingest.simulator --interval 5 --scenario faulty --seed 3` |
+| `ReviewCfg`              | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50`                                                                                                       | 质检阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警。这些项已写入 `config.toml [review]`，可直接在文件里调                                                                |
+| `TrainCfg`               | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、模型结构（`core/models.py`）。`lags` 会随模型包保存，改它需要重训                                                                                         |
+| `ServerCfg`              | `allowed_origins=[]`                                                                                                                                                                                                                                                                                                                                                                | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加                                                                                                                                       |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
 
 以下值默认取 `config.toml` / 代码默认值；一旦在大屏修改，就以 `var/yyzj.db` 的 `settings` 表为准：
 
-| 设置键 | 初始来源 | 大屏位置 |
-| --- | --- | --- |
-| `review_mode` | `[review].default_mode` | 审核抽屉（`hybrid` / `manual`） |
-| `warn_mpa` / `danger_mpa` | `[alerts]` | 审核抽屉「设置」 |
-| `train_every_n_cuts` | `[train]` | 审核抽屉「设置」 |
-| `auto_promote` | `[train]` | 审核抽屉「设置」 |
+| 设置键                    | 初始来源                | 大屏位置                        |
+| ------------------------- | ----------------------- | ------------------------------- |
+| `review_mode`             | `[review].default_mode` | 审核抽屉（`hybrid` / `manual`） |
+| `warn_mpa` / `danger_mpa` | `[alerts]`              | 审核抽屉「设置」                |
+| `train_every_n_cuts`      | `[train]`               | 审核抽屉「设置」                |
+| `auto_promote`            | `[train]`               | 审核抽屉「设置」                |
 
 **已经在大屏修改过的设置以 `settings` 表为准，改 `config.toml` 不会覆盖它们**。只有 `settings` 表中没有该键时，才使用 `config.toml` / 代码默认值；需要恢复默认时，删除对应 `settings` 行或直接在大屏改。
 
@@ -512,61 +517,71 @@ train_every_n_cuts = 15
 
 ### 5.1 大屏
 
-大屏地址 `http://127.0.0.1:8000/`，接口文档 `/docs`。版面为：顶栏 + 左侧（上液压支架 / 下 3D 反演）+ 右侧预警 + 审核/模型抽屉。
+大屏地址 `http://127.0.0.1:8000/`，接口文档 `/docs`。版面为：顶栏 + 2×2 面板 + 审核/模型/预警抽屉 + 历史数据抽屉。
 
-| 区域 | 内容 | 数据来源 |
-| --- | --- | --- |
-| 顶栏 | 数据源（仿真/现场）、模型版本、近 30 刀实测 MAE（含基线）、实时连接开关、“待审 N”（积压时高亮） | 服务端 |
-| 左侧上 | 液压支架：172 个支架实测（实线）+ 下一刀预测（虚线）+ 预警/危险阈值线 | WebSocket 推送 |
-| 左侧下 | 围岩压力 3D 反演：当前刀 172 个支架压力沿工作面长度映射，向宽度/深度做扩散衰减，形成点云；统计最大/平均反演压力与超预警区占比 | WebSocket 推送的当前刀数据 |
-| 右侧 | 预警：只显示服务端告警，前端不拼接模拟告警 | WebSocket 推送 |
-| 抽屉 | 数据审核 + 模型管理 | HTTP API |
+| 区域 | 内容                                                                                                                                           | 数据来源             |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| 顶栏 | 数据源（仿真/现场）、模型版本、近 30 刀实测 MAE（含基线）、模型陈旧度（距上次训练 / 落后刀数）、实时连接开关、历史数据、待处理 N（积压时高亮） | 服务端               |
+| 左上 | 液压支架工作压力实测：172 个支架实测（实线）+ 预警/危险阈值线                                                                                  | WebSocket 推送       |
+| 右上 | 液压支架工作压力预测：下一刀 172 个支架预测（虚线）+ 预警/危险阈值线                                                                           | WebSocket 推送       |
+| 左下 | 工作面围岩压力实测：最近 300 刀 × 172 个支架，x=工作面距离、y=工作面宽度、z=顶板压力，绘制 3D 颜色映射曲面（右侧色标、黑色网格）               | `/api/v1/surface`    |
+| 右下 | 工作面围岩压力预测：同一历史窗口的模型预测值，用同一套 3D 颜色映射显示                                                                         | `/api/v1/surface`    |
+| 抽屉 | 数据审核 + 模型管理 + 预警信息（原右侧预警面板已合并）                                                                                         | HTTP API + WebSocket |
 
-- 顶栏“待审 N”打开审核抽屉；审核列表、选中刀的 172 支架曲线、点选剔除支架、通过/驳回/批量通过都在抽屉内完成。
-- 待审行显示原因标签：质检拦截 / 人工模式 / 剔除占比 / 抽样 / 模型回归 / 偏差过大；抽样用蓝色标签，区别于故障。
+- 顶栏模型版本旁显示模型陈旧度：`训练 X 前 · 落后 N 刀`；超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。
+- 顶栏“历史数据”打开历史抽屉：可按刀查看 172 个支架的实测/预测/偏差，也可按支架查看跨刀历史曲线；支持支架号筛选、异常过滤、排序和 CSV 导出。
+- 审核列表支持表头全选、多选；可对选中行“批量确认/批量作废”，也可对全部待处理执行“全部确认/全部作废”。单条审核仍支持忽略支架、确认/作废。
+- 列表因新刀推送或重新加载而刷新时，会按刀号保留已勾选行；切换筛选条件或执行批量操作后清空勾选。
+- 审核列表一行是一刀（172 个支架），不是单支架；选中后在详情曲线查看 172 个支架读数。为便于不打开详情也能定位问题，“数据情况”列显示检查文案和命中数量，“已忽略支架”列显示支架号（最多 8 个，悬浮可看全部）。
+- 待处理行显示原因标签：数据异常 / 人工复核（全部）/ 失效支架过多 / 定期抽检 / 模型误差偏高 / 预测与实际不符；定期抽检用蓝色标签，区别于故障。
+- 点击待处理行时，只有“数据异常/失效支架过多”类原因会预填作废说明；定期抽检、模型误差类由审核人员自行填写。
 - 审核“通过”前弹出警告框（确认/取消），确认后才把审核后的数据导入训练集；60 s 无操作自动收起抽屉。
 - 模型管理支持版本列表与指标、上线/回滚、手动增量/全量训练、自动上线开关、告警阈值。
 - 无需登录：审核、改设置、上线模型、触发训练均可直接操作；服务只应部署在内网。
-- 3D 反演是**由支架压力估算的压力场**，不是独立的 3D 实测数据；无有效读数的支架不参与反演。
+- 3D 围岩压力是**由支架压力估算的压力场**，不是独立的 3D 实测数据；使用最近 300 刀的实测/预测矩阵，无效读数按邻近有效值补齐，避免曲面空洞。
 - 前端开发与组件说明见 [`web/README.md`](web/README.md)。
 
 ### 5.2 HTTP API
 
 前缀 `/api/v1`，无需鉴权。
 
-| 方法 路径 | 说明 |
-| --- | --- |
-| `GET /healthz` | 存活检查 |
-| `GET /status` | 工作面、支架数、最新刀、当前模型、近 30 刀实测 MAE（含基线）、待审数、`pending_backlog` / `pending_threshold`、数据源 |
-| `POST /predict` | `{supports?, history?:[{values:[172]}...]}`；不传 history 用库中最新数据，固定预测下一刀 |
-| `GET /predict/latest` | 新刀到达时预先算好的下一刀预测 |
-| `GET /cuts?from_cut=&to_cut=&limit=` | 历史刀（含审核状态） |
-| `GET /cuts/latest` | 最新一刀 |
-| `GET /review/cuts?status=pending` | 审核列表；`approved` 同时包含人工通过与自动通过 |
-| `GET /review/cuts/{cut_no}` | 审核详情：本刀/上一刀原始值、问题支架、预测值 |
-| `POST /review/cuts/{cut_no}/approve` | `{exclude_supports?:[支架号], reason?}`；不传剔除列表则保留质检自动剔除结果 |
-| `POST /review/cuts/{cut_no}/reject` | `{reason}` |
-| `POST /review/batch-approve` | `{cut_nos:[...]}` 或 `{all_pending:true}` |
-| `GET /settings`，`PUT /settings` | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa` |
-| `GET /models`，`POST /models/{version}/activate` | 版本列表；上线/回滚 |
-| `GET /train/requests`，`POST /train` | `{mode: finetune|full}` 手动训练 |
+| 方法 路径                                        | 说明                                                                                                                                                      |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `GET /healthz`                                   | 存活检查                                                                                                                                                  |
+| `GET /status`                                    | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、近 30 刀实测 MAE（含基线）、待处理数、`pending_backlog` / `pending_threshold`、数据源 |
+| `POST /predict`                                  | `{supports?, history?:[{values:[172]}...]}`；不传 history 用库中最新数据，固定预测下一刀                                                                  |
+| `GET /predict/latest`                            | 新刀到达时预先算好的下一刀预测                                                                                                                            |
+| `GET /cuts?from_cut=&to_cut=&limit=`             | 历史刀（含审核状态）                                                                                                                                      |
+| `GET /cuts/latest`                               | 最新一刀                                                                                                                                                  |
+| `GET /history/cuts`                              | 历史刀列表（不含 172 个读数；详情复用 `/review/cuts/{cut_no}`）                                                                                           |
+| `GET /history/supports/{support}`                | 单个支架跨刀实测压力序列                                                                                                                                  |
+| `GET /surface?limit=300`                         | 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵（刀号 × 172 支架）                                                                                             |
+| `GET /review/cuts?status=pending`                | 审核列表；`approved` 同时包含已确认与自动放行                                                                                                             |
+| `GET /review/cuts/{cut_no}`                      | 审核详情：本刀/上一刀原始值、问题支架、预测值                                                                                                             |
+| `POST /review/cuts/{cut_no}/approve`             | `{exclude_supports?:[支架号], reason?}`；不传忽略列表则保留数据检查自动忽略结果                                                                           |
+| `POST /review/cuts/{cut_no}/reject`              | `{reason}`                                                                                                                                                |
+| `POST /review/batch-approve`                     | `{cut_nos:[...]}` 或 `{all_pending:true}`                                                                                                                 |
+| `POST /review/batch-reject`                      | `{cut_nos:[...]}` 或 `{all_pending:true, reason?}`；不传 reason 时记为“批量作废”                                                                          |
+| `GET /settings`，`PUT /settings`                 | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`                                                                             |
+| `GET /models`，`POST /models/{version}/activate` | 版本列表；上线/回滚                                                                                                                                       |
+| `GET /train/requests`，`POST /train`             | `{mode: finetune                                                                                                                                          | full}` 手动训练 |
 
 ### 5.3 WebSocket `/ws/realtime`
 
 消息统一为 `{"type": ..., "ts": ..., "data": {...}}`：
 
-| type | 时机 | data |
-| --- | --- | --- |
-| `snapshot` | 连接建立 | 最新刀、预测、状态、设置、最近告警 |
-| `reading` | 每到一刀 | `cut_no, distance_m, cut_time, values[172], status, qc` |
-| `prediction` | 每到一刀 | `model_version, base_cut, target_cut, values[172]` |
-| `evaluation` | 预测对应的实测到达 | `cut_no, mae, baseline_mae, live_mae` |
-| `alert` | 超阈值/质检异常 | `level(0/1/2), source, msg` |
-| `review_pending` / `review_updated` | 待审数变化 | `pending_count`，并带 `pending_backlog` / `pending_threshold` |
-| `model_updated` | 上线新版本或热加载 | 版本信息 |
-| `settings_updated` | 运行设置变化 | 完整设置 |
-| `train_progress` | 训练开始/结束 | `stage, message` |
-| `ping` | 每 30 s | 客户端数 |
+| type                                | 时机               | data                                                          |
+| ----------------------------------- | ------------------ | ------------------------------------------------------------- |
+| `snapshot`                          | 连接建立           | 最新刀、预测、状态、设置、最近告警                            |
+| `reading`                           | 每到一刀           | `cut_no, distance_m, cut_time, values[172], status, qc`       |
+| `prediction`                        | 每到一刀           | `model_version, base_cut, target_cut, values[172]`            |
+| `evaluation`                        | 预测对应的实测到达 | `cut_no, mae, baseline_mae, live_mae`                         |
+| `alert`                             | 超阈值/数据异常    | `level(0/1/2), source, msg`                                   |
+| `review_pending` / `review_updated` | 待处理数变化       | `pending_count`，并带 `pending_backlog` / `pending_threshold` |
+| `model_updated`                     | 上线新版本或热加载 | 版本信息                                                      |
+| `settings_updated`                  | 运行设置变化       | 完整设置                                                      |
+| `train_progress`                    | 训练开始/结束      | `stage, message`                                              |
+| `ping`                              | 每 30 s            | 客户端数                                                      |
 
 - 每个客户端一个有界队列，满了丢最旧消息，慢客户端不阻塞其他客户端。
 - 校验 `Origin`：同源或在 `allowed_origins` 中。
@@ -574,16 +589,16 @@ train_every_n_cuts = 15
 
 ## 6. 数据与状态存储
 
-| 路径 | 内容 | 说明 |
-| --- | --- | --- |
-| `var/yyzj.db` | 本地库 | `cuts`（每刀 172 个读数 + 状态 + 质检结果）、`model_versions`、`predictions`、`settings`、`train_requests`、`events` |
-| `var/models/vNNNN/` | 版本包 | `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放、指标）、`cdf.png` |
-| `var/sim_remote.db` | 仿真对方库 | 仅验收期使用；对接现场后 `reset.bat` 一并清除 |
+| 路径                | 内容       | 说明                                                                                                                 |
+| ------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------- |
+| `var/yyzj.db`       | 本地库     | `cuts`（每刀 172 个读数 + 状态 + 质检结果）、`model_versions`、`predictions`、`settings`、`train_requests`、`events` |
+| `var/models/vNNNN/` | 版本包     | `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放、指标）、`cdf.png`                                            |
+| `var/sim_remote.db` | 仿真对方库 | 仅验收期使用；对接现场后 `reset.bat` 一并清除                                                                        |
 
-`cuts.status`：`pending` 待审 / `approved` 人工通过 / `auto_approved` 质检自动通过 / `rejected` 驳回。
+`cuts.status`：`pending` 待处理 / `approved` 已确认 / `auto_approved` 自动放行 / `rejected` 已作废。
 只有前三种中的通过态参与训练。
 
-`model_versions.status`：`active` 当前在线 / `candidate` 已通过但等待下一轮确认或人工上线 / `archived` 历史版本（可回滚）/ `rejected` 未通过对比，只保留数据库记录，不生成模型目录。
+`model_versions.status`：`active` 当前在线 / `candidate` 已通过但等待下一轮确认或人工上线 / `archived` 历史版本（可回滚）/ `rejected` 未上线（只保留数据库记录，不生成模型目录）。
 
 ---
 
@@ -594,8 +609,8 @@ train_every_n_cuts = 15
 - v0001 使用 40109 前 337 刀训练、后 85 刀测试：MAE **3.30 MPa**、RMSE 4.57 MPa，相对误差 <10% 占 61.4%、<20% 占 89.3%；“沿用上一刀”基线 MAE 3.87，支架均值基线 3.51。
 - 单次训练约 30 s，推理 3 刀约 0.2 s；训练与预测分离，训练期间预测照常输出。
 - 仿真数据复现了 40109 的均值/标准差、异常比例、单支架滞后 1 刀相关（约 0.39）和约 14 刀的周期来压。
-- 联调覆盖：sim + serve + trainer 同时运行，新刀实时推送；审核、剔除支架、通过/驳回、批量通过、模型上线/回滚与大屏热加载均在浏览器中验证。
-- 当前测试：`pixi run test` 22 项通过；`npm run build` 与 `npm run typecheck` 通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与审核规则、质检拦截/剔除分流、审核风险升级（抽样/剔除占比/回归/偏差）、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、仿真统计、HTTP/WS 与 purge-sim。
+- 联调覆盖：sim + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
+- 当前测试：`pixi run test` 24 项通过；`npm run build` 与 `npm run typecheck` 通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、仿真统计、HTTP/WS、历史数据接口与 purge-sim。
 - 阶段 1–4 已完成；阶段 5“对接现场数据库、按现场环境部署为 Windows 服务”待实施。
 
 > 早期门限为验证 10–20 刀、单轮通过即上线，实测几分钟内连续更替多个版本；因此改为 30 刀触发、30 刀验证、连续两轮通过、至少优于基线 3%。阈值与状态机见 2.6 节。
@@ -603,9 +618,9 @@ train_every_n_cuts = 15
 ### 7.2 已知限制
 
 - **融合系数不稳定**：RF/LSTM/上一刀三路线性融合的系数偶有波动；改进方向（消融实验等）记录在 `TODO.md` 第 1 条，在完成前不要靠放宽 `promote_tolerance` 让新版本通过。
-- **风险升级可能放大噪声**：`escalate_on_regression=true` / `dev_supports>0` 会把模型噪声变成待审量；若现场审核能力不足或融合稳定性未结论，可临时设 `escalate_on_regression=false`、`dev_supports=0`，仅保留剔除占比与抽样。
+- **风险升级可能放大噪声**：`escalate_on_regression=true` / `dev_supports>0` 会把模型噪声变成待处理量；若现场审核能力不足或融合稳定性未结论，可临时设 `escalate_on_regression=false`、`dev_supports=0`，仅保留失效支架占比与定期抽检。
 - **多步预测不对外**：只有 horizon=1 有训练目标和验收；h2–h5 仅供离线研究，误差只增不减，不能作为产品承诺。
-- **3D 反演是估算场**：由当前刀支架压力沿长度、宽度、深度做固定衰减得到，不是独立的 3D 实测数据；现场若有真实 3D 数据源，应替换该估算模型。
+- **3D 围岩压力是估算场**：由当前刀支架压力沿工作面长度插值、向两侧煤壁衰减，绘制成 z=压力的 3D 颜色映射曲面，不是独立的 3D 实测数据；现场若有真实 3D 数据源，应替换该估算模型。
 - **无鉴权**：审核、设置、训练、模型上线接口均无登录，服务只能部署在内网。
 - **单 worker**：WebSocket 广播只在单 uvicorn worker 内有效；多机/多 worker 需要 Redis pub/sub。
 - **版本增长**：仿真每 10 s 一刀，按 30 刀触发训练会快速生成多个版本；现场真实数据间隔以小时计，增长会慢得多。旧仿真版本由 `prune_versions` 清理，只保留 `meta.json`。

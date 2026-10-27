@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections import deque
+from datetime import datetime
 
 import numpy as np
 
@@ -94,8 +95,21 @@ class Service:
         m = self.model_meta
         if not m:
             return None
+        # 模型陈旧度：供大屏判断“训练是否静默停摆”，不新增表结构
+        created = m.get("created_at")
+        age_hours = None
+        if created:
+            try:
+                age_hours = round((datetime.now() - datetime.fromisoformat(created)).total_seconds() / 3600, 2)
+            except (TypeError, ValueError):
+                age_hours = None
+        train_to = m.get("train_to_cut")
+        behind_cuts = None
+        if train_to is not None:
+            behind_cuts = max(0, self.db.max_cut(self.face) - int(train_to))
         return {"version": m["version"], "mode": m.get("mode"), "metrics": m.get("metrics"),
-                "train_to_cut": m.get("train_to_cut"), "includes_sim": m.get("includes_sim")}
+                "train_to_cut": train_to, "includes_sim": m.get("includes_sim"),
+                "created_at": created, "age_hours": age_hours, "behind_cuts": behind_cuts}
 
     def _require_model(self):
         if self.model is None:
@@ -206,7 +220,7 @@ class Service:
                     m[1]["qc"] = qc
             if escalate_reason == "deviation":
                 msgs += self._alert(1, "review", f"【审核升级】第 {cut['cut_no']} 刀预测偏差过大"
-                                    f"（{dev_hit} 个支架 ≥ {self.cfg.review.dev_mpa} MPa），已转待审")
+                                    f"（{dev_hit} 个支架 ≥ {self.cfg.review.dev_mpa} MPa），已转入待处理")
 
         vals = data.clean(np.array([np.nan if v is None else v for v in cut["values"]]), self.cfg)
         danger = [(i + 1, v) for i, v in enumerate(vals) if v >= s["danger_mpa"]]
@@ -218,12 +232,13 @@ class Service:
             msgs += self._alert(1, "reading", f"【液压支架】第 {cut['cut_no']} 刀 {len(warn)} 个支架超过预警阈值 "
                                 f"{s['warn_mpa']} MPa（{self._fmt(warn)}）")
         if not qc["ok"]:
-            msgs += self._alert(1, "qc", f"【数据质检】第 {cut['cut_no']} 刀：" + "；".join(
+            msgs += self._alert(1, "qc", f"【数据异常】第 {cut['cut_no']} 刀：" + "；".join(
                 i["msg"] for i in qc["issues"] if i["rule"] in ("invalid", "over_range", "order", "shape", "excluded"))
-                + "，已进入待审")
+                + "，已转入待处理")
         elif excluded:
-            msgs += self._alert(0, "qc", f"【数据质检】第 {cut['cut_no']} 刀自动剔除 {len(excluded)} 个支架"
-                                f"（#{','.join(str(x) for x in excluded[:8])}{' 等' if len(excluded) > 8 else ''}）")
+            msgs += self._alert(0, "qc", f"第 {cut['cut_no']} 刀有 {len(excluded)} 个支架读数异常，"
+                                f"已自动忽略（#{' #'.join(str(x) for x in excluded[:8])}"
+                                f"{' 等' if len(excluded) > 8 else ''}）")
         if status == "pending":
             msgs.append(("review_pending", self.pending_info(cut["cut_no"])))
             msgs += self._check_backlog()
@@ -263,13 +278,13 @@ class Service:
         return out
 
     def _check_backlog(self) -> list:
-        """待审积压越过阈值时告警一次；降回阈值以下后重新武装。"""
+        """待处理积压越过阈值时告警一次；降回阈值以下后重新武装。"""
         n = self.pending_count()
         limit = self.cfg.review.pending_block_alert
         if n >= limit and not self._backlog_on:
             self._backlog_on = True
-            return self._alert(1, "review", f"【审核积压】待审 {n} 刀已达上限 {limit} 刀，"
-                                f"训练只使用已通过的数据，模型将停在当前时间点，请尽快审核")
+            return self._alert(1, "review", f"【待处理积压】{n} 刀待处理，已达上限 {limit} 刀，"
+                                f"训练只使用已确认的数据，模型将停在当前时间点，请尽快处理")
         if n < limit:
             self._backlog_on = False
         return []

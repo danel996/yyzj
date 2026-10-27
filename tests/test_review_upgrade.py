@@ -1,6 +1,9 @@
 """审核模式风险升级：确定性抽样、剔除占比、回归/偏差升级。"""
 from dataclasses import replace
 
+from fastapi.testclient import TestClient
+
+from yyzj.server.app import create_app
 from yyzj.server.service import Service, _review_status, _sampled_cut
 from yyzj.storage.db import Db
 
@@ -69,6 +72,7 @@ def test_excluded_ratio_upgrade_alert_stays_level0(cfg, tmp_path):
     assert row["qc"]["review_reason"] == "excluded_ratio"
     alerts = [d for t, d in msgs if t == "alert"]
     assert any(a["level"] == 0 for a in alerts)
+    assert any(a["level"] == 0 and "已自动忽略" in a["msg"] for a in alerts)
     assert not any(a["level"] >= 1 and "数据质检" in a["msg"] for a in alerts)
     assert any(t == "review_pending" for t, _ in msgs)
 
@@ -110,3 +114,25 @@ def test_deviation_escalates_current_cut(cfg, tmp_path):
     row = db.get_cut(c.face.id, 2)
     assert row["status"] == "pending"
     assert row["qc"]["review_reason"] == "deviation"
+
+
+def test_batch_reject_endpoint(cfg, tmp_path):
+    c = replace(cfg, paths=replace(cfg.paths, var_dir=str(tmp_path)))
+    app = create_app(c, background=False)
+    with TestClient(app) as client:
+        db = app.state.svc.db
+        n = c.face.n_supports
+        for cut_no in (1, 2, 3):
+            db.insert_cut(c.face.id, cut_no, float(cut_no), f"2025-01-01 0{cut_no}:00:00",
+                          [30.0] * n, "sim", "pending", _qc(), [])
+
+        r = client.post("/api/v1/review/batch-reject", json={"cut_nos": [1, 2]})
+        assert r.status_code == 200 and r.json()["rejected"] == 2
+        assert db.get_cut(c.face.id, 1)["status"] == "rejected"
+        assert db.get_cut(c.face.id, 2)["status"] == "rejected"
+        assert db.get_cut(c.face.id, 3)["status"] == "pending"
+
+        r = client.post("/api/v1/review/batch-reject", json={"all_pending": True, "reason": "统一原因"})
+        assert r.status_code == 200 and r.json()["rejected"] == 1
+        cut = db.get_cut(c.face.id, 3)
+        assert cut["status"] == "rejected" and cut["reason"] == "统一原因"

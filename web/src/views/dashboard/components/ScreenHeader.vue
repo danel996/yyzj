@@ -17,6 +17,22 @@
         模型 <b>{{ store.model?.version ?? '未加载' }}</b>
         <template v-if="maeText"> · 实测MAE <b>{{ maeText }}</b></template>
       </span>
+      <span
+        v-if="staleness"
+        class="srv-chip stale-chip"
+        :class="staleness.className"
+        :title="staleness.title"
+      >
+        模型陈旧度 <b>{{ staleness.text }}</b>
+      </span>
+      <el-button
+        size="small"
+        class="history-btn"
+        title="查看每一刀、每个支架的历史数据"
+        @click="emit('open-history')"
+      >
+        历史数据
+      </el-button>
       <el-button
         size="small"
         class="review-btn"
@@ -24,7 +40,7 @@
         :title="reviewTitle"
         @click="emit('open-review')"
       >
-        待审 {{ store.pendingCount }}<template v-if="store.pendingBacklog"> · 积压</template>
+        待处理 {{ store.pendingCount }}<template v-if="store.pendingBacklog"> · 积压</template>
       </el-button>
       <span class="time-display">{{ clock.text }}</span>
     </div>
@@ -37,11 +53,11 @@ import { useClock } from '@/composables/useClock';
 import { fmt } from '@/utils/format';
 
 /**
- * 顶栏：工作面标题 + 实时连接开关 / 数据源 / 模型版本与实测 MAE / 待审入口 + 时钟。
+ * 顶栏：工作面标题 + 实时连接开关 / 数据源 / 模型版本与实测 MAE / 待处理入口 + 时钟。
  * 改造前的「系统正常 / N 个警告」是写死的假状态，已移除；告警状态以服务端推送为准。
  */
 withDefaults(defineProps<{ title?: string }>(), { title: '40109 工作面' });
-const emit = defineEmits<{ (event: 'open-review'): void }>();
+const emit = defineEmits<{ (event: 'open-review'): void; (event: 'open-history'): void }>();
 
 const store = useScreenStore();
 const clock = useClock();
@@ -76,9 +92,41 @@ const maeText = computed(() => {
   return mae === null || mae === undefined ? '' : `${fmt(mae)} / 基线 ${fmt(store.liveMae?.baseline_mae)}`;
 });
 
+function formatAge(hours: number): string {
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} 分钟`;
+  if (hours < 48) return `${hours.toFixed(1)} 小时`;
+  return `${(hours / 24).toFixed(1)} 天`;
+}
+
+/** 模型陈旧度：训练静默停摆时，版本号和预测曲线都可能看起来正常，必须有独立指示 */
+const staleness = computed(() => {
+  const m = store.model;
+  if (!m) return null;
+  const age = m.age_hours ?? null;
+  const behind = m.behind_cuts ?? null;
+  if (age === null && behind === null) return null;
+  const level =
+    (age !== null && age > 168) || (behind !== null && behind > 150)
+      ? 2
+      : (age !== null && age > 48) || (behind !== null && behind > 60)
+        ? 1
+        : 0;
+  const ageText = age === null ? '训练时间未知' : `训练 ${formatAge(age)}前`;
+  const behindText = behind === null ? '落后刀数未知' : `落后 ${behind} 刀`;
+  const title =
+    `距上次训练：${age === null ? '未知' : formatAge(age)}；落后最新刀：${behind ?? '未知'} 刀。` +
+    '超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。';
+  return {
+    text: `${ageText} · ${behindText}`,
+    level,
+    className: level === 2 ? 'danger' : level === 1 ? 'warn' : '',
+    title
+  };
+});
+
 const reviewTitle = computed(() =>
   store.pendingBacklog
-    ? `待审 ${store.pendingCount} 刀，已超过积压阈值 ${store.pendingThreshold} 刀，训练将停在当前时间点`
+    ? `待处理 ${store.pendingCount} 刀，已超过积压阈值 ${store.pendingThreshold} 刀，训练将停在当前时间点`
     : '打开审核与模型管理'
 );
 </script>
@@ -160,6 +208,19 @@ const reviewTitle = computed(() =>
   border-color: var(--screen-warn);
 }
 
+/* 模型陈旧度：黄色提醒，红色表示训练很可能已静默停摆 */
+.stale-chip.warn {
+  color: var(--screen-warn);
+  border-color: var(--screen-warn);
+  background: rgba(255, 145, 0, 0.12);
+}
+
+.stale-chip.danger {
+  color: var(--screen-danger);
+  border-color: var(--screen-danger);
+  background: rgba(255, 23, 68, 0.15);
+}
+
 .time-display {
   font-size: 13px;
   color: #90caf9;
@@ -175,6 +236,23 @@ const reviewTitle = computed(() =>
   border-radius: 10px;
   border: 1px solid #4fc3f7;
   background: rgba(79, 195, 247, 0.15);
+}
+
+.history-btn {
+  font-size: 12px;
+  color: #90caf9;
+  padding: 3px 10px;
+  height: 24px;
+  border-radius: 10px;
+  border: 1px solid #2b6ea8;
+  background: rgba(18, 45, 77, 0.6);
+}
+
+.history-btn:hover,
+.history-btn:focus {
+  color: #fff;
+  border-color: #4fc3f7;
+  background: rgba(79, 195, 247, 0.2);
 }
 
 .review-btn:hover,

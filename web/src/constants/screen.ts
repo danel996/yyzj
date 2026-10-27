@@ -1,16 +1,30 @@
 import type { AlertLevel, ModelStatus, ReviewMode, ReviewStatus, TrainMode } from '@/api/types';
 
-/** 状态/模式的中文名，用于表格与标签 */
-export const STATUS_TEXT: Record<string, string> = {
-  pending: '待审',
-  approved: '已通过',
-  auto_approved: '自动通过',
-  rejected: '已驳回',
+/** 单刀审核状态（审核表专用） */
+export const CUT_STATUS_TEXT: Record<ReviewStatus, string> = {
+  pending: '待处理',
+  approved: '已确认',
+  auto_approved: '自动放行',
+  rejected: '已作废'
+};
+
+/** 模型版本状态（模型表专用；rejected 表示未上线，不是“作废数据”） */
+export const MODEL_STATUS_TEXT: Record<ModelStatus, string> = {
   active: '在线',
   candidate: '待上线',
   archived: '历史',
-  finetune: '增量',
-  full: '全量'
+  rejected: '未上线'
+};
+
+/** 数据检查规则（qc.issues[].rule）的界面文案 */
+export const ISSUE_TEXT: Record<string, string> = {
+  invalid: '支架无读数',
+  over_range: '压力读数超范围',
+  order: '进刀记录错乱',
+  shape: '支架数不符',
+  excluded: '失效支架过多',
+  jump: '压力突跳',
+  stuck: '读数卡死'
 };
 
 /** Element Plus 标签配色：审核状态 */
@@ -31,26 +45,26 @@ export const MODEL_TAG: Record<ModelStatus, 'success' | 'warning' | 'info' | 'da
 
 /** 审核模式只保留 hybrid / manual；auto 不再是运行模式 */
 export const REVIEW_MODE_TEXT: Record<ReviewMode, string> = {
-  hybrid: '混合（质检异常需人工）',
-  manual: '人工（全部需审核）'
+  hybrid: '自动放行正常数据（异常时人工确认）',
+  manual: '全部人工确认'
 };
 
-/** 待审原因（qc.review_reason）：拦截规则名统一显示为“质检拦截” */
+/** 待处理原因（qc.review_reason） */
 export const REVIEW_REASON_TEXT: Record<string, string> = {
-  invalid: '质检拦截',
-  over_range: '质检拦截',
-  order: '质检拦截',
-  shape: '质检拦截',
-  excluded: '质检拦截',
-  blocked: '质检拦截',
-  manual: '人工模式',
-  excluded_ratio: '剔除占比',
-  sampled: '抽样',
-  regression: '模型回归',
-  deviation: '偏差过大'
+  invalid: '数据异常',
+  over_range: '数据异常',
+  order: '数据异常',
+  shape: '数据异常',
+  excluded: '数据异常',
+  blocked: '数据异常',
+  manual: '人工复核（全部）',
+  excluded_ratio: '失效支架过多',
+  sampled: '定期抽检',
+  regression: '模型误差偏高',
+  deviation: '预测与实际不符'
 };
 
-/** Element Plus 标签配色：待审原因 */
+/** Element Plus 标签配色：待处理原因 */
 export const REVIEW_REASON_TAG: Record<string, 'primary' | 'success' | 'warning' | 'info' | 'danger'> = {
   invalid: 'danger',
   over_range: 'danger',

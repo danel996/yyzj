@@ -50,6 +50,12 @@ class BatchApproveReq(BaseModel):
     all_pending: bool = False
 
 
+class BatchRejectReq(BaseModel):
+    cut_nos: list[int] = []
+    all_pending: bool = False
+    reason: str | None = None
+
+
 class SettingsReq(BaseModel):
     review_mode: Literal["hybrid", "manual"] | None = None
     auto_promote: bool | None = None
@@ -63,11 +69,15 @@ class TrainReq(BaseModel):
 
 
 def _cut_summary(c: dict) -> dict:
+    qc = c["qc"] or {}
+    issues = qc.get("issues", [])
     return {k: c[k] for k in ("cut_no", "distance_m", "cut_time", "status", "source", "reviewer", "reviewed_at",
                               "reason", "excluded")} | {
-        "issues": [i["rule"] for i in (c["qc"] or {}).get("issues", [])],
-        "bad_supports": (c["qc"] or {}).get("bad_supports", []),
-        "review_reason": (c["qc"] or {}).get("review_reason")}
+        "issues": [i["rule"] for i in issues],
+        "issues_detail": [{"rule": i["rule"], "count": len(i.get("supports") or []),
+                           "supports": i.get("supports") or []} for i in issues],
+        "bad_supports": qc.get("bad_supports", []),
+        "review_reason": qc.get("review_reason")}
 
 
 def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
@@ -169,6 +179,47 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             raise HTTPException(404, "暂无数据")
         return {**_cut_summary(rows[0]), "values": rows[0]["values"], "qc": rows[0]["qc"]}
 
+    # ---------- 历史数据 ----------
+    @api.get("/history/cuts")
+    async def history_cuts(limit: int = Query(5000, ge=1, le=20000)):
+        """历史刀列表（不含 172 个读数，避免一次传输过大）；详情复用 /review/cuts/{cut_no}。"""
+        rows = await run(lambda: db.list_cuts(face, limit=limit, desc=True))
+        return [_cut_summary(c) for c in rows]
+
+    @api.get("/history/supports/{support}")
+    async def history_support(support: int, limit: int = Query(5000, ge=1, le=20000)):
+        """单个支架的历史实测压力序列。"""
+        if not 1 <= support <= cfg.face.n_supports:
+            raise HTTPException(422, f"支架号需在 1–{cfg.face.n_supports}")
+        rows = await run(lambda: db.list_cuts(face, limit=limit))
+        items = []
+        for c in rows:
+            values = c.get("values") or []
+            items.append({
+                "cut_no": c["cut_no"],
+                "distance_m": c["distance_m"],
+                "cut_time": c["cut_time"],
+                "value": values[support - 1] if len(values) >= support else None,
+            })
+        return {"support": support, "items": items}
+
+    @api.get("/surface")
+    async def surface(limit: int = Query(300, ge=20, le=1000)):
+        """围岩压力 3D 颜色映射：最近 N 刀的实测/预测矩阵（刀号 × 支架）。"""
+        rows = await run(lambda: db.list_cuts(face, limit=limit, desc=True))
+        rows.reverse()
+        items = []
+        for c in rows:
+            pred = await run(db.get_prediction, face, c["cut_no"])
+            items.append({
+                "cut_no": c["cut_no"],
+                "distance_m": c["distance_m"],
+                "cut_time": c["cut_time"],
+                "values": c["values"],
+                "predicted": pred["values"] if pred else None,
+            })
+        return {"n_supports": cfg.face.n_supports, "items": items}
+
     @api.get("/alerts")
     async def alerts():
         return list(svc.alerts)
@@ -223,10 +274,24 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         done = 0
         for n in nos:
             with contextlib.suppress(KeyError):
-                await run(svc.review, n, "approve", "大屏", None, "批量通过")
+                await run(svc.review, n, "approve", "大屏", None, "批量确认")
                 done += 1
         await _after_review()
         return {"approved": done}
+
+    @api.post("/review/batch-reject")
+    async def batch_reject(req: BatchRejectReq):
+        nos = req.cut_nos
+        if req.all_pending:
+            nos = [c["cut_no"] for c in await run(lambda: db.list_cuts(face, status="pending", limit=10 ** 6))]
+        reason = (req.reason or "").strip() or "批量作废"
+        done = 0
+        for n in nos:
+            with contextlib.suppress(KeyError):
+                await run(svc.review, n, "reject", "大屏", None, reason)
+                done += 1
+        await _after_review()
+        return {"rejected": done}
     # ---------- 设置 / 模型 / 训练 ----------
     @api.get("/settings")
     async def get_settings():

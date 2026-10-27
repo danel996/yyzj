@@ -1,6 +1,6 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios';
 import { API_BASE } from '@/config';
-import type { CutDetail, CutSummary, ModelInfo, ModelList, ReviewList, Settings, TrainRequest } from './types';
+import type { CutDetail, CutSummary, HistorySupport, ModelInfo, ModelList, ReviewList, Settings, SurfaceData, TrainRequest } from './types';
 
 /** 服务端返回体里的 detail 可能是字符串，也可能是校验错误数组 */
 type Detail = string | { msg?: string }[] | Record<string, unknown>;
@@ -38,8 +38,25 @@ export const approveCut = (cutNo: number, excludeSupports: number[] | null, reas
 export const rejectCut = (cutNo: number, reason: string) =>
   http.post<CutSummary>(`/review/cuts/${cutNo}/reject`, { reason }).then((r) => r.data);
 
-export const batchApprove = (allPending = true) =>
-  http.post<{ approved: number }>('/review/batch-approve', { all_pending: allPending }).then((r) => r.data);
+export const batchApprove = (allPending = true, cutNos: number[] = []) =>
+  http.post<{ approved: number }>('/review/batch-approve', { all_pending: allPending, cut_nos: cutNos }).then((r) => r.data);
+
+export const batchReject = (allPending = true, cutNos: number[] = [], reason?: string) =>
+  http.post<{ rejected: number }>('/review/batch-reject', { all_pending: allPending, cut_nos: cutNos, reason }).then((r) => r.data);
+
+// ---------- 历史数据 ----------
+export const fetchHistoryCuts = (limit = 5000) =>
+  http.get<CutSummary[]>('/history/cuts', { params: { limit } }).then((r) => r.data);
+
+/** 兼容旧服务端：没有 /history/* 时仍可用 /cuts 拉历史（带 172 个读数，较大）。 */
+export const fetchCuts = (limit = 2000) =>
+  http.get<CutSummary[]>('/cuts', { params: { limit } }).then((r) => r.data);
+
+export const fetchHistorySupport = (support: number, limit = 5000) =>
+  http.get<HistorySupport>(`/history/supports/${support}`, { params: { limit } }).then((r) => r.data);
+
+export const fetchSurface = (limit = 300) =>
+  http.get<SurfaceData>('/surface', { params: { limit } }).then((r) => r.data);
 
 // ---------- 设置 / 模型 / 训练 ----------
 export const fetchSettings = () => http.get<Settings>('/settings').then((r) => r.data);

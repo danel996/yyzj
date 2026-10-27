@@ -1,0 +1,56 @@
+import axios, { AxiosError, type AxiosInstance } from 'axios';
+import { API_BASE } from '@/config';
+import type { CutDetail, CutSummary, ModelInfo, ModelList, ReviewList, Settings, TrainRequest } from './types';
+
+/** 服务端返回体里的 detail 可能是字符串，也可能是校验错误数组 */
+type Detail = string | { msg?: string }[] | Record<string, unknown>;
+
+const http: AxiosInstance = axios.create({
+  baseURL: API_BASE,
+  timeout: 20000,
+  headers: { 'Content-Type': 'application/json' }
+});
+
+function errorMessage(error: AxiosError<{ detail?: Detail }>): string {
+  const detail = error.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail.length > 0) return detail.map((d) => d.msg ?? '').join('；');
+  if (error.code === 'ECONNABORTED') return '请求超时，请检查服务端是否运行';
+  if (!error.response) return '无法连接服务端，请检查网络或 pixi run serve';
+  return `请求失败（${error.response.status}）`;
+}
+
+http.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError<{ detail?: Detail }>) => Promise.reject(new Error(errorMessage(error)))
+);
+
+// ---------- 数据审核 ----------
+export const fetchReviewCuts = (status: string, limit = 200) =>
+  http.get<ReviewList>('/review/cuts', { params: { status, limit } }).then((r) => r.data);
+
+export const fetchReviewDetail = (cutNo: number) => http.get<CutDetail>(`/review/cuts/${cutNo}`).then((r) => r.data);
+
+/** excludeSupports 传 null 表示保留质检自动剔除的支架，传数组则整体替换 */
+export const approveCut = (cutNo: number, excludeSupports: number[] | null, reason?: string) =>
+  http.post<CutSummary>(`/review/cuts/${cutNo}/approve`, { exclude_supports: excludeSupports, reason: reason || null }).then((r) => r.data);
+
+export const rejectCut = (cutNo: number, reason: string) =>
+  http.post<CutSummary>(`/review/cuts/${cutNo}/reject`, { reason }).then((r) => r.data);
+
+export const batchApprove = (allPending = true) =>
+  http.post<{ approved: number }>('/review/batch-approve', { all_pending: allPending }).then((r) => r.data);
+
+// ---------- 设置 / 模型 / 训练 ----------
+export const fetchSettings = () => http.get<Settings>('/settings').then((r) => r.data);
+
+export const putSettings = (patch: Partial<Settings>) => http.put<Settings>('/settings', patch).then((r) => r.data);
+
+export const fetchModels = () => http.get<ModelList>('/models').then((r) => r.data);
+
+export const activateModel = (version: string) => http.post<ModelInfo>(`/models/${version}/activate`).then((r) => r.data);
+
+export const fetchTrainRequests = () => http.get<TrainRequest[]>('/train/requests').then((r) => r.data);
+
+export const requestTrain = (mode: 'finetune' | 'full') =>
+  http.post<{ id: number; status: string }>('/train', { mode }).then((r) => r.data);

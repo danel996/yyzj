@@ -1,0 +1,284 @@
+/* =========================================================
+   大屏全局样式：深色科技主题基础变量 + 三列布局骨架
+   （面板/统计块等共享样式放这里，组件私有样式写在各自 <style scoped>）
+   ========================================================= */
+:root {
+  --screen-bg: #060d18;
+  --screen-panel-from: #0a1f3d;
+  --screen-panel-to: #070f1a;
+  --screen-border: #1a4a7a;
+  --screen-border-soft: #1e3a5a;
+  --screen-accent: #4fc3f7;
+  --screen-dim: #90caf9;
+  --screen-text: #e3f2fd;
+  --screen-safe: #00e676;
+  --screen-warn: #ff9100;
+  --screen-danger: #ff1744;
+  --screen-mono: 'Consolas', 'Monaco', 'Courier New', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--screen-bg);
+  color: #fff;
+  font-family: 'Microsoft YaHei', 'PingFang SC', Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ===== 整体骨架 ===== */
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--screen-bg);
+}
+
+.main-container {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+/* 左侧主列：液压支架在上、3D 反演在下；右侧预警占满整列高度 */
+.left-col {
+  display: flex;
+  flex-direction: column;
+  flex: 3;
+  min-width: 0;
+  gap: 8px;
+}
+
+.left-col > .hydraulic-cell {
+  flex: 1;
+}
+
+.left-col > .inversion-cell {
+  flex: 1;
+}
+
+.main-container > .alerts-cell {
+  flex: 1;
+  min-width: 300px;
+  max-width: 420px;
+}
+
+/* ===== 模块面板 ===== */
+.module-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: linear-gradient(180deg, var(--screen-panel-from) 0%, var(--screen-panel-to) 100%);
+  border: 1px solid var(--screen-border);
+  border-radius: 4px;
+  padding: 8px;
+  box-shadow: 0 0 12px rgba(26, 74, 122, 0.2), inset 0 0 20px rgba(79, 195, 247, 0.03);
+  overflow: hidden;
+  position: relative;
+}
+
+.module-panel::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--screen-accent), transparent);
+  opacity: 0.6;
+}
+
+.module-title {
+  font-size: 13px;
+  color: var(--screen-accent);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--screen-border-soft);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.module-title .sub {
+  font-size: 10px;
+  color: var(--screen-dim);
+  white-space: nowrap;
+}
+
+.module-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* ===== 统计块 ===== */
+.module-stats {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 4px;
+  flex-shrink: 0;
+}
+
+.stat-box {
+  flex: 1;
+  background: rgba(18, 45, 77, 0.6);
+  border: 1px solid var(--screen-border-soft);
+  border-radius: 3px;
+  padding: 4px;
+  text-align: center;
+  font-size: 10px;
+  color: var(--screen-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stat-box .num {
+  font-size: 13px;
+  font-weight: bold;
+  display: block;
+  color: var(--screen-text);
+}
+
+/* ===== 图表容器 ===== */
+.module-chart {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--screen-dim);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* ===== 等级配色 ===== */
+.level-0 {
+  color: var(--screen-safe);
+}
+
+.level-1 {
+  color: var(--screen-warn);
+}
+
+.level-2 {
+  color: var(--screen-danger);
+  animation: blink 1.5s infinite;
+}
+
+/* 统计块数值的等级配色需要压过 .stat-box .num 的默认色 */
+.stat-box .num.level-0 {
+  color: var(--screen-safe);
+}
+
+.stat-box .num.level-1 {
+  color: var(--screen-warn);
+}
+
+.stat-box .num.level-2 {
+  color: var(--screen-danger);
+  animation: blink 1.5s infinite;
+}
+
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* ===== 预警列表 ===== */
+.alert-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: rgba(10, 20, 35, 0.5);
+  border-radius: 3px;
+  padding: 6px;
+}
+
+.alert-item {
+  padding: 3px 0;
+  border-bottom: 1px solid var(--screen-border-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.alert-item:last-child {
+  border-bottom: none;
+}
+
+.alert-time {
+  color: var(--screen-dim);
+  font-size: 10px;
+  margin-right: 5px;
+  font-family: var(--screen-mono);
+}
+
+/* ===== 服务端状态胶囊 ===== */
+.srv-chip {
+  font-size: 12px;
+  color: var(--screen-dim);
+  padding: 2px 8px;
+  border: 1px solid var(--screen-border-soft);
+  border-radius: 10px;
+  background: rgba(18, 45, 77, 0.5);
+  white-space: nowrap;
+}
+
+.srv-chip b {
+  color: #fff;
+  font-weight: normal;
+}
+
+.srv-chip.off {
+  color: var(--screen-warn);
+  border-color: var(--screen-warn);
+}
+
+/* ===== 滚动条（暗色细条） ===== */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(10, 20, 35, 0.6);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e3a5a;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2b6ea8;
+}

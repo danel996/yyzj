@@ -1,0 +1,53 @@
+[workspace]
+authors = ["dlj <anheihb03dlj@163.com>"]
+# 清华 TUNA 的 conda-forge 镜像
+channels = ["https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge/"]
+name = "yyzj"
+platforms = ["win-64"]
+version = "0.1.0"
+
+[tasks]
+# 全部任务都走 run.py，与现场不装 pixi 时的启动方式保持一致。
+# 等价的原命令见 README.md「运行方式」。
+# 用 40109 历史数据训练初始模型 v0001
+bootstrap = "python run.py bootstrap"
+# 训练器守护进程：按审核通过的新数据自动更新模型
+trainer = "python run.py trainer"
+# 仿真"对方数据库"：按 40109 统计特征持续写入假数据
+sim = "python run.py sim"
+# API + WebSocket 服务（含数据接入轮询），大屏地址 http://127.0.0.1:8000/
+serve = "python run.py serve"
+# 清空运行数据 var/（本地库、模型、仿真库），回到首次运行前的状态
+reset = "python run.py reset"
+# 多步预测误差增长评估（horizon 1–5，对比两条基线；仅研究用，不对外）
+eval-horizon = "python run.py eval-horizon"
+# 环境自检：Python 版本、依赖、配置、数据文件
+check = "python run.py check"
+# 大屏前端（Vite + Vue3 + Element Plus）：首次 npm install，构建产物 web/dist
+web-install = "npm --prefix web install"
+web-build = "npm --prefix web run build"
+web-dev = "npm --prefix web run dev"
+test = "python run.py test"
+
+# Python 解释器必须由 conda 提供，其余依赖统一从 PyPI 安装
+[dependencies]
+python = "3.10.9.*"
+
+[pypi-dependencies]
+numpy = "==2.2.6"
+pandas = "==2.3.3"
+matplotlib = "==3.10.8"
+scikit-learn = "==1.7.2"
+tensorflow = "==2.20.0"
+openpyxl = "==3.1.5"
+fastapi = "==0.162.0"
+uvicorn = "==0.54.0"
+websockets = "==16.1.1"
+sqlalchemy = "==2.0.55"
+tomli = "==2.5.0"
+httpx = "==0.28.1"
+pytest = "==9.1.1"
+
+[pypi-options]
+# 清华 PyPI 镜像
+index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"

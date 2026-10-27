@@ -1,0 +1,35 @@
+# ===== Python / pixi =====
+# 项目自带解释器与依赖约 2 GB，不入库；.pixi/config.toml 是人工维护的少量配置，保留
+.pixi/*
+!.pixi/config.toml
+# pip 开发环境
+.venv/
+# 离线依赖包（只有重建 .pixi 环境时才用得上）
+wheels/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ===== 前端 =====
+# 依赖目录（约 250 MB），npm install / npm ci 可重建
+node_modules/
+web/node_modules/
+
+# ===== 运行数据与打包产物 =====
+# 本地库、仿真库、模型版本
+var/
+# package-dev.bat / package-deploy.bat 输出
+packages/
+# legacy 研究脚本生成的 CDF 图
+cdf_plot.png
+# 日志
+*.log
+
+# ===== 工具 / 系统 =====
+# Reasonix 会话元数据
+.reasonix/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini

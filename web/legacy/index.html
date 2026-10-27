@@ -1,0 +1,1488 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>煤矿灾害监测与预警系统（水平三列布局）</title>
+    <link rel="icon" href="data:,">
+    <!-- 本地托管，矿井内网无需外网 -->
+    <script src="vendor/echarts.min.js"></script>
+    <script src="vendor/echarts-gl.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body {
+            width: 100%; height: 100%;
+            font-family: "Microsoft YaHei", sans-serif;
+            background: #060d18;
+            color: #fff;
+            overflow: hidden;
+        }
+
+        /* ===== Header ===== */
+        .header {
+            height: 50px;
+            background: linear-gradient(90deg, #070f1a 0%, #0c2848 40%, #0c2848 60%, #070f1a 100%);
+            border-bottom: 1px solid #1a4a7a;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 0 24px;
+            flex-shrink: 0;
+            position: relative;
+        }
+        .header::after {
+            content: '';
+            position: absolute;
+            bottom: -1px; left: 10%; right: 10%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, #4fc3f7, transparent);
+            box-shadow: 0 0 8px #4fc3f7;
+        }
+        .header h1 {
+            font-size: 20px;
+            color: #fff;
+            letter-spacing: 3px;
+            text-shadow: 0 0 12px rgba(79,195,247,0.5);
+        }
+        .header h1 span {
+            color: #4fc3f7;
+        }
+        .status-bar { display: flex; gap: 20px; align-items: center; }
+        .status-item { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+        .status-indicator {
+            width: 9px; height: 9px; border-radius: 50%;
+        }
+        .normal { background: #00e676; box-shadow: 0 0 8px #00e676; }
+        .warning { background: #ff9100; box-shadow: 0 0 8px #ff9100; }
+        .danger { background: #ff1744; box-shadow: 0 0 8px #ff1744; }
+        .time-display { font-size: 13px; color: #90caf9; font-family: monospace; }
+
+        /* ===== Main Container (三列) ===== */
+        .main-container {
+            display: flex;
+            flex-direction: row;
+            height: calc(100vh - 90px);
+            padding: 8px;
+            gap: 8px;
+        }
+
+        /* 列 */
+        .column {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            overflow: hidden;
+        }
+        .col-left { flex: 1; }
+        .col-center { flex: 1.5; }
+        .col-right { flex: 1; }
+
+        /* 列标题（带编号圆圈） */
+        .column-header {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 6px 12px;
+            background: linear-gradient(90deg, #0a1f3d, #0d2b4e);
+            border: 1px solid #1a4a7a;
+            border-radius: 4px;
+            box-shadow: 0 0 10px rgba(26,74,122,0.3), inset 0 0 15px rgba(79,195,247,0.05);
+            flex-shrink: 0;
+        }
+        .col-num {
+            width: 26px; height: 26px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #4fc3f7, #1976d2);
+            display: flex; align-items: center; justify-content: center;
+            font-size: 14px; font-weight: bold;
+            color: #fff;
+            box-shadow: 0 0 10px rgba(79,195,247,0.4);
+        }
+        .col-title {
+            font-size: 15px; font-weight: bold;
+            color: #fff;
+            letter-spacing: 1px;
+        }
+        .col-title span { color: #90caf9; font-size: 12px; font-weight: normal; margin-left: 8px; }
+
+        /* 模块面板 */
+        .module-panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            background: linear-gradient(180deg, #0a1f3d 0%, #070f1a 100%);
+            border: 1px solid #1a4a7a;
+            border-radius: 4px;
+            padding: 8px;
+            box-shadow: 0 0 12px rgba(26,74,122,0.2), inset 0 0 20px rgba(79,195,247,0.03);
+            overflow: hidden;
+            position: relative;
+        }
+        .module-panel::before {
+            content: '';
+            position: absolute; top: 0; left: 0; right: 0; height: 2px;
+            background: linear-gradient(90deg, transparent, #4fc3f7, transparent);
+            opacity: 0.6;
+        }
+
+        .module-title {
+            font-size: 13px; color: #4fc3f7;
+            padding-bottom: 4px; margin-bottom: 4px;
+            border-bottom: 1px solid #1e3a5a;
+            display: flex; justify-content: space-between; align-items: center;
+            flex-shrink: 0;
+        }
+        .module-title .sub { font-size: 10px; color: #90caf9; }
+        .inversion-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .inversion-select {
+            height: 22px;
+            padding: 0 20px 0 8px;
+            background: rgba(18,45,77,0.85);
+            border: 1px solid #2b6ea8;
+            border-radius: 3px;
+            color: #e3f2fd;
+            font-size: 10px;
+            outline: none;
+            cursor: pointer;
+        }
+        .inversion-select:focus {
+            border-color: #4fc3f7;
+            box-shadow: 0 0 6px rgba(79,195,247,0.35);
+        }
+        .inversion-select option {
+            background: #0a1f3d;
+            color: #e3f2fd;
+        }
+
+        .module-stats {
+            display: flex; gap: 6px; margin-bottom: 4px; flex-shrink: 0;
+        }
+        .stat-box {
+            flex: 1;
+            background: rgba(18,45,77,0.6);
+            border: 1px solid #1e3a5a;
+            border-radius: 3px;
+            padding: 4px;
+            text-align: center;
+            font-size: 10px;
+        }
+        .stat-box .num { font-size: 13px; font-weight: bold; display: block; }
+
+        .module-chart {
+            flex: 1;
+            min-height: 0;
+            position: relative;
+        }
+        .module-chart-half {
+            flex: 1;
+            min-height: 0;
+            position: relative;
+        }
+        .insar-section-label {
+            flex-shrink: 0;
+            margin: 2px 0 3px;
+            padding-left: 8px;
+            border-left: 2px solid #4fc3f7;
+            color: #90caf9;
+            font-size: 10px;
+            line-height: 1.4;
+        }
+        .insar-rate-map {
+            flex: 1.15;
+            min-height: 0;
+        }
+        #insar-chart {
+            flex: 1;
+            min-height: 0;
+        }
+
+        .warning-level-0 { color: #00e676; }
+        .warning-level-1 { color: #ff9100; }
+        .warning-level-2 { color: #ff1744; animation: blink 1.5s infinite; }
+        @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+        /* 右列内部小模块 */
+        .small-module { flex: 1; }
+
+        /* 预警列表 */
+        .alert-panel {
+            flex: 1;
+            overflow-y: auto;
+            background: rgba(10,20,35,0.5);
+            border-radius: 3px;
+            padding: 6px;
+        }
+        .alert-item {
+            padding: 3px 0;
+            border-bottom: 1px solid #1e3a5a;
+            font-size: 11px;
+            line-height: 1.5;
+        }
+        .alert-item:last-child { border-bottom: none; }
+        .alert-time { color: #90caf9; font-size: 10px; margin-right: 5px; font-family: monospace; }
+
+        /* 底部流程条 */
+        .bottom-bar {
+            height: 40px;
+            background: linear-gradient(90deg, #070f1a, #0a1f3d, #070f1a);
+            border-top: 1px solid #1a4a7a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 0 20px;
+            flex-shrink: 0;
+            position: relative;
+        }
+        .bottom-bar::before {
+            content: '';
+            position: absolute; top: -1px; left: 15%; right: 15%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, #4fc3f7, transparent);
+        }
+        .flow-item {
+            display: flex; align-items: center; gap: 6px;
+            background: rgba(18,45,77,0.5);
+            border: 1px solid #1e3a5a;
+            border-radius: 20px;
+            padding: 4px 14px;
+            font-size: 12px;
+            color: #90caf9;
+        }
+        .flow-item.active {
+            border-color: #4fc3f7;
+            box-shadow: 0 0 10px rgba(79,195,247,0.3);
+            color: #fff;
+        }
+        .flow-icon {
+            width: 18px; height: 18px; border-radius: 50%;
+            background: #1e3a5a;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 10px;
+        }
+        .flow-arrow {
+            color: #4fc3f7;
+            font-size: 14px;
+        }
+
+        [hidden] { display: none !important; }
+
+        /* ===== 服务端联动：顶栏状态 ===== */
+        .srv-chip {
+            font-size: 12px; color: #90caf9;
+            padding: 2px 8px; border: 1px solid #1e3a5a; border-radius: 10px;
+            background: rgba(18,45,77,0.5); white-space: nowrap;
+        }
+        .srv-chip b { color: #fff; font-weight: normal; }
+        .srv-chip.off { color: #ff9100; border-color: #ff9100; }
+        /* 实时连接开关：沿用 srv-chip 外观，点击切换 WebSocket 连接 */
+        .srv-chip.conn-btn {
+            font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+            transition: background .2s, border-color .2s, color .2s;
+        }
+        .srv-chip.conn-btn::before {
+            content: ''; width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0;
+            background: #00e676; box-shadow: 0 0 6px #00e676;
+        }
+        .srv-chip.conn-btn.off::before { background: #ff9100; box-shadow: 0 0 6px #ff9100; }
+        .srv-chip.conn-btn:hover, .srv-chip.conn-btn:focus-visible {
+            background: rgba(79,195,247,.25); border-color: #4fc3f7; outline: none;
+        }
+        .srv-chip.conn-btn.off:hover, .srv-chip.conn-btn.off:focus-visible {
+            background: rgba(255,145,0,.2); border-color: #ff9100;
+        }
+        .review-btn {
+            font-size: 12px; color: #fff; cursor: pointer;
+            padding: 3px 10px; border-radius: 10px;
+            border: 1px solid #4fc3f7; background: rgba(79,195,247,0.15);
+        }
+        .review-btn.has-pending { border-color: #ff9100; background: rgba(255,145,0,0.25); animation: blink 2s infinite; }
+        .view-switch { display: flex; gap: 4px; }
+        .view-switch button {
+            font-size: 10px; color: #90caf9; background: rgba(18,45,77,0.85);
+            border: 1px solid #2b6ea8; border-radius: 3px; padding: 1px 6px; cursor: pointer;
+        }
+        .view-switch button.on { color: #fff; border-color: #4fc3f7; box-shadow: 0 0 6px rgba(79,195,247,0.35); }
+
+        /* ===== 审核抽屉 ===== */
+        .drawer {
+            position: fixed; top: 50px; right: 0; bottom: 40px; width: 560px; max-width: 100vw;
+            background: linear-gradient(180deg, #0a1f3d 0%, #070f1a 100%);
+            border-left: 1px solid #4fc3f7; box-shadow: -6px 0 24px rgba(0,0,0,0.6);
+            transform: translateX(100%); transition: transform .25s ease;
+            z-index: 50; display: flex; flex-direction: column; padding: 10px; gap: 8px;
+        }
+        .drawer.open { transform: translateX(0); }
+        .drawer-head { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }        .drawer-tabs { display: flex; gap: 4px; flex: 1; }
+        .drawer-tabs button, .btn {
+            font-size: 12px; color: #e3f2fd; background: rgba(18,45,77,0.85);
+            border: 1px solid #2b6ea8; border-radius: 3px; padding: 4px 10px; cursor: pointer;
+        }
+        .drawer-tabs button.on { border-color: #4fc3f7; color: #fff; box-shadow: 0 0 6px rgba(79,195,247,0.35); }
+        .btn:disabled { opacity: .4; cursor: not-allowed; }
+        .btn.ok { border-color: #00e676; }
+        .btn.bad { border-color: #ff1744; }
+        .btn.warn { border-color: #ff9100; }
+        .drawer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+        .drawer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: #90caf9; flex-shrink: 0; }
+        .drawer-row input[type=number], .drawer-row input[type=password], .drawer-row input[type=text] {
+            width: 70px; height: 24px; background: rgba(18,45,77,0.85); color: #e3f2fd;
+            border: 1px solid #2b6ea8; border-radius: 3px; padding: 0 6px; font-size: 12px;
+        }
+        .drawer-row input[type=password], .drawer-row input[type=text] { width: 150px; }
+        .drawer-list { flex: 1; min-height: 80px; overflow-y: auto; border: 1px solid #1e3a5a; border-radius: 3px; }
+        .drawer-list table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        .drawer-list th { position: sticky; top: 0; background: #0d2b4e; color: #4fc3f7; font-weight: normal; padding: 4px; text-align: left; }
+        .drawer-list td { padding: 3px 4px; border-bottom: 1px solid #1e3a5a; color: #e3f2fd; }
+        .drawer-list tr.sel td { background: rgba(79,195,247,0.18); }
+        .drawer-list tr:hover td { background: rgba(79,195,247,0.08); cursor: pointer; }
+        .tag { display: inline-block; padding: 0 5px; border-radius: 8px; font-size: 10px; border: 1px solid #1e3a5a; }
+        .tag.pending { color: #ff9100; border-color: #ff9100; }
+        .tag.rejected { color: #ff1744; border-color: #ff1744; }
+        .tag.approved, .tag.auto_approved, .tag.active { color: #00e676; border-color: #00e676; }
+        .tag.candidate { color: #4fc3f7; border-color: #4fc3f7; }
+        #review-detail-chart { height: 210px; flex-shrink: 0; }
+        .drawer-msg { font-size: 11px; color: #ff9100; min-height: 14px; flex-shrink: 0; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>煤矿灾害监测与预警系统</h1>
+        <div class="status-bar">
+            <div class="status-item"><div class="status-indicator normal"></div><span>系统正常</span></div>
+            <div class="status-item"><div class="status-indicator warning"></div><span>5个警告</span></div>
+            <div class="status-item"><div class="status-indicator danger"></div><span>2个危险</span></div>
+            <button type="button" class="srv-chip conn-btn off" id="srv-conn" title="实时连接已关闭，点击恢复" aria-pressed="false">未连接</button>
+            <div class="srv-chip" id="srv-source" title="数据来源">数据源 <b>-</b></div>
+            <div class="srv-chip" id="srv-model" title="当前模型版本与最近 20 刀实测误差">模型 <b>-</b></div>
+            <button type="button" class="review-btn" id="review-open" aria-haspopup="dialog" aria-controls="review-drawer">审核 / 模型 · 待审 <span id="pending-count">0</span></button>
+            <div class="time-display" id="current-time">2023-11-15 14:30:25</div>
+        </div>
+    </div>
+
+    <div class="main-container">
+        <!-- ===== 第1列：井上灾害监测 ===== -->
+        <div class="column col-left">
+            <div class="column-header">
+                <div class="col-num">1</div>
+                <div class="col-title">井上灾害监测 <span>地表形变 · 沉降监控</span></div>
+            </div>
+            <div class="module-panel">
+                <div class="module-title">
+                    <span>InSAR 地表形变监测</span>
+                    <span class="sub">Sentinel-1 / 12天 / LOS向</span>
+                </div>
+                <div class="module-stats">
+                    <div class="stat-box"><span class="num" id="insar-max-disp">-15.2 mm</span>最大累计形变</div>
+                    <div class="stat-box"><span class="num warning-level-2" id="insar-max-rate">-1.32 mm/d</span>最大速率</div>
+                    <div class="stat-box"><span class="num" id="insar-point-count">5 个</span>监测点</div>
+                </div>
+                <div class="insar-section-label">InSAR 地表形变速率分布图</div>
+                <div id="insar-rate-map" class="module-chart insar-rate-map"></div>
+                <div class="insar-section-label">InSAR 地表形变监测曲线</div>
+                <div id="insar-chart" class="module-chart"></div>
+            </div>
+        </div>
+
+        <!-- ===== 第2列：井下灾害监测 ===== -->
+        <div class="column col-center">
+            <div class="column-header">
+                <div class="col-num">2</div>
+                <div class="col-title">井下灾害监测 <span>围岩压力 · 支护 · 振动</span></div>
+            </div>
+            <!-- 3D 大图 -->
+            <div class="module-panel" style="flex:1.8;">
+                <div class="module-title">
+                    <span id="inversion-title">工作面围岩压力反演（3D）</span>
+                    <div class="inversion-controls">
+                        <span class="sub" id="inversion-sub">1000m×300m×30m / 压力</span>
+                        <select id="inversion-select" class="inversion-select" aria-label="选择3D反演类型">
+                            <option value="pressure" selected>围岩压力</option>
+                            <option value="frequency">振动频率</option>
+                            <option value="velocity">振动速率</option>
+                            <option value="acceleration">振动加速度</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="module-stats">
+                    <div class="stat-box"><span class="num" id="inv-max">42.6 MPa</span><span id="inv-max-label">最大反演压力</span></div>
+                    <div class="stat-box"><span class="num" id="inv-avg">28.3 MPa</span><span id="inv-avg-label">平均压力</span></div>
+                    <div class="stat-box"><span class="num warning-level-1" id="inv-area">18%</span><span id="inv-area-label">高应力区占比</span></div>
+                </div>
+                <div id="main-chart" class="module-chart"></div>
+            </div>
+            <!-- 液压支架 -->
+            <div class="module-panel" style="flex:1;">
+                <div class="module-title">
+                    <span>液压支架支撑压力</span>
+                    <div class="inversion-controls">
+                        <span class="sub" id="hyd-sub">等待服务端数据…</span>
+                        <div class="view-switch" role="group" aria-label="液压支架视图">
+                            <button type="button" class="on" data-view="line" aria-pressed="true">实测/预测</button>
+                            <button type="button" data-view="cloud" aria-pressed="false">历史云图</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="module-stats">
+                    <div class="stat-box"><span class="num" id="hyd-max">39.6 MPa</span>最大压力</div>
+                    <div class="stat-box"><span class="num warning-level-2" id="hyd-over">6 个</span>超限</div>
+                    <div class="stat-box"><span class="num" id="hyd-avg">29.8 MPa</span>平均压力</div>
+                    <div class="stat-box"><span class="num" id="hyd-pred-max">-</span><span id="hyd-pred-label">下一刀预测最大</span></div>
+                </div>
+                <div id="hydraulic-module-chart" class="module-chart"></div>
+            </div>
+        </div>
+
+        <!-- ===== 第3列：监测结果与预警 ===== -->
+        <div class="column col-right">
+            <div class="column-header">
+                <div class="col-num">3</div>
+                <div class="col-title">监测结果与预警 <span>光纤传感 · 实时告警</span></div>
+            </div>
+            <div class="module-panel small-module">
+                <div class="module-title">
+                    <span>光纤传感锚杆应力</span>
+                    <span class="sub">BOTDA / 1200m</span>
+                </div>
+                <div class="module-stats">
+                    <div class="stat-box"><span class="num" id="fiber-max-stress">96.4 kN</span>最大应力</div>
+                    <div class="stat-box"><span class="num" id="fiber-stress-pos">682 m</span>位置</div>
+                </div>
+                <div id="fiber-stress-chart" class="module-chart-half"></div>
+            </div>
+            <div class="module-panel small-module">
+                <div class="module-title">
+                    <span>光纤传感锚杆振动</span>
+                    <span class="sub">DAS / 声波传感</span>
+                </div>
+                <div class="module-stats">
+                    <div class="stat-box"><span class="num warning-level-1" id="fiber-max-vib">8.7 mm/s</span>最大振速</div>
+                    <div class="stat-box"><span class="num" id="fiber-event">1 次</span>微震事件</div>
+                </div>
+                <div id="fiber-vib-chart" class="module-chart-half"></div>
+            </div>
+            <div class="module-panel small-module">
+                <div class="module-title">
+                    <span>光纤光栅阵列锚杆轴力</span>
+                    <span class="sub">FBG / 60 测点</span>
+                </div>
+                <div class="module-stats">
+                    <div class="stat-box"><span class="num" id="fbg-max">112.3 kN</span>最大轴力</div>
+                    <div class="stat-box"><span class="num warning-level-2" id="fbg-over">4 个</span>超限</div>
+                </div>
+                <div id="fbg-chart" class="module-chart-half"></div>
+            </div>
+            <div class="module-panel small-module">
+                <div class="module-title">
+                    <span>预警信息</span>
+                    <span class="sub">实时滚动</span>
+                </div>
+                <div class="alert-panel" id="alert-panel"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 审核 / 模型管理抽屉 -->
+    <div class="drawer" id="review-drawer" role="dialog" aria-label="数据审核与模型管理" aria-hidden="true">
+        <div class="drawer-head">
+            <div class="drawer-tabs" role="tablist">
+                <button type="button" class="on" data-tab="review" role="tab">数据审核</button>
+                <button type="button" data-tab="models" role="tab">模型管理</button>
+            </div>
+            <button type="button" class="btn" id="review-close" aria-label="关闭">✕</button>
+        </div>
+        <div class="drawer-msg" id="drawer-msg" role="status"></div>
+
+        <div class="drawer-body" id="tab-review">
+            <div class="drawer-row">
+                <span>审核模式</span>
+                <select id="review-mode" class="inversion-select" aria-label="审核模式">
+                    <option value="auto">自动（全部纳入训练）</option>
+                    <option value="hybrid">混合（质检异常需人工）</option>
+                    <option value="manual">人工（全部需审核）</option>
+                </select>
+                <span>列表</span>
+                <select id="review-filter" class="inversion-select" aria-label="列表筛选">
+                    <option value="pending">待审</option>
+                    <option value="rejected">已驳回</option>
+                    <option value="approved">已通过</option>
+                </select>
+                <button type="button" class="btn ok" id="batch-approve" data-auth>全部待审通过</button>
+            </div>
+            <div class="drawer-list" id="review-list"></div>
+            <div class="drawer-row" id="review-sel-info">选择一刀查看详情；点击曲线上的点可剔除/恢复该支架</div>
+            <div id="review-detail-chart"></div>
+            <div class="drawer-row">
+                <span>剔除支架</span><input type="text" id="exclude-input" placeholder="如 12,35,100" aria-label="剔除支架号">
+                <button type="button" class="btn warn" id="exclude-bad">剔除质检异常</button>
+            </div>
+            <div class="drawer-row">
+                <span>原因</span><input type="text" id="review-reason" placeholder="驳回时必填" aria-label="审核原因">
+                <button type="button" class="btn ok" id="approve-btn" data-auth disabled>通过</button>
+                <button type="button" class="btn bad" id="reject-btn" data-auth disabled>驳回</button>
+            </div>
+        </div>
+
+        <div class="drawer-body" id="tab-models" hidden>
+            <div class="drawer-row">
+                <label><input type="checkbox" id="auto-promote"> 新模型通过对比后自动上线</label>
+                <span>每</span><input type="number" id="train-every" min="1" max="1000" aria-label="训练间隔刀数"><span>刀自动训练</span>
+            </div>
+            <div class="drawer-row">
+                <span>预警</span><input type="number" id="warn-mpa" step="0.5" aria-label="预警阈值"><span>MPa</span>
+                <span>危险</span><input type="number" id="danger-mpa" step="0.5" aria-label="危险阈值"><span>MPa</span>
+                <button type="button" class="btn ok" id="save-settings" data-auth>保存设置</button>
+            </div>
+            <div class="drawer-row">
+                <button type="button" class="btn" id="train-finetune" data-auth>立即增量训练</button>
+                <button type="button" class="btn" id="train-full" data-auth>立即全量训练</button>
+                <span id="train-state"></span>
+            </div>
+            <div class="drawer-list" id="model-list"></div>
+        </div>
+    </div>
+
+    <!-- 底部流程条 -->
+    <div class="bottom-bar">
+        <div class="flow-item active"><div class="flow-icon">◉</div>InSAR/光纤传感</div>
+        <div class="flow-arrow">▶</div>
+        <div class="flow-item active"><div class="flow-icon">◉</div>数据采集</div>
+        <div class="flow-arrow">▶</div>
+        <div class="flow-item active"><div class="flow-icon">◉</div>3D反演分析</div>
+        <div class="flow-arrow">▶</div>
+        <div class="flow-item"><div class="flow-icon">◉</div>灾害预警</div>
+        <div class="flow-arrow">▶</div>
+        <div class="flow-item"><div class="flow-icon">◉</div>应急决策</div>
+    </div>
+
+    <script>
+        function updateTime() {
+            const now = new Date();
+            document.getElementById('current-time').textContent = now.toLocaleString('zh-CN', {
+                year:'numeric', month:'2-digit', day:'2-digit',
+                hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+            }).replace(/\//g, '-');
+        }
+        setInterval(updateTime, 1000);
+        updateTime();
+
+        function getRandomValue(min, max, d=1) {
+            return parseFloat((Math.random() * (max - min) + min).toFixed(d));
+        }
+
+        const LEVEL_CLASS = ['', 'warning-level-1', 'warning-level-2'];
+
+        // ========== 1. InSAR ==========
+        const INSAR_POINTS = [
+            { name: 'S1(工业广场)', base: -12.5, rate: -1.05, x: 200, y: 620 },
+            { name: 'S2(主井东侧)', base: -9.8,  rate: -0.82, x: 560, y: 500 },
+            { name: 'S3(风井西侧)', base: -6.3,  rate: -0.55, x: 380, y: 180 },
+            { name: 'S4(采空区上方)', base: -15.2, rate: -1.32, x: 840, y: 320 },
+            { name: 'S5(边界参照点)', base: -4.1,  rate: -0.31, x: 1080, y: 680 }
+        ];
+        function initInsar() {
+            const chart = echarts.init(document.getElementById('insar-chart'));
+            const rateMap = echarts.init(document.getElementById('insar-rate-map'));
+            const xData = Array.from({length:12}, (_, i) => i===0 ? '当前' : `${i*12}天前`).reverse();
+            const mapXData = Array.from({length:61}, (_, i) => i * 20);
+            const mapYData = Array.from({length:41}, (_, i) => i * 20);
+            const rateCenters = [
+                { x: 840,  y: 320, amp: -1.12, sx: 270, sy: 170 },
+                { x: 200,  y: 620, amp: -0.72, sx: 190, sy: 140 },
+                { x: 560,  y: 500, amp: -0.52, sx: 160, sy: 120 },
+                { x: 380,  y: 180, amp: -0.30, sx: 130, sy: 110 },
+                { x: 1080, y: 680, amp: -0.08, sx: 180, sy: 130 },
+                { x: 1020, y: 180, amp: 0.22,  sx: 180, sy: 130 }
+            ];
+
+            function renderRateMap() {
+                const timeSeed = Math.random() * Math.PI * 2;
+                const rateData = [];
+                for (let yi = 0; yi < mapYData.length; yi++) {
+                    for (let xi = 0; xi < mapXData.length; xi++) {
+                        const x = mapXData[xi];
+                        const y = mapYData[yi];
+                        let rate = -0.18 + rateCenters.reduce((sum, c, idx) => {
+                            const modulation = 1 + 0.03 * Math.sin(timeSeed + idx);
+                            const dx = (x - c.x) / c.sx;
+                            const dy = (y - c.y) / c.sy;
+                            return sum + c.amp * modulation * Math.exp(-(dx * dx + dy * dy));
+                        }, 0);
+                        rate += 0.04 * Math.sin((x + timeSeed * 50) / 110) * Math.cos((y - timeSeed * 40) / 130);
+                        rate = Math.max(-1.6, Math.min(0.4, rate));
+                        rateData.push([xi, yi, parseFloat(rate.toFixed(3))]);
+                    }
+                }
+
+                rateMap.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 38, right: 54, top: 8, bottom: 22 },
+                    tooltip: {
+                        trigger: 'item',
+                        formatter: params => {
+                            if (params.seriesName === '监测点') {
+                                const point = INSAR_POINTS.find(p => p.name === params.name);
+                                return `${params.name}<br>累计形变：<b>${point.base.toFixed(1)} mm</b><br>形变速率：<b>${point.rate.toFixed(2)} mm/d</b>`;
+                            }
+                            const [xi, yi, rate] = params.value;
+                            return `平面位置：${mapXData[xi]} m, ${mapYData[yi]} m<br>LOS形变速率：<b>${rate.toFixed(2)} mm/d</b>`;
+                        }
+                    },
+                    xAxis: {
+                        type: 'category', name: '东西向(m)', data: mapXData,
+                        nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                        axisLabel: { color: '#90caf9', fontSize: 8, interval: 10 },
+                        axisTick: { show: false }, axisLine: { lineStyle: { color: '#1e3a5a' } }, splitLine: { show: false }
+                    },
+                    yAxis: {
+                        type: 'category', name: '南北向(m)', data: mapYData, inverse: true,
+                        nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                        axisLabel: { color: '#90caf9', fontSize: 8, interval: 10 },
+                        axisTick: { show: false }, axisLine: { lineStyle: { color: '#1e3a5a' } }, splitLine: { show: false }
+                    },
+                    visualMap: {
+                        show: true, min: -1.6, max: 0.4, dimension: 2, seriesIndex: 0,
+                        right: 2, top: 'middle', itemWidth: 10, itemHeight: 96,
+                        text: ['0.4', '-1.6'], textStyle: { color: '#90caf9', fontSize: 8 },
+                        inRange: { color: ['#a50026', '#d73027', '#f46d43', '#fdae61', '#fee090', '#e0f3f8', '#abd9e9', '#74add1', '#4575b4', '#313695'] }
+                    },
+                    series: [
+                        {
+                            name: 'LOS形变速率', type: 'heatmap', data: rateData,
+                            itemStyle: { borderWidth: 0 }, animation: false,
+                            emphasis: { itemStyle: { shadowBlur: 8, shadowColor: 'rgba(255,255,255,0.35)' } }
+                        },
+                        {
+                            name: '监测点', type: 'scatter', symbolSize: 6,
+                            data: INSAR_POINTS.map(p => ({ name: p.name, value: [p.x, p.y] })),
+                            itemStyle: { color: '#ffffff', borderColor: '#ff1744', borderWidth: 1 },
+                            label: { show: true, formatter: params => params.name.split('(')[0], color: '#e3f2fd', fontSize: 8, position: 'right' },
+                            z: 10
+                        }
+                    ]
+                });
+            }
+
+            function render() {
+                renderRateMap();
+                const series = INSAR_POINTS.map((p, idx) => {
+                    const vals = Array.from({length:12}, (_, i) =>
+                        parseFloat((p.base * (i / 11) + (Math.random() - 0.5) * 1.2).toFixed(2))
+                    );
+                    const colors = ['#4fc3f7', '#00e676', '#90caf9', '#ff1744', '#ffeb3b'];
+                    return { name: p.name, type: 'line', smooth: true, symbol: 'circle', symbolSize: 4,
+                             data: vals, lineStyle: { width: 2, color: colors[idx] }, itemStyle: { color: colors[idx] } };
+                });
+                series.push({
+                    name: '阈值', type: 'line', data: [],
+                    markLine: {
+                        silent: true, symbol: 'none',
+                        label: { color: '#ff9100', fontSize: 9 },
+                        lineStyle: { type: 'dashed' },
+                        data: [
+                            { name: '预警 -10mm', yAxis: -10, lineStyle: { color: '#ff9100' }, label: { color: '#ff9100' } },
+                            { name: '危险 -20mm', yAxis: -20, lineStyle: { color: '#ff1744' }, label: { color: '#ff1744' } }
+                        ]
+                    }
+                });
+                chart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 42, right: 15, top: 28, bottom: 22 },
+                    legend: { top: 0, textStyle: { color: '#90caf9', fontSize: 10 }, itemWidth: 14, itemHeight: 8 },
+                    tooltip: { trigger: 'axis' },
+                    xAxis: { type: 'category', data: xData, axisLabel: { color: '#90caf9', fontSize: 9 }, axisLine: { lineStyle: { color: '#1e3a5a' } } },
+                    yAxis: { type: 'value', name: 'LOS累计形变(mm)', nameTextStyle: { color: '#90caf9', fontSize: 9 }, axisLabel: { color: '#90caf9', fontSize: 9 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    series
+                });
+                let maxAbs = 0, maxRate = 0;
+                INSAR_POINTS.forEach(p => { if (Math.abs(p.base) > Math.abs(maxAbs)) maxAbs = p.base; if (Math.abs(p.rate) > Math.abs(maxRate)) maxRate = p.rate; });
+                document.getElementById('insar-max-disp').textContent = maxAbs.toFixed(1) + ' mm';
+                const rEl = document.getElementById('insar-max-rate');
+                rEl.textContent = maxRate.toFixed(2) + ' mm/d';
+                rEl.className = 'num ' + (Math.abs(maxRate) > 1.2 ? 'warning-level-2' : 'warning-level-1');
+            }
+            render();
+            return { chart, rateMap, render };
+        }
+
+        // ========== 2. 3D 围岩反演 ==========
+        function init3D() {
+            const chart = echarts.init(document.getElementById('main-chart'));
+            const FACE_LENGTH = 1000;
+            const FACE_WIDTH = 300;
+            const SEAM_THICKNESS = 30;
+            const ANOMALY_LENGTH = 100;
+            const NEAR_ANOMALY_COUNT = 100;
+            const FAR_ANOMALY_COUNT = 30;
+
+            const INVERSION_TYPES = {
+                pressure: {
+                    title: '工作面围岩压力反演（3D）', sub: '压力', valueName: '反演压力', unit: 'MPa',
+                    normalName: '正常围岩压力', anomalyName: '异常围岩压力',
+                    normalRange: [22, 34], anomalyRange: [50, 100], mapMin: 15, mapMax: 120,
+                    maxLabel: '最大反演压力', avgLabel: '平均压力', areaLabel: '高应力区占比', threshold: 50, precision: 1
+                },
+                frequency: {
+                    title: '工作面围岩振动频率反演（3D）', sub: '振动频率', valueName: '振动频率', unit: 'Hz',
+                    normalName: '正常振动频率', anomalyName: '异常振动频率',
+                    normalRange: [2, 8], anomalyRange: [12, 25], mapMin: 0, mapMax: 30,
+                    maxLabel: '最大振动频率', avgLabel: '平均频率', areaLabel: '异常频率占比', threshold: 12, precision: 1
+                },
+                velocity: {
+                    title: '工作面围岩振动速率反演（3D）', sub: '振动速率', valueName: '振动速率', unit: 'mm/s',
+                    normalName: '正常振动速率', anomalyName: '异常振动速率',
+                    normalRange: [0.5, 4.5], anomalyRange: [6, 12], mapMin: 0, mapMax: 15,
+                    maxLabel: '最大振动速率', avgLabel: '平均速率', areaLabel: '高振速区占比', threshold: 6, precision: 1
+                },
+                acceleration: {
+                    title: '工作面围岩振动加速度反演（3D）', sub: '振动加速度', valueName: '振动加速度', unit: 'm/s²',
+                    normalName: '正常振动加速度', anomalyName: '异常振动加速度',
+                    normalRange: [0.1, 0.8], anomalyRange: [1.2, 3.5], mapMin: 0, mapMax: 4,
+                    maxLabel: '最大振动加速度', avgLabel: '平均加速度', areaLabel: '高加速度区占比', threshold: 1.2, precision: 2
+                }
+            };
+            let currentType = 'pressure';
+            let modelData = genData(INVERSION_TYPES[currentType]);
+
+            function genData(config) {
+                const normalData = [];
+                const anomalyData = [];
+
+                // 全工作面正常背景数据
+                for (let i = 0; i < 70; i++) {
+                    for (let j = 0; j < 45; j++) {
+                        normalData.push([
+                            getRandomValue(0, FACE_LENGTH, 1),
+                            getRandomValue(0, FACE_WIDTH, 1),
+                            getRandomValue(0, SEAM_THICKNESS, 1),
+                            getRandomValue(config.normalRange[0], config.normalRange[1], config.precision)
+                        ]);
+                    }
+                }
+
+                // 0-100m 与 100-1000m 均采用随机离散异常点，不使用密集异常带或规则网格
+                for (let i = 0; i < NEAR_ANOMALY_COUNT; i++) {
+                    anomalyData.push([
+                        getRandomValue(0, ANOMALY_LENGTH, 1),
+                        getRandomValue(0, FACE_WIDTH, 1),
+                        getRandomValue(0, SEAM_THICKNESS, 1),
+                        getRandomValue(config.anomalyRange[0], config.anomalyRange[1], config.precision)
+                    ]);
+                }
+                for (let i = 0; i < FAR_ANOMALY_COUNT; i++) {
+                    anomalyData.push([
+                        getRandomValue(ANOMALY_LENGTH, FACE_LENGTH, 1),
+                        getRandomValue(0, FACE_WIDTH, 1),
+                        getRandomValue(0, SEAM_THICKNESS, 1),
+                        getRandomValue(config.anomalyRange[0], config.anomalyRange[1], config.precision)
+                    ]);
+                }
+
+                return { normalData, anomalyData };
+            }
+
+            function updateLabels(config) {
+                document.getElementById('inversion-title').textContent = config.title;
+                document.getElementById('inversion-sub').textContent = `1000m×300m×30m / ${config.sub}`;
+                document.getElementById('inv-max-label').textContent = config.maxLabel;
+                document.getElementById('inv-avg-label').textContent = config.avgLabel;
+                document.getElementById('inv-area-label').textContent = config.areaLabel;
+            }
+
+            const option = {
+                backgroundColor: 'transparent',
+                tooltip: {
+                    formatter: params => {
+                        const config = INVERSION_TYPES[currentType];
+                        const [x, y, z, value] = params.value;
+                        return `${params.seriesName}<br>工作面位置：${x} m<br>宽度：${y} m<br>深度：${z} m<br>${config.valueName}：<b>${value.toFixed(config.precision)} ${config.unit}</b>`;
+                    }
+                },
+                visualMap: {
+                    show: true, min: INVERSION_TYPES[currentType].mapMin, max: INVERSION_TYPES[currentType].mapMax,
+                    dimension: 3, seriesIndex: [0, 1],
+                    left: 6, top: 'center', itemWidth: 12, itemHeight: 70,
+                    inRange: {
+                        color: ['#313695','#4575b4','#74add1','#abd9e9','#e0f3f8','#ffffbf','#fee090','#fdae61','#f46d43','#d73027','#a50026']
+                    },
+                    textStyle: { color: '#fff', fontSize: 9 }
+                },
+                xAxis3D: {
+                    type: 'value', name: '工作面长度(m)', min: 0, max: FACE_LENGTH,
+                    nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                    axisLine: { lineStyle: { color: '#90caf9' } },
+                    axisLabel: { color: '#90caf9', fontSize: 8, interval: 250 }
+                },
+                yAxis3D: {
+                    type: 'value', name: '宽度(m)', min: 0, max: FACE_WIDTH,
+                    nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                    axisLine: { lineStyle: { color: '#90caf9' } },
+                    axisLabel: { color: '#90caf9', fontSize: 8 }
+                },
+                zAxis3D: {
+                    type: 'value', name: '深度(m)', min: 0, max: SEAM_THICKNESS,
+                    nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                    axisLine: { lineStyle: { color: '#90caf9' } },
+                    axisLabel: { color: '#90caf9', fontSize: 8 }
+                },
+                grid3D: {
+                    boxWidth: 300, boxHeight: 50, boxDepth: 90,
+                    viewControl: {
+                        distance: 340, alpha: 30, beta: 42,
+                        autoRotate: true, autoRotateSpeed: 5,
+                        minDistance: 200, maxDistance: 620,
+                        panMouseButton: 'left', rotateMouseButton: 'right'
+                    },
+                    light: { main: { intensity: 1.2, shadow: true, shadowQuality: 'high' }, ambient: { intensity: 0.3 } },
+                    axisPointer: { lineStyle: { color: '#ff9100' } },
+                    axisLine: { lineStyle: { color: '#1e3a5a' } },
+                    postEffect: { enable: true, bloom: { enable: true, bloomIntensity: 0.1 } }
+                },
+                series: [
+                    {
+                        name: INVERSION_TYPES[currentType].normalName, type: 'scatter3D', data: modelData.normalData,
+                        symbolSize: 5, itemStyle: { opacity: 0.72 },
+                        emphasis: { itemStyle: { color: '#ffeb3b' } }
+                    },
+                    {
+                        name: INVERSION_TYPES[currentType].anomalyName, type: 'scatter3D', data: modelData.anomalyData,
+                        symbolSize: 7, itemStyle: { opacity: 0.92 },
+                        emphasis: { itemStyle: { color: '#ffeb3b' } }
+                    }
+                ]
+            };
+            chart.setOption(option);
+            updateLabels(INVERSION_TYPES[currentType]);
+
+            function updateStats(model, config) {
+                const allData = [...model.normalData, ...model.anomalyData];
+                const maxValue = Math.max(...allData.map(item => item[3]));
+                const avgValue = allData.reduce((sum, item) => sum + item[3], 0) / allData.length;
+                const anomalyArea = (allData.filter(item => item[3] >= config.threshold).length / allData.length * 100).toFixed(1);
+
+                document.getElementById('inv-max').textContent = maxValue.toFixed(config.precision) + ' ' + config.unit;
+                document.getElementById('inv-avg').textContent = avgValue.toFixed(config.precision) + ' ' + config.unit;
+                const el = document.getElementById('inv-area');
+                el.textContent = anomalyArea + '%';
+                el.className = 'num ' + (anomalyArea > 20 ? 'warning-level-2' : 'warning-level-1');
+            }
+
+            function renderModel(typeKey = currentType) {
+                currentType = typeKey;
+                const config = INVERSION_TYPES[currentType];
+                modelData = genData(config);
+                updateLabels(config);
+                chart.setOption({
+                    visualMap: { min: config.mapMin, max: config.mapMax },
+                    series: [
+                        { name: config.normalName, data: modelData.normalData },
+                        { name: config.anomalyName, data: modelData.anomalyData }
+                    ]
+                });
+                updateStats(modelData, config);
+            }
+
+            document.getElementById('inversion-select').addEventListener('change', event => renderModel(event.target.value));
+            renderModel(currentType);
+            setInterval(() => renderModel(currentType), 5000);
+            return chart;
+        }
+
+        // ========== 3. 液压支架（服务端实时数据 + 下一刀预测）==========
+        const HYD = {
+            n: 172, warn: 35, danger: 38, minValid: 5,
+            reading: null, prediction: null, history: [], view: 'line'
+        };
+        function hydValid(v) { return v !== null && v !== undefined && v >= HYD.minValid && v <= 60; }
+        function initHydraulic() {
+            const chart = echarts.init(document.getElementById('hydraulic-module-chart'));
+            const axisStyle = { color: '#90caf9', fontSize: 8 };
+
+            function renderStats() {
+                const r = HYD.reading, p = HYD.prediction;
+                if (!r) return;
+                const vals = r.values.filter(hydValid);
+                const maxV = Math.max(...vals);
+                const avgV = vals.reduce((a, b) => a + b, 0) / Math.max(vals.length, 1);
+                const over = vals.filter(v => v >= HYD.warn).length;
+                document.getElementById('hyd-max').textContent = maxV.toFixed(1) + ' MPa';
+                document.getElementById('hyd-avg').textContent = avgV.toFixed(1) + ' MPa';
+                const oEl = document.getElementById('hyd-over');
+                oEl.textContent = over + ' 个';
+                oEl.className = 'num ' + (vals.some(v => v >= HYD.danger) ? 'warning-level-2' : (over ? 'warning-level-1' : ''));
+                const pEl = document.getElementById('hyd-pred-max');
+                if (p) {
+                    const pm = Math.max(...p.values.filter(v => v !== null));
+                    pEl.textContent = pm.toFixed(1) + ' MPa';
+                    pEl.className = 'num ' + (pm >= HYD.danger ? 'warning-level-2' : (pm >= HYD.warn ? 'warning-level-1' : ''));
+                    document.getElementById('hyd-pred-label').textContent = `第 ${p.target_cut} 刀预测最大`;
+                }
+                document.getElementById('hyd-sub').textContent =
+                    `${HYD.n} 个支架 / 第 ${r.cut_no} 刀 ${Number(r.distance_m).toFixed(1)} m / ${r.cut_time || ''}`;
+            }
+
+            function renderLine() {
+                const r = HYD.reading, p = HYD.prediction;
+                const xs = Array.from({ length: HYD.n }, (_, i) => '#' + (i + 1));
+                const real = r ? r.values.map(v => hydValid(v) ? v : null) : [];
+                const pred = p ? p.values : [];
+                const maxIdx = real.reduce((m, v, i) => (v !== null && (m < 0 || v > real[m])) ? i : m, -1);
+                chart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 38, right: 10, top: 22, bottom: 28 },
+                    legend: { top: 0, right: 0, textStyle: { color: '#90caf9', fontSize: 9 }, itemWidth: 14, itemHeight: 6,
+                              data: ['实测', '下一刀预测'] },
+                    tooltip: { trigger: 'axis', formatter: ps => {
+                        let h = `支架 ${ps[0].axisValue}`;
+                        ps.forEach(x => { h += `<br>${x.marker}${x.seriesName}: <b>${x.value === null || x.value === undefined ? '无效' : Number(x.value).toFixed(1) + ' MPa'}</b>`; });
+                        return h;
+                    }},
+                    visualMap: { show: false, seriesIndex: 0, dimension: 1,
+                                 pieces: [{ max: HYD.warn, color: '#00e676' }, { min: HYD.warn, max: HYD.danger, color: '#ff9100' }, { min: HYD.danger, color: '#ff1744' }] },
+                    xAxis: { type: 'category', name: '支架', nameTextStyle: { color: '#90caf9', fontSize: 9 }, data: xs,
+                             axisLabel: { ...axisStyle, interval: 24 }, axisLine: { lineStyle: { color: '#1e3a5a' } } },
+                    yAxis: { type: 'value', name: 'MPa', nameTextStyle: { color: '#90caf9', fontSize: 9 }, min: 10, max: 55,
+                             axisLabel: { color: '#90caf9', fontSize: 9 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    series: [
+                        { name: '实测', type: 'line', symbol: 'none', connectNulls: false, data: real, lineStyle: { width: 1.5 },
+                          areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(79,195,247,0.25)' }, { offset: 1, color: 'rgba(79,195,247,0.02)' }] } },
+                          markPoint: maxIdx < 0 ? undefined : { symbolSize: 36, label: { fontSize: 9, color: '#fff' },
+                                                                data: [{ coord: [maxIdx, real[maxIdx]], value: real[maxIdx].toFixed(1), name: '最大' }] },
+                          markLine: { silent: true, symbol: 'none', lineStyle: { type: 'dashed' }, label: { fontSize: 9 },
+                                      data: [{ name: '预警', yAxis: HYD.warn, lineStyle: { color: '#ff9100' }, label: { color: '#ff9100', formatter: `预警 ${HYD.warn}` } },
+                                             { name: '危险', yAxis: HYD.danger, lineStyle: { color: '#ff1744' }, label: { color: '#ff1744', formatter: `危险 ${HYD.danger}` } }] } },
+                        { name: '下一刀预测', type: 'line', symbol: 'none', smooth: true, data: pred,
+                          lineStyle: { width: 1.5, type: 'dashed', color: '#e1bee7' }, itemStyle: { color: '#e1bee7' } }
+                    ]
+                }, true);
+            }
+
+            function renderCloud() {
+                const h = HYD.history;
+                const data = [];
+                h.forEach((c, yi) => c.values.forEach((v, xi) => { if (hydValid(v)) data.push([xi, yi, v]); }));
+                chart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 52, right: 44, top: 8, bottom: 28 },
+                    tooltip: { formatter: p => `支架 #${p.value[0] + 1}<br>第 ${h[p.value[1]].cut_no} 刀（${Number(h[p.value[1]].distance_m).toFixed(1)} m）<br>压力 <b>${p.value[2].toFixed(1)} MPa</b>` },
+                    xAxis: { type: 'category', name: '支架', nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                             data: Array.from({ length: HYD.n }, (_, i) => i + 1), axisLabel: { ...axisStyle, interval: 24 }, splitLine: { show: false } },
+                    yAxis: { type: 'category', name: '推进距离(m)', nameTextStyle: { color: '#90caf9', fontSize: 9 },
+                             data: h.map(c => Number(c.distance_m).toFixed(0)), axisLabel: { ...axisStyle, interval: Math.max(1, Math.floor(h.length / 6)) }, splitLine: { show: false } },
+                    visualMap: { show: true, min: 15, max: 50, dimension: 2, right: 0, top: 'middle', itemWidth: 8, itemHeight: 80,
+                                 textStyle: { color: '#90caf9', fontSize: 8 },
+                                 inRange: { color: ['#313695', '#4575b4', '#74add1', '#abd9e9', '#ffffbf', '#fdae61', '#f46d43', '#d73027', '#a50026'] } },
+                    series: [{ type: 'heatmap', data, animation: false, progressive: 0 }]
+                }, true);
+            }
+
+            function render() {
+                renderStats();
+                if (!HYD.reading) {
+                    chart.setOption({ graphic: { type: 'text', left: 'center', top: 'middle', style: { text: '等待服务端数据…', fill: '#90caf9', fontSize: 12 } } }, true);
+                    return;
+                }
+                HYD.view === 'cloud' ? renderCloud() : renderLine();
+            }
+
+            document.querySelectorAll('.view-switch button').forEach(btn => btn.addEventListener('click', () => {
+                HYD.view = btn.dataset.view;
+                document.querySelectorAll('.view-switch button').forEach(b => {
+                    b.classList.toggle('on', b === btn); b.setAttribute('aria-pressed', b === btn);
+                });
+                render();
+            }));
+            render();
+            return { chart, render };
+        }
+
+        // ========== 4. 光纤应力 ==========
+        function initFiberStress() {
+            const chart = echarts.init(document.getElementById('fiber-stress-chart'));
+            function render() {
+                const data = [];
+                for (let d = 0; d <= 1200; d += 20) {
+                    let s;
+                    if (d < 400) s = 40 + 30 * Math.sin(d / 150) + getRandomValue(-3, 3);
+                    else if (d < 800) s = 60 + 35 * Math.sin((d - 400) / 120) + getRandomValue(-3, 3);
+                    else s = 50 + 25 * Math.sin((d - 800) / 180) + getRandomValue(-3, 3);
+                    data.push([d, parseFloat(s.toFixed(1))]);
+                }
+                const maxP = data.reduce((a, b) => b[1] > a[1] ? b : a);
+                document.getElementById('fiber-max-stress').textContent = maxP[1].toFixed(1) + ' kN';
+                document.getElementById('fiber-stress-pos').textContent = maxP[0] + ' m';
+
+                chart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 38, right: 10, top: 8, bottom: 20 },
+                    tooltip: { trigger: 'axis', formatter: p => `位置: ${p[0].value[0]} m<br>应力: <b>${p[0].value[1]}</b> kN` },
+                    xAxis: { type: 'value', name: 'm', nameTextStyle: { color: '#90caf9', fontSize: 9 }, min: 0, max: 1200, axisLabel: { color: '#90caf9', fontSize: 8 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    yAxis: { type: 'value', name: 'kN', nameTextStyle: { color: '#90caf9', fontSize: 9 }, min: 0, max: 120, axisLabel: { color: '#90caf9', fontSize: 8 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    visualMap: { show: false, dimension: 1, pieces: [{ max: 80, color: '#00e676' }, { min: 80, max: 100, color: '#ff9100' }, { min: 100, color: '#ff1744' }] },
+                    series: [{
+                        name: '应力', type: 'line', smooth: true, symbol: 'none', data: data, lineStyle: { width: 2 },
+                        areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(79,195,247,0.35)' }, { offset: 1, color: 'rgba(79,195,247,0.02)' }] } },
+                        markPoint: { symbolSize: 36, label: { fontSize: 9, color: '#fff' }, data: [{ type: 'max', name: '最大' }] },
+                        markLine: { silent: true, symbol: 'none', label: { fontSize: 9 }, lineStyle: { type: 'dashed' }, data: [{ name: '预警 80kN', yAxis: 80, lineStyle: { color: '#ff9100' }, label: { color: '#ff9100' } }, { name: '危险 100kN', yAxis: 100, lineStyle: { color: '#ff1744' }, label: { color: '#ff1744' } }] }
+                    }]
+                });
+            }
+            render();
+            return { chart, render };
+        }
+
+        // ========== 5. 光纤振动 ==========
+        const VIB_THRESHOLD = 5.0, VIB_DANGER = 10.0;
+        function initFiberVib() {
+            const chart = echarts.init(document.getElementById('fiber-vib-chart'));
+            function render() {
+                const data = [];
+                let events = 0;
+                for (let i = 0; i < 60; i++) {
+                    let v = getRandomValue(0.2, 2.0);
+                    if (Math.random() < 0.05) { v += getRandomValue(3, 7); events++; }
+                    data.push([i, parseFloat(v.toFixed(2))]);
+                }
+                const maxV = data.reduce((a, b) => b[1] > a[1] ? b : a);
+                const mEl = document.getElementById('fiber-max-vib');
+                mEl.textContent = maxV[1].toFixed(1) + ' mm/s';
+                mEl.className = 'num ' + (maxV[1] > VIB_DANGER ? 'warning-level-2' : (maxV[1] > VIB_THRESHOLD ? 'warning-level-1' : ''));
+                document.getElementById('fiber-event').textContent = events + ' 次';
+
+                chart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 38, right: 10, top: 8, bottom: 20 },
+                    tooltip: { trigger: 'axis', formatter: p => `时间: ${p[0].axisValue}<br>振速: <b>${p[0].value}</b> mm/s` },
+                    xAxis: { type: 'category', data: data.map(p => p[0] + 's'), axisLabel: { color: '#90caf9', fontSize: 8, interval: 9 }, axisLine: { lineStyle: { color: '#1e3a5a' } } },
+                    yAxis: { type: 'value', name: 'mm/s', nameTextStyle: { color: '#90caf9', fontSize: 9 }, min: 0, axisLabel: { color: '#90caf9', fontSize: 8 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    series: [{
+                        name: '振动速度', type: 'line', smooth: false, symbol: 'none', data: data.map(p => p[1]), lineStyle: { width: 1.5, color: '#4fc3f7' },
+                        markLine: { silent: true, symbol: 'none', label: { fontSize: 9 }, lineStyle: { type: 'dashed' }, data: [{ name: '预警 5mm/s', yAxis: VIB_THRESHOLD, lineStyle: { color: '#ff9100' }, label: { color: '#ff9100' } }, { name: '危险 10mm/s', yAxis: VIB_DANGER, lineStyle: { color: '#ff1744' }, label: { color: '#ff1744' } }] }
+                    }]
+                });
+            }
+            render();
+            return { chart, render };
+        }
+
+        // ========== 6. FBG 轴力 ==========
+        const FBG_COUNT = 60, FBG_WARN = 100, FBG_DANGER = 110;
+        function initFbg() {
+            const chart = echarts.init(document.getElementById('fbg-chart'));
+            function render() {
+                const left = [], right = [];
+                for (let i = 1; i <= 30; i++) {
+                    left.push(parseFloat((80 + 25 * Math.sin(i / 6) + getRandomValue(-8, 8)).toFixed(1)));
+                    right.push(parseFloat((78 + 28 * Math.cos(i / 5.5) + getRandomValue(-8, 8)).toFixed(1)));
+                }
+                const all = [...left, ...right];
+                const maxV = Math.max(...all);
+                const maxIdx = all.indexOf(maxV);
+                const avgV = all.reduce((a, b) => a + b, 0) / all.length;
+                const over = all.filter(v => v >= FBG_WARN).length;
+                const side = maxIdx < 30 ? '左巷' : '右巷';
+                const num = maxIdx < 30 ? maxIdx + 1 : maxIdx - 29;
+                document.getElementById('fbg-max').textContent = maxV.toFixed(1) + ' kN';
+                document.querySelector('#fbg-max').parentElement.childNodes[1].textContent = `最大轴力 (${side}#${num})`;
+                const oEl = document.getElementById('fbg-over');
+                oEl.textContent = over + ' 个';
+                oEl.className = 'num ' + (over > 3 ? 'warning-level-2' : 'warning-level-1');
+
+                function barColor(v) {
+                    if (v >= FBG_DANGER) return '#ff1744';
+                    if (v >= FBG_WARN) return '#ff9100';
+                    return '#00e676';
+                }
+                chart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 38, right: 10, top: 8, bottom: 20 },
+                    legend: { top: 0, textStyle: { color: '#90caf9', fontSize: 9 }, itemWidth: 12, itemHeight: 8 },
+                    tooltip: { trigger: 'axis', formatter: p => { let h = `锚杆 #${p[0].dataIndex + 1}<br>`; p.forEach(x => { h += `${x.marker} ${x.seriesName}: <b>${x.value}</b> kN<br>`; }); return h; }},
+                    xAxis: { type: 'category', name: '编号', nameTextStyle: { color: '#90caf9', fontSize: 9 }, data: Array.from({length:30}, (_, i) => '#' + (i + 1)), axisLabel: { color: '#90caf9', fontSize: 8, interval: 2 }, axisLine: { lineStyle: { color: '#1e3a5a' } } },
+                    yAxis: { type: 'value', name: 'kN', nameTextStyle: { color: '#90caf9', fontSize: 9 }, min: 40, max: 125, axisLabel: { color: '#90caf9', fontSize: 8 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    series: [
+                        { name: '左巷', type: 'bar', barWidth: 4, data: left, itemStyle: { borderRadius: [2, 2, 0, 0], color: p => barColor(p.value) } },
+                        { name: '右巷', type: 'bar', barWidth: 4, data: right, itemStyle: { borderRadius: [2, 2, 0, 0], color: p => barColor(p.value) },
+                          markLine: { silent: true, symbol: 'none', label: { fontSize: 9 }, lineStyle: { type: 'dashed' }, data: [{ name: '预警 100kN', yAxis: FBG_WARN, lineStyle: { color: '#ff9100' }, label: { color: '#ff9100' } }, { name: '危险 110kN', yAxis: FBG_DANGER, lineStyle: { color: '#ff1744' }, label: { color: '#ff1744' } }] } }
+                    ]
+                });
+            }
+            render();
+            return { chart, render };
+        }
+
+        // ========== 7. 预警信息（服务端告警置顶，其余为模拟）==========
+        function initAlerts() {
+            const panel = document.getElementById('alert-panel');
+            const serverAlerts = [];
+            const simAlerts = [
+                { time: '14:28:10', level: 2, msg: '【InSAR】S4点累计形变 -15.2 mm，速率 -1.32 mm/d' },
+                { time: '14:26:44', level: 1, msg: '【光纤振动】回风巷 520m 处振速 8.7 mm/s' },
+                { time: '14:23:12', level: 2, msg: '【FBG轴力】左巷 #12 轴力超限 (112.3 kN)' },
+                { time: '14:20:15', level: 2, msg: '【围岩反演】42m 处反演压力 96.8 MPa' },
+                { time: '14:15:03', level: 1, msg: '【FBG轴力】右巷 #8 轴力偏高 (105.7 kN)' },
+                { time: '14:10:55', level: 0, msg: '系统自检完成，所有传感器正常' }
+            ];
+            function render() {
+                panel.replaceChildren(...[...serverAlerts.slice(0, 20), ...simAlerts].map(a => {
+                    const div = document.createElement('div');
+                    div.className = 'alert-item ' + LEVEL_CLASS[a.level];
+                    const t = document.createElement('span');
+                    t.className = 'alert-time';
+                    t.textContent = a.time;
+                    div.append(t, document.createTextNode(a.msg));   // 服务端文本不按 HTML 解析
+                    return div;
+                }));
+            }
+            function push(a) { serverAlerts.unshift(a); serverAlerts.length = Math.min(serverAlerts.length, 50); render(); }
+            function reset(list) { serverAlerts.length = 0; serverAlerts.push(...list); render(); }
+            render();
+            return { render, push, reset };
+        }
+
+        // ========== 8. 服务端连接（HTTP API + WebSocket）==========
+        // 由服务端托管时同源访问；直接打开文件时连接本机默认端口
+        const API_ORIGIN = location.protocol.startsWith('http') ? location.origin : 'http://127.0.0.1:8000';
+        const WS_URL = API_ORIGIN.replace(/^http/, 'ws') + '/ws/realtime';
+        const SRV = { settings: null, pending: 0, model: null, live: null };
+        let Drawer = null;   // 审核抽屉，init 时创建
+        const STATUS_TEXT = { pending: '待审', approved: '已通过', auto_approved: '自动通过', rejected: '已驳回',
+                              active: '在线', candidate: '待上线', archived: '历史', finetune: '增量', full: '全量' };
+
+        async function api(path, opts = {}) {
+            const headers = { 'Content-Type': 'application/json' };
+            const res = await fetch(API_ORIGIN + '/api/v1' + path, {
+                method: opts.method || 'GET', headers, body: opts.body ? JSON.stringify(opts.body) : undefined
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败（${res.status}）`);
+            return data;
+        }
+
+        function setText(id, html) { document.getElementById(id).innerHTML = html; }
+        function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+        function fmt(v, d = 2) { return v === null || v === undefined ? '-' : Number(v).toFixed(d); }
+
+        function applySettings(s) {
+            SRV.settings = s;
+            HYD.warn = s.warn_mpa; HYD.danger = s.danger_mpa;
+            Drawer && Drawer.fillSettings();
+        }
+        function applyPending(n) {
+            SRV.pending = n;
+            document.getElementById('pending-count').textContent = n;
+            document.getElementById('review-open').classList.toggle('has-pending', n > 0);
+        }
+        function applyModel() {
+            const m = SRV.model, live = SRV.live;
+            const mae = live && live.mae !== null && live.mae !== undefined ? ` · 实测MAE <b>${fmt(live.mae)}</b>` : '';
+            setText('srv-model', m ? `模型 <b>${esc(m.version)}</b>${mae}` : '模型 <b>未加载</b>');
+        }
+
+        function connectRealtime(handlers) {
+            let delay = 1000, ws = null, timer = null, paused = false;
+            const conn = document.getElementById('srv-conn');
+            function setState(text, off, title) {
+                conn.textContent = text;
+                conn.classList.toggle('off', off);
+                conn.setAttribute('aria-pressed', String(!off));
+                conn.title = title;
+            }
+            function open() {
+                timer = null;
+                ws = new WebSocket(WS_URL);
+                ws.onopen = () => {
+                    if (paused) return;
+                    delay = 1000;
+                    setState('实时连接', false, '实时连接已开启，点击断开');
+                };
+                ws.onmessage = ev => {
+                    if (paused) return;
+                    const m = JSON.parse(ev.data);
+                    (handlers[m.type] || (() => {}))(m.data);
+                };
+                ws.onclose = () => {
+                    ws = null;
+                    if (paused) return;
+                    setState('连接断开，重连中', true, '正在自动重连，点击停止');
+                    timer = setTimeout(open, delay);
+                    delay = Math.min(delay * 2, 30000);
+                };
+                ws.onerror = () => ws.close();
+            }
+            function stop() {
+                paused = true;
+                clearTimeout(timer);
+                timer = null;
+                if (ws) {
+                    ws.onopen = null;
+                    ws.onmessage = null;
+                    ws.onerror = null;
+                    ws.onclose = null;
+                    ws.close();
+                    ws = null;
+                }
+                setState('连接已断开', true, '实时连接已关闭，点击恢复');
+            }
+            function start() {
+                if (!paused) return;
+                paused = false;
+                delay = 1000;
+                setState('连接中…', true, '正在连接实时数据');
+                open();
+            }
+            // 实时连接开关：开启时点击断开，关闭时点击恢复（重连中也点击停止）
+            conn.addEventListener('click', () => { paused ? start() : stop(); });
+            open();
+        }
+
+        async function loadHistory(hyd) {
+            try {
+                HYD.history = (await api('/cuts?limit=200')).map(c => ({ cut_no: c.cut_no, distance_m: c.distance_m, values: c.values }));
+                hyd.render();
+            } catch (e) { /* 历史云图非关键，失败忽略 */ }
+        }
+        // ========== 9. 审核 / 模型管理抽屉 ==========
+        function initDrawer() {
+            const $ = id => document.getElementById(id);
+            const el = $('review-drawer');
+            const IDLE_MS = 60000;
+            let idleTimer = null, tab = 'review', selected = null, exclude = new Set(), detailChart = null;
+
+            function msg(t, ok) { const m = $('drawer-msg'); m.textContent = t || ''; m.style.color = ok ? '#00e676' : '#ff9100'; }
+            function resetIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(close, IDLE_MS); }
+
+            function authChanged() {
+                // 无需登录：只按是否选中刀控制“通过/驳回”按钮
+                el.querySelectorAll('[data-auth]').forEach(b => {
+                    b.disabled = (b.id === 'approve-btn' || b.id === 'reject-btn') && !selected;
+                });
+                ['review-mode', 'auto-promote', 'train-every', 'warn-mpa', 'danger-mpa'].forEach(id => $(id).disabled = false);
+            }
+
+            function fillSettings() {
+                const s = SRV.settings;
+                if (!s) return;
+                $('review-mode').value = s.review_mode;
+                $('auto-promote').checked = !!s.auto_promote;
+                $('train-every').value = s.train_every_n_cuts;
+                $('warn-mpa').value = s.warn_mpa;
+                $('danger-mpa').value = s.danger_mpa;
+            }
+
+            function open() {
+                el.classList.add('open'); el.setAttribute('aria-hidden', 'false');
+                authChanged(); fillSettings(); refresh(); resetIdle();
+            }
+            function close() {
+                el.classList.remove('open'); el.setAttribute('aria-hidden', 'true');
+                clearTimeout(idleTimer);
+                selected = null; exclude.clear(); authChanged(); msg('');
+            }
+            function isOpen() { return el.classList.contains('open'); }
+            function refresh() { tab === 'review' ? loadList() : loadModels(); }
+
+            // ----- 数据审核 -----
+            async function loadList() {
+                try {
+                    const r = await api('/review/cuts?status=' + $('review-filter').value);
+                    applyPending(r.pending_count);
+                    const rows = r.items.map(c => `<tr data-cut="${c.cut_no}" class="${selected && selected.cut_no === c.cut_no ? 'sel' : ''}">
+                        <td>${c.cut_no}</td><td>${fmt(c.distance_m, 1)}</td><td>${esc(c.cut_time)}</td>
+                        <td><span class="tag ${c.status}">${STATUS_TEXT[c.status] || c.status}</span></td>
+                        <td>${esc(c.issues.join(',')) || '-'}</td><td>${c.excluded.length ? '剔除 ' + c.excluded.length : ''}${esc(c.reason || '')}</td></tr>`).join('');
+                    $('review-list').innerHTML = `<table><thead><tr><th>刀号</th><th>推进(m)</th><th>进刀时间</th><th>状态</th><th>质检问题</th><th>备注</th></tr></thead>
+                        <tbody>${rows || '<tr><td colspan="6">暂无记录</td></tr>'}</tbody></table>`;
+                    $('review-list').querySelectorAll('tr[data-cut]').forEach(tr => tr.addEventListener('click', () => loadDetail(+tr.dataset.cut)));
+                } catch (e) { msg(e.message); }
+            }
+
+            function parseExclude() {
+                exclude = new Set($('exclude-input').value.split(/[,，\s]+/).map(Number).filter(n => n >= 1 && n <= HYD.n));
+                drawDetail();
+            }
+            function syncExclude() { $('exclude-input').value = [...exclude].sort((a, b) => a - b).join(','); drawDetail(); }
+
+            function drawDetail() {
+                if (!selected) { detailChart.clear(); return; }
+                const c = selected, xs = c.values.map((_, i) => i + 1);
+                const bad = new Set(c.bad_supports);
+                detailChart.setOption({
+                    backgroundColor: 'transparent',
+                    grid: { left: 36, right: 8, top: 22, bottom: 22 },
+                    legend: { top: 0, textStyle: { color: '#90caf9', fontSize: 9 }, itemWidth: 12, itemHeight: 6 },
+                    tooltip: { trigger: 'axis' },
+                    xAxis: { type: 'category', data: xs, axisLabel: { color: '#90caf9', fontSize: 8, interval: 19 } },
+                    yAxis: { type: 'value', min: -2, max: 60, axisLabel: { color: '#90caf9', fontSize: 8 }, splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } } },
+                    series: [
+                        { name: `第 ${c.cut_no} 刀`, type: 'line', data: c.values, symbolSize: 4, lineStyle: { width: 1.2, color: '#4fc3f7' }, itemStyle: { color: '#4fc3f7' } },
+                        { name: '上一刀', type: 'line', data: c.prev_values || [], symbol: 'none', lineStyle: { width: 1, type: 'dashed', color: '#78909c' } },
+                        { name: '预测', type: 'line', data: c.predicted_values || [], symbol: 'none', lineStyle: { width: 1, type: 'dashed', color: '#e1bee7' } },
+                        { name: '质检异常', type: 'scatter', symbolSize: 7, itemStyle: { color: '#ff1744' },
+                          data: c.values.map((v, i) => bad.has(i + 1) ? [i, v ?? -1] : null).filter(Boolean) },
+                        { name: '剔除', type: 'scatter', symbol: 'diamond', symbolSize: 9, itemStyle: { color: '#ffeb3b' },
+                          data: [...exclude].map(s => [s - 1, c.values[s - 1] ?? -1]) }
+                    ]
+                }, true);
+            }
+
+            async function loadDetail(cutNo) {
+                try {
+                    selected = await api('/review/cuts/' + cutNo);
+                    exclude = new Set(selected.excluded);
+                    $('review-reason').value = '';
+                    $('review-sel-info').textContent = `第 ${selected.cut_no} 刀 · ${fmt(selected.distance_m, 3)} m · ${selected.cut_time || ''} · ` +
+                        `${STATUS_TEXT[selected.status]} · ` + ((selected.qc && selected.qc.issues.map(i => i.msg).join('；')) || '质检正常');
+                    syncExclude(); authChanged(); loadList();
+                } catch (e) { msg(e.message); }
+            }
+            async function act(fn, okText) {
+                try { await fn(); msg(okText, true); } catch (e) { msg(e.message); }
+            }
+            async function review(action) {
+                if (!selected) return;
+                const reason = $('review-reason').value.trim();
+                if (action === 'reject' && !reason) { msg('驳回需要填写原因'); return; }
+                // 通过即把审核后的数据导入训练集，先弹警告框让审核人员确认
+                if (action === 'approve' && !confirm(`确认导入第 ${selected.cut_no} 刀审核后的数据？导入后将纳入训练。`)) return;
+                await act(async () => {
+                    const body = action === 'approve' ? { exclude_supports: [...exclude], reason: reason || null } : { reason };
+                    await api(`/review/cuts/${selected.cut_no}/${action}`, { method: 'POST', body });
+                    await loadDetail(selected.cut_no);
+                }, `第 ${selected.cut_no} 刀已${action === 'approve' ? '通过' : '驳回'}`);
+            }
+
+            // ----- 模型管理 -----
+            async function loadModels() {
+                try {
+                    const [r, reqs] = await Promise.all([api('/models'), api('/train/requests')]);
+                    const rows = r.items.map(v => {
+                        const m = v.metrics || {};
+                        const canActivate = v.status === 'candidate' || v.status === 'archived';
+                        return `<tr><td>${esc(v.version)}</td><td><span class="tag ${v.status}">${STATUS_TEXT[v.status] || v.status}</span></td>
+                            <td>${STATUS_TEXT[v.mode] || esc(v.mode)}</td><td>${v.train_from_cut}–${v.train_to_cut}</td>
+                            <td>${fmt(m.holdout_mae)}</td><td>${fmt(m.champion_mae)}</td><td>${fmt(m.baseline_mae)}</td>
+                            <td>${v.includes_sim ? '含仿真' : '真实'}</td><td>${esc((v.created_at || '').slice(5, 16))}</td>
+                            <td>${canActivate ? `<button type="button" class="btn" data-auth data-ver="${esc(v.version)}">上线</button>` : ''}</td></tr>`;
+                    }).join('');
+                    $('model-list').innerHTML = `<table><thead><tr><th>版本</th><th>状态</th><th>方式</th><th>训练刀号</th><th>验证MAE</th><th>原版本MAE</th><th>基线MAE</th><th>数据</th><th>时间</th><th></th></tr></thead>
+                        <tbody>${rows || '<tr><td colspan="10">暂无版本</td></tr>'}</tbody></table>`;
+                    $('model-list').querySelectorAll('button[data-ver]').forEach(b => b.addEventListener('click', () => {
+                        if (!confirm(`确认上线 ${b.dataset.ver}？当前在线版本将转为历史版本，可随时切回。`)) return;
+                        act(async () => { await api(`/models/${b.dataset.ver}/activate`, { method: 'POST' }); await loadModels(); }, `${b.dataset.ver} 已上线`);
+                    }));
+                    const last = reqs[0];
+                    if (last) $('train-state').textContent = `最近请求 #${last.id} ${last.mode} ${last.status}${last.message ? '：' + last.message : ''}`;
+                    authChanged();
+                } catch (e) { msg(e.message); }
+            }
+
+            async function saveSettings(partial) {
+                await act(async () => applySettings(await api('/settings', { method: 'PUT', body: partial })), '设置已保存');
+            }
+
+            // ----- 事件绑定 -----
+            detailChart = echarts.init($('review-detail-chart'));
+            detailChart.on('click', p => {
+                if (!selected || p.componentType !== 'series') return;
+                // 折线点按类目索引，散点的第一维是支架索引
+                const idx = (p.seriesType === 'scatter' ? p.value[0] : p.dataIndex) + 1;
+                exclude.has(idx) ? exclude.delete(idx) : exclude.add(idx);
+                syncExclude();
+            });
+            $('review-open').addEventListener('click', () => isOpen() ? close() : open());
+            $('review-close').addEventListener('click', close);
+            document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) close(); });
+            ['mousemove', 'keydown', 'click', 'touchstart', 'wheel'].forEach(t => el.addEventListener(t, resetIdle, { passive: true }));
+            el.querySelectorAll('.drawer-tabs button').forEach(b => b.addEventListener('click', () => {
+                tab = b.dataset.tab;
+                el.querySelectorAll('.drawer-tabs button').forEach(x => x.classList.toggle('on', x === b));
+                $('tab-review').hidden = tab !== 'review';
+                $('tab-models').hidden = tab !== 'models';
+                refresh();
+                if (tab === 'review') detailChart.resize();
+            }));
+            $('review-filter').addEventListener('change', () => { selected = null; exclude.clear(); drawDetail(); loadList(); });
+            $('review-mode').addEventListener('change', e => saveSettings({ review_mode: e.target.value }));
+            $('auto-promote').addEventListener('change', e => saveSettings({ auto_promote: e.target.checked }));
+            $('save-settings').addEventListener('click', () => saveSettings({
+                train_every_n_cuts: +$('train-every').value, warn_mpa: +$('warn-mpa').value, danger_mpa: +$('danger-mpa').value }));
+            $('exclude-input').addEventListener('change', parseExclude);
+            $('exclude-bad').addEventListener('click', () => { if (selected) { selected.bad_supports.forEach(s => exclude.add(s)); syncExclude(); } });
+            $('approve-btn').addEventListener('click', () => review('approve'));
+            $('reject-btn').addEventListener('click', () => review('reject'));
+            $('batch-approve').addEventListener('click', () => {
+                if (!SRV.pending || !confirm(`确认导入全部 ${SRV.pending} 刀待审数据？导入后将纳入训练。`)) return;
+                act(async () => { const r = await api('/review/batch-approve', { method: 'POST', body: { all_pending: true } }); await loadList(); return r; }, '已全部通过');
+            });
+            ['finetune', 'full'].forEach(mode => $('train-' + mode).addEventListener('click', () =>
+                act(async () => { await api('/train', { method: 'POST', body: { mode } }); await loadModels(); }, '训练请求已提交（需运行训练器 pixi run trainer）')));
+            authChanged();
+
+            return {
+                authChanged, fillSettings, isOpen,
+                onReviewChanged() { if (isOpen() && tab === 'review') loadList(); },
+                onModelsChanged() { if (isOpen() && tab === 'models') loadModels(); },
+                trainState(t) { $('train-state').textContent = t; },
+                resize() { detailChart.resize(); }
+            };
+        }
+
+        // 初始化
+        function init() {
+            const insar = initInsar();
+            const d3 = init3D();
+            const hyd = initHydraulic();
+            const fStress = initFiberStress();
+            const fVib = initFiberVib();
+            const fbg = initFbg();
+            const alerts = initAlerts();
+            Drawer = initDrawer();
+
+            // 液压支架由服务端推送驱动；其余面板暂无数据源，继续模拟
+            setInterval(insar.render, 8000);
+            setInterval(fStress.render, 6000);
+            setInterval(fVib.render, 6000);
+            setInterval(fbg.render, 7000);
+
+            connectRealtime({
+                snapshot(d) {
+                    HYD.n = d.n_supports;
+                    SRV.model = d.model; SRV.live = d.live_mae;
+                    setText('srv-source', `数据源 <b>${d.source === 'sim' ? '仿真' : d.source === 'remote' ? '现场' : esc(d.source || '-')}</b>`);
+                    applySettings(d.settings); applyPending(d.pending_count); applyModel();
+                    HYD.reading = d.reading; HYD.prediction = d.prediction;
+                    alerts.reset(d.alerts || []);
+                    hyd.render();
+                    loadHistory(hyd);
+                },
+                reading(d) {
+                    HYD.reading = d;
+                    HYD.history.push({ cut_no: d.cut_no, distance_m: d.distance_m, values: d.values });
+                    if (HYD.history.length > 200) HYD.history.shift();
+                    hyd.render();
+                },
+                prediction(d) { HYD.prediction = d; hyd.render(); },
+                evaluation(d) { SRV.live = d.live; applyModel(); },
+                alert(d) { alerts.push(d); },
+                review_pending(d) { applyPending(d.pending_count); Drawer.onReviewChanged(); },
+                review_updated(d) { applyPending(d.pending_count); Drawer.onReviewChanged(); },
+                model_updated(d) { SRV.model = d; applyModel(); Drawer.onModelsChanged(); },
+                settings_updated(d) { applySettings(d); hyd.render(); },
+                train_progress(d) {
+                    Drawer.trainState(d.message || d.stage);
+                    if (d.stage !== 'started') Drawer.onModelsChanged();
+                }
+            });
+
+            const allCharts = [insar.chart, insar.rateMap, d3, hyd.chart, fStress.chart, fVib.chart, fbg.chart];
+            window.addEventListener('resize', () => { allCharts.forEach(c => c.resize()); Drawer.resize(); });
+        }
+        window.onload = init;
+    </script>
+</body>
+</html>

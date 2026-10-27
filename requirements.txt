@@ -1,0 +1,17 @@
+# 现场部署不用这个文件：解释器和依赖都在 .pixi/envs/default/ 里随项目一起复制。
+# 它的用途只有一个——开发机重建 .pixi 环境时对照版本，或在别的机器上另起一套环境。
+# 版本与 pixi.toml 一致；重建后请跑 python run.py check 核对。
+
+numpy==2.2.6
+pandas==2.3.3
+matplotlib==3.10.8
+scikit-learn==1.7.2
+tensorflow==2.20.0
+openpyxl==3.1.5
+fastapi==0.162.0
+uvicorn==0.54.0
+websockets==16.1.1
+SQLAlchemy==2.0.55
+tomli==2.5.0
+httpx==0.28.1
+pytest==9.1.1

@@ -1,0 +1,125 @@
+/* =========================================================
+   Element Plus 深色主题微调
+   - 基础暗色变量来自 element-plus/theme-chalk/dark/css-vars.css（html.dark）
+   - 这里把主色改成大屏的青蓝，并收紧控件尺寸，适配 1080P 单屏密度
+   ========================================================= */
+html.dark {
+  --el-color-primary: #4fc3f7;
+  --el-color-primary-light-3: #6fd0fa;
+  --el-color-primary-light-5: #8edcfb;
+  --el-color-primary-light-7: #b3e9fd;
+  --el-color-primary-light-8: #d6f3fe;
+  --el-color-primary-light-9: #eaf9ff;
+  --el-color-primary-dark-2: #2f9fd0;
+
+  --el-color-success: #00e676;
+  --el-color-warning: #ff9100;
+  --el-color-danger: #ff1744;
+  --el-color-error: #ff1744;
+
+  --el-bg-color: #0a1f3d;
+  --el-bg-color-page: #060d18;
+  --el-bg-color-overlay: #0d2b4e;
+  --el-fill-color-blank: #0a1f3d;
+  --el-fill-color-light: rgba(18, 45, 77, 0.6);
+  --el-fill-color: rgba(18, 45, 77, 0.85);
+  --el-fill-color-dark: #122d4d;
+  --el-mask-color: rgba(3, 10, 20, 0.72);
+
+  --el-text-color-primary: #e3f2fd;
+  --el-text-color-regular: #c3d7ea;
+  --el-text-color-secondary: #90caf9;
+  --el-text-color-placeholder: #5f7f9e;
+
+  --el-border-color: #1e3a5a;
+  --el-border-color-light: #1a4a7a;
+  --el-border-color-lighter: #17324e;
+  --el-border-color-hover: #2b6ea8;
+}
+
+/* 小号控件的纵向尺寸（大屏内多为 10–12px 字号） */
+.el-select--small .el-select__wrapper,
+.el-input--small .el-input__wrapper,
+.el-input-number--small .el-input__wrapper {
+  min-height: 24px;
+  font-size: 12px;
+  padding: 0 6px;
+  background: rgba(18, 45, 77, 0.85);
+  box-shadow: 0 0 0 1px #2b6ea8 inset;
+}
+
+.el-select--small .el-select__wrapper.is-focused,
+.el-input--small .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px #4fc3f7 inset;
+}
+
+.el-input--small .el-input__inner {
+  height: 24px;
+  line-height: 24px;
+}
+
+.el-button--small {
+  font-size: 12px;
+}
+
+/* 表格：贴合面板底色 */
+.el-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: #0d2b4e;
+  --el-table-row-hover-bg-color: rgba(79, 195, 247, 0.08);
+  --el-table-border-color: #1e3a5a;
+  --el-table-header-text-color: #4fc3f7;
+  --el-table-text-color: #e3f2fd;
+  background: transparent;
+  font-size: 11px;
+}
+
+.el-table th.el-table__cell {
+  font-weight: normal;
+}
+
+.el-table .cell {
+  padding: 0 6px;
+  line-height: 22px;
+  word-break: break-all;
+}
+
+.el-table__body tr.current-row > td.el-table__cell,
+.el-table__body tr.el-table__row--striped.current-row > td.el-table__cell {
+  background: rgba(79, 195, 247, 0.16);
+}
+
+.el-tag--small {
+  font-size: 10px;
+  height: 18px;
+  padding: 0 6px;
+}
+
+/* 抽屉容器：顶部让开 50px 顶栏，底部贴齐（底部流程条已移除） */
+.screen-drawer.el-drawer {
+  margin-top: 50px;
+  height: calc(100% - 50px);
+  max-width: 100vw;
+  background: linear-gradient(180deg, #0a1f3d 0%, #070f1a 100%) !important;
+  border-left: 1px solid #4fc3f7;
+  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.6);
+}
+
+.screen-drawer .el-drawer__body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+/* 弹层里的确认框同样使用深色底 */
+.el-message-box {
+  --el-messagebox-title-color: #e3f2fd;
+  border: 1px solid #1a4a7a;
+}
+
+.el-overlay {
+  background-color: rgba(3, 10, 20, 0.55);
+}

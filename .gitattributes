@@ -1,0 +1,5 @@
+# SCM syntax highlighting & preventing 3-way merges
+pixi.lock merge=binary linguist-language=YAML linguist-generated=true -diff
+# Windows 批处理必须 CRLF，否则 cmd 解析括号块/标签会出错；纯 ASCII 内容即可跨编辑器
+*.bat text eol=crlf
+*.cmd text eol=crlf

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.local
+*.log
+
+# unplugin 自动生成的类型声明
+src/types/auto-imports.d.ts
+src/types/components.d.ts

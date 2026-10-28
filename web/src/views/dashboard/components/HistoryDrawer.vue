@@ -13,22 +13,42 @@
       <div class="history-head">
         <div class="history-title">
           历史数据
-          <span>每一刀 / 每个支架</span>
+          <span>按刀号 / 按支架 / 按推进距离</span>
         </div>
         <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
       </div>
 
       <div class="history-row">
         <el-segmented v-model="tab" :options="TAB_OPTIONS" size="small" @change="handleTabChange" />
-        <span>刀号</span>
-        <el-select v-model="cutNo" filterable style="width: 240px" :disabled="!cuts.length" @change="loadCut">
-          <el-option
-            v-for="cut in cuts"
-            :key="cut.cut_no"
-            :label="`第 ${cut.cut_no} 刀 · ${cut.cut_time || ''} · ${cutStatusText(cut.status)}`"
-            :value="cut.cut_no"
-          />
-        </el-select>
+        <template v-if="tab === 'distance'">
+          <span>推进距离</span>
+          <el-select
+            v-model="cutNo"
+            filterable
+            placeholder="选择推进距离"
+            style="width: 320px"
+            :disabled="!cuts.length"
+            @change="loadCut"
+          >
+            <el-option
+              v-for="cut in distanceOptions"
+              :key="cut.cut_no"
+              :label="`${fmt(cut.distance_m, 3)} m · 第 ${cut.cut_no} 刀 · ${cut.cut_time || ''}`"
+              :value="cut.cut_no"
+            />
+          </el-select>
+        </template>
+        <template v-else>
+          <span>刀号</span>
+          <el-select v-model="cutNo" filterable style="width: 240px" :disabled="!cuts.length" @change="loadCut">
+            <el-option
+              v-for="cut in cuts"
+              :key="cut.cut_no"
+              :label="`第 ${cut.cut_no} 刀 · ${cut.cut_time || ''} · ${cutStatusText(cut.status)}`"
+              :value="cut.cut_no"
+            />
+          </el-select>
+        </template>
         <el-button size="small" :disabled="!cutNo" @click="stepCut(1)">上一刀</el-button>
         <el-button size="small" :disabled="!cutNo" @click="stepCut(-1)">下一刀</el-button>
         <el-button size="small" :loading="loading" @click="loadAll">刷新</el-button>
@@ -40,8 +60,8 @@
         {{ cutStatusText(detail.status) }} · 本刀 {{ detail.values.length }} 个支架
       </div>
 
-      <!-- 按刀：172 个支架的实测/预测/偏差 -->
-      <div v-show="tab === 'cut'" class="history-body">
+      <!-- 按刀 / 按推进距离：172 个支架的实测/预测/偏差 -->
+      <div v-show="tab === 'cut' || tab === 'distance'" class="history-body">
         <div class="history-toolbar">
           <el-input v-model="supportQuery" placeholder="筛选支架号，如 12 或 1-20" style="width: 220px" clearable />
           <el-select v-model="sortKey" style="width: 150px">
@@ -119,11 +139,12 @@ import { fmt } from '@/utils/format';
 const store = useScreenStore();
 const TAB_OPTIONS = [
   { label: '按刀查看', value: 'cut' },
-  { label: '按支架查看', value: 'support' }
+  { label: '按支架查看', value: 'support' },
+  { label: '按推进距离查看', value: 'distance' }
 ];
 
 const visible = ref(false);
-const tab = ref<'cut' | 'support'>('cut');
+const tab = ref<'cut' | 'support' | 'distance'>('cut');
 const loading = ref(false);
 const cuts = ref<CutSummary[]>([]);
 const cutNo = ref<number | null>(null);
@@ -138,6 +159,10 @@ const trendEl = ref<HTMLDivElement>();
 const chart = useECharts(trendEl);
 
 const supportOptions = computed(() => Array.from({ length: store.nSupports }, (_, index) => index + 1));
+/** 按推进距离查看：从浅到深列出所有刀，value 仍是刀号 */
+const distanceOptions = computed(() =>
+  [...cuts.value].sort((a, b) => (a.distance_m ?? 0) - (b.distance_m ?? 0) || a.cut_no - b.cut_no)
+);
 const cutStatusText = (status: string) => CUT_STATUS_TEXT[status as keyof typeof CUT_STATUS_TEXT] ?? status;
 const cutTagType = (status: string) => REVIEW_TAG[status as keyof typeof REVIEW_TAG] ?? 'info';
 
@@ -319,7 +344,10 @@ function handleTabChange() {
       chart.resize();
       drawTrend();
     });
+    return;
   }
+  // 按推进距离与按刀共用同一张支架表，仅确保当前刀已加载
+  if (tab.value === 'distance' && !detail.value && cutNo.value) void loadCut(cutNo.value);
 }
 
 async function handleOpened() {

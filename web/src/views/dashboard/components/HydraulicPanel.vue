@@ -79,10 +79,10 @@ const subText = computed(() => {
   return `${store.nSupports} 个支架 / 预测第 ${prediction.target_cut} 刀${distance} / 基于第 ${prediction.base_cut} 刀`;
 });
 
-/** 每隔 5 个支架显示一个刻度，并强制保留首、尾支架；末段过近时跳过前一个标签 */
+/** 每隔 10 个支架显示一个刻度，并强制保留首、尾支架；末段过近时跳过前一个标签 */
 function labelIndexes(count: number): Set<number> {
   const out = new Set<number>();
-  for (let i = 0; i < count; i += 5) out.add(i);
+  for (let i = 0; i < count; i += 10) out.add(i);
   if (count > 0) out.add(count - 1);
   const sorted = [...out].sort((a, b) => a - b);
   for (let i = sorted.length - 1; i > 0; i -= 1) {
@@ -101,7 +101,6 @@ function renderLine() {
   const data = source.map((value) => (isValid(value) ? value : null));
   const maxIdx = data.reduce<number>((acc, value, index) => (value !== null && (acc < 0 || value > (data[acc] as number)) ? index : acc), -1);
   const ticks = labelIndexes(source.length);
-  const maxValue = Math.max(55, Math.ceil((stats.value.max ?? 55) / 5) * 5);
 
   const baseSeries = {
     name: isActual.value ? '实测' : '预测',
@@ -146,13 +145,23 @@ function renderLine() {
           name: '预警',
           yAxis: store.warnMpa,
           lineStyle: { color: '#ff9100' },
-          label: { color: '#ff9100', formatter: `预警 ${store.warnMpa}` }
+          label: {
+            color: '#ff9100',
+            position: 'insideEndBottom',
+            padding: [1, 3],
+            formatter: `预警 ${store.warnMpa}`
+          }
         },
         {
           name: '危险',
           yAxis: store.dangerMpa,
           lineStyle: { color: '#ff1744' },
-          label: { color: '#ff1744', formatter: `危险 ${store.dangerMpa}` }
+          label: {
+            color: '#ff1744',
+            position: 'insideEndTop',
+            padding: [1, 3],
+            formatter: `危险 ${store.dangerMpa}`
+          }
         }
       ]
     }
@@ -160,7 +169,7 @@ function renderLine() {
 
   chart.setOption({
     backgroundColor: 'transparent',
-    grid: { left: 38, right: 16, top: 22, bottom: 30 },
+    grid: { left: 38, right: 16, top: 30, bottom: 30 },
     tooltip: {
       trigger: 'axis',
       formatter: (params: any[]) => {
@@ -197,15 +206,17 @@ function renderLine() {
         formatter: (value: string) => value.replace('#', '')
       },
       axisTick: { interval: (index: number) => ticks.has(index), length: 4 },
-      axisLine: { lineStyle: { color: '#1e3a5a' } }
+      axisLine: { lineStyle: { color: '#3a6ea5' } }
     },
     yAxis: {
       type: 'value',
       name: 'MPa',
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
+      nameGap: 6,
       min: 10,
-      max: maxValue,
+      max: 50,
       axisLabel: { color: '#90caf9', fontSize: 9 },
+      axisLine: { show: true, lineStyle: { color: '#3a6ea5', width: 1 } },
       splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } }
     },
     series: [baseSeries]

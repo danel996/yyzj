@@ -27,6 +27,14 @@
       </span>
       <el-button
         size="small"
+        class="settings-btn"
+        title="模型管理与阈值设置"
+        @click="emit('open-settings')"
+      >
+        设置
+      </el-button>
+      <el-button
+        size="small"
         class="history-btn"
         title="查看每一刀、每个支架的历史数据"
         @click="emit('open-history')"
@@ -57,7 +65,11 @@ import { fmt } from '@/utils/format';
  * 改造前的「系统正常 / N 个警告」是写死的假状态，已移除；告警状态以服务端推送为准。
  */
 withDefaults(defineProps<{ title?: string }>(), { title: '40109 工作面' });
-const emit = defineEmits<{ (event: 'open-review'): void; (event: 'open-history'): void }>();
+const emit = defineEmits<{
+  (event: 'open-review'): void;
+  (event: 'open-history'): void;
+  (event: 'open-settings'): void;
+}>();
 
 const store = useScreenStore();
 const clock = useClock();
@@ -246,6 +258,23 @@ const reviewTitle = computed(() =>
   border-radius: 10px;
   border: 1px solid #2b6ea8;
   background: rgba(18, 45, 77, 0.6);
+}
+
+.settings-btn {
+  font-size: 12px;
+  color: #90caf9;
+  padding: 3px 10px;
+  height: 24px;
+  border-radius: 10px;
+  border: 1px solid #2b6ea8;
+  background: rgba(18, 45, 77, 0.6);
+}
+
+.settings-btn:hover,
+.settings-btn:focus {
+  color: #fff;
+  border-color: #4fc3f7;
+  background: rgba(79, 195, 247, 0.2);
 }
 
 .history-btn:hover,

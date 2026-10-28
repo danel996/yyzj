@@ -1,0 +1,305 @@
+<template>
+  <el-drawer
+    v-model="visible"
+    class="screen-drawer model-drawer"
+    size="880px"
+    direction="rtl"
+    :with-header="false"
+    :modal="false"
+    :close-on-click-modal="false"
+  >
+    <div class="drawer-inner">
+      <div class="drawer-head">
+        <span class="drawer-title">模型管理</span>
+        <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
+      </div>
+
+      <div class="drawer-row">
+        <span>审核模式</span>
+        <el-select v-model="form.review_mode" style="width: 260px" @change="handleReviewModeChange">
+          <el-option v-for="(label, value) in REVIEW_MODE_TEXT" :key="value" :label="label" :value="value" />
+        </el-select>
+      </div>
+
+      <div class="drawer-row">
+        <span>新模型通过对比后自动上线</span>
+        <el-switch v-model="form.auto_promote" @change="handleAutoPromoteChange" />
+        <span>每</span>
+        <el-input-number
+          v-model="form.train_every_n_cuts"
+          :min="1"
+          :max="1000"
+          controls-position="right"
+          style="width: 100px"
+        />
+        <span>刀自动训练</span>
+      </div>
+
+      <div class="drawer-row">
+        <span>预警</span>
+        <el-input-number
+          v-model="form.warn_mpa"
+          :step="0.5"
+          :precision="1"
+          controls-position="right"
+          style="width: 100px"
+        />
+        <span>MPa</span>
+        <span>危险</span>
+        <el-input-number
+          v-model="form.danger_mpa"
+          :step="0.5"
+          :precision="1"
+          controls-position="right"
+          style="width: 100px"
+        />
+        <span>MPa</span>
+        <el-button type="success" plain @click="handleSaveSettings">保存设置</el-button>
+      </div>
+
+      <div class="drawer-row">
+        <el-button @click="handleTrain('finetune')">立即增量训练</el-button>
+        <el-button @click="handleTrain('full')">立即全量训练</el-button>
+        <span class="train-state">{{ trainState }}</span>
+      </div>
+
+      <div class="drawer-list">
+        <el-table :data="models" height="100%" size="small" empty-text="暂无版本" class="model-table">
+          <el-table-column prop="version" label="版本" width="66" />
+          <el-table-column label="状态" min-width="74">
+            <template #default="{ row }">
+              <el-tag :type="modelTagType(row.status)" size="small">{{ modelStatusText(row.status) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="方式" min-width="70">
+            <template #default="{ row }">{{ trainModeText(row.mode) }}</template>
+          </el-table-column>
+          <el-table-column label="训练刀号" min-width="90">
+            <template #default="{ row }">{{ row.train_from_cut }}–{{ row.train_to_cut }}</template>
+          </el-table-column>
+          <el-table-column label="验证MAE" min-width="86">
+            <template #default="{ row }">{{ fmt(row.metrics?.holdout_mae) }}</template>
+          </el-table-column>
+          <el-table-column label="原版本MAE" min-width="96">
+            <template #default="{ row }">{{ fmt(row.metrics?.champion_mae) }}</template>
+          </el-table-column>
+          <el-table-column label="基线MAE" min-width="86">
+            <template #default="{ row }">{{ fmt(row.metrics?.baseline_mae) }}</template>
+          </el-table-column>
+          <el-table-column label="数据" min-width="62">
+            <template #default="{ row }">{{ row.includes_sim ? '含仿真' : '真实' }}</template>
+          </el-table-column>
+          <el-table-column label="时间" min-width="100">
+            <template #default="{ row }">{{ (row.created_at || '').slice(5, 16) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" min-width="60">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 'candidate' || row.status === 'archived'"
+                link
+                type="primary"
+                @click="handleActivate(row.version)"
+              >
+                上线
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </div>
+  </el-drawer>
+</template>
+
+<script setup lang="ts">
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { activateModel, fetchModels, fetchTrainRequests, requestTrain } from '@/api';
+import type { ModelStatus, ModelVersion, ReviewMode, Settings, TrainMode, TrainRequest } from '@/api/types';
+import { MODEL_STATUS_TEXT, MODEL_TAG, REVIEW_MODE_TEXT, TRAIN_MODE_TEXT } from '@/constants/screen';
+import { useScreenStore } from '@/store/modules/screen';
+import { fmt } from '@/utils/format';
+
+/** 模型管理抽屉：由顶栏“设置”按钮打开，独立于数据审核抽屉。 */
+const store = useScreenStore();
+const visible = ref(false);
+const models = ref<ModelVersion[]>([]);
+const lastRequest = ref<TrainRequest | null>(null);
+const form = reactive<Settings>({ ...store.settings });
+
+const modelTagType = (status: string) => MODEL_TAG[status as ModelStatus] ?? 'info';
+const modelStatusText = (status: string) => MODEL_STATUS_TEXT[status as ModelStatus] ?? status;
+const trainModeText = (mode: string) => TRAIN_MODE_TEXT[mode as TrainMode] ?? mode;
+const trainState = computed(() => {
+  if (store.trainMessage) return store.trainMessage;
+  const request = lastRequest.value;
+  if (!request) return '';
+  return `最近请求 #${request.id} ${request.mode} ${request.status}${request.message ? `：${request.message}` : ''}`;
+});
+
+function notifyError(error: unknown) {
+  ElMessage.error((error as Error).message || '操作失败');
+}
+
+async function act(fn: () => Promise<unknown>, okText: string) {
+  try {
+    await fn();
+    ElMessage.success(okText);
+  } catch (error) {
+    notifyError(error);
+  }
+}
+
+function fillSettings() {
+  const s = store.settings;
+  form.review_mode = s.review_mode;
+  form.auto_promote = s.auto_promote;
+  form.train_every_n_cuts = s.train_every_n_cuts;
+  form.warn_mpa = s.warn_mpa;
+  form.danger_mpa = s.danger_mpa;
+}
+
+async function loadModels() {
+  try {
+    const [list, requests] = await Promise.all([fetchModels(), fetchTrainRequests()]);
+    models.value = list.items;
+    lastRequest.value = requests[0] ?? null;
+  } catch (error) {
+    notifyError(error);
+  }
+}
+
+async function handleAutoPromoteChange(value: boolean | string | number) {
+  await act(async () => {
+    await store.saveSettings({ auto_promote: Boolean(value) });
+  }, '设置已保存');
+}
+
+/** 审核模式是全局设置，由设置抽屉保存；审核抽屉只读展示 */
+async function handleReviewModeChange(value: ReviewMode) {
+  await act(async () => {
+    await store.saveSettings({ review_mode: value });
+  }, '审核模式已保存');
+}
+
+async function handleSaveSettings() {
+  await act(
+    () =>
+      store.saveSettings({
+        train_every_n_cuts: form.train_every_n_cuts,
+        warn_mpa: form.warn_mpa,
+        danger_mpa: form.danger_mpa
+      }),
+    '设置已保存'
+  );
+}
+
+async function handleTrain(mode: TrainMode) {
+  await act(async () => {
+    await requestTrain(mode);
+    await loadModels();
+  }, '训练请求已提交（需运行训练器 pixi run trainer）');
+}
+
+async function handleActivate(version: string) {
+  try {
+    await ElMessageBox.confirm(`确认上线 ${version}？当前在线版本将转为历史版本，可随时切回。`, '模型上线', {
+      type: 'warning',
+      confirmButtonText: '确认上线',
+      cancelButtonText: '取消'
+    });
+  } catch {
+    return;
+  }
+  await act(async () => {
+    await activateModel(version);
+    await loadModels();
+  }, `${version} 已上线`);
+}
+
+function open() {
+  visible.value = true;
+  fillSettings();
+  void loadModels();
+}
+
+function close() {
+  visible.value = false;
+}
+
+function toggle() {
+  if (visible.value) close();
+  else open();
+}
+
+watch(
+  () => store.settings,
+  () => fillSettings(),
+  { deep: true }
+);
+
+watch(
+  () => store.modelTick,
+  () => {
+    if (visible.value) void loadModels();
+  }
+);
+
+defineExpose({ open, close, toggle });
+</script>
+
+<style scoped>
+.drawer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.drawer-title {
+  flex: 1;
+  font-size: 15px;
+  color: #4fc3f7;
+  letter-spacing: 1px;
+}
+
+.drawer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #90caf9;
+  flex-shrink: 0;
+}
+
+.drawer-list {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid #1e3a5a;
+  border-radius: 3px;
+}
+
+.model-table {
+  height: 100%;
+}
+
+/* 模型版本表列宽固定，禁止单元格换行；空间不足时由列宽保证完整显示 */
+.model-table :deep(.el-table__cell .cell) {
+  white-space: nowrap;
+  word-break: keep-all;
+  line-height: 24px;
+}
+
+.train-state {
+  font-size: 11px;
+  color: #90caf9;
+  word-break: break-all;
+}
+</style>

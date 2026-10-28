@@ -181,8 +181,13 @@ function buildOption() {
       boxWidth: 300,
       boxHeight: 100,
       boxDepth: 90,
+      // 留出四周安全边距：轴名称、刻度不被面板边缘裁掉
+      left: '3%',
+      top: '2%',
+      width: '94%',
+      height: '94%',
       viewControl: {
-        distance: 235,
+        distance: 290,
         alpha: 30,
         beta: 40,
         autoRotate: false,

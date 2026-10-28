@@ -50,16 +50,26 @@ body {
   flex: 1;
   min-height: 0;
   padding: 8px;
+  gap: 8px;
   overflow: hidden;
 }
 
-/* 2×2 面板：左上/右上为液压支架实测/预测，左下/右下为围岩压力 3D 实测/预测 */
+/* 左侧 2×2 面板：左上/右上为液压支架实测/预测，左下/右下为围岩压力 3D 实测/预测 */
 .panel-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  /* 上排曲线略矮、下排 3D 颜色映射留足高度，避免 3D 场景被裁 */
+  grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
   gap: 8px;
+  flex: 4;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 右侧输出面板：与左侧保持 4:1 宽度 */
+.output-cell {
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 

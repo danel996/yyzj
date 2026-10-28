@@ -2,7 +2,7 @@
   <el-drawer
     v-model="visible"
     class="screen-drawer history-drawer"
-    size="86%"
+    size="1040px"
     direction="rtl"
     :with-header="false"
     :modal="false"
@@ -54,23 +54,23 @@
         </div>
         <el-table :data="supportRows" height="100%" size="small" class="support-table" empty-text="暂无历史数据：请确认服务端已启动，或点击“刷新”重试">
           <el-table-column prop="support" label="支架" width="70" />
-          <el-table-column label="实测压力" width="110">
+          <el-table-column label="实测压力" min-width="120">
             <template #default="{ row }">{{ fmt(row.actual, 1) }} MPa</template>
           </el-table-column>
-          <el-table-column label="预测压力" width="110">
+          <el-table-column label="预测压力" min-width="120">
             <template #default="{ row }">{{ fmt(row.predicted, 1) }} MPa</template>
           </el-table-column>
-          <el-table-column label="偏差" width="100">
+          <el-table-column label="偏差" min-width="110">
             <template #default="{ row }">{{ row.diff === null ? '—' : `${row.diff > 0 ? '+' : ''}${fmt(row.diff, 2)} MPa` }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
               <el-tag :type="row.status === '正常' ? 'success' : row.status === '已忽略' ? 'warning' : 'danger'" size="small">
                 {{ row.status }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column label="操作" min-width="100">
             <template #default="{ row }">
               <el-button link type="primary" @click="viewSupportTrend(row.support)">看历史</el-button>
             </template>
@@ -276,7 +276,7 @@ function drawTrend() {
         max: cutRange.value[1],
         nameTextStyle: { color: '#90caf9', fontSize: 9 },
         axisLabel: { color: '#90caf9', fontSize: 9 },
-        axisLine: { lineStyle: { color: '#1e3a5a' } }
+        axisLine: { lineStyle: { color: '#3a6ea5' } }
       },
       yAxis: {
         type: 'value',
@@ -285,6 +285,7 @@ function drawTrend() {
         max: Math.max(60, Math.ceil((Math.max(...trend.value.map((point) => point.value ?? 0)) || 60) / 5) * 5),
         nameTextStyle: { color: '#90caf9', fontSize: 9 },
         axisLabel: { color: '#90caf9', fontSize: 9 },
+        axisLine: { show: true, lineStyle: { color: '#3a6ea5', width: 1 } },
         splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } }
       },
       series: [
@@ -300,8 +301,8 @@ function drawTrend() {
             symbol: 'none',
             label: { fontSize: 9 },
             data: [
-              { yAxis: store.warnMpa, lineStyle: { color: '#ff9100', type: 'dashed' }, label: { color: '#ff9100', formatter: `预警 ${store.warnMpa}` } },
-              { yAxis: store.dangerMpa, lineStyle: { color: '#ff1744', type: 'dashed' }, label: { color: '#ff1744', formatter: `危险 ${store.dangerMpa}` } }
+              { yAxis: store.warnMpa, lineStyle: { color: '#ff9100', type: 'dashed' }, label: { color: '#ff9100', position: 'insideEndBottom', padding: [1, 3], formatter: `预警 ${store.warnMpa}` } },
+              { yAxis: store.dangerMpa, lineStyle: { color: '#ff1744', type: 'dashed' }, label: { color: '#ff1744', position: 'insideEndTop', padding: [1, 3], formatter: `危险 ${store.dangerMpa}` } }
             ]
           }
         }

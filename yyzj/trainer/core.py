@@ -12,7 +12,7 @@ from yyzj.core import bundle, data, evaluate
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.quality import check_cut
 from yyzj.storage.db import APPROVED, Db, now
-from rf_lstm import bundle as rf_bundle, models
+from RF_LSTM import bundle as rf_bundle, models
 
 
 REVIEW_MODES = ("hybrid", "manual")
@@ -102,15 +102,19 @@ def _save(cfg, db, algorithm, model, version, status, mode, cuts, metrics, note,
 
 def _promote_state(cfg, db, algorithm) -> dict:
     state = load_settings(cfg, db).get("promote_state") or {}
-    if "version" in state:          # 旧格式（只有 rf_lstm）
-        state = {"rf_lstm": state}
+    if "version" in state:          # 旧格式（只有 RF_LSTM）
+        state = {"RF_LSTM": state}
+    elif "rf_lstm" in state:        # 旧算法标识，归一化到 RF_LSTM
+        state = {("RF_LSTM" if k == "rf_lstm" else k): v for k, v in state.items()}
     return state.get(algorithm) or {}
 
 
 def _put_promote_state(cfg, db, algorithm, value: dict | None):
     state = load_settings(cfg, db).get("promote_state") or {}
     if "version" in state:
-        state = {"rf_lstm": state}
+        state = {"RF_LSTM": state}
+    elif "rf_lstm" in state:
+        state = {("RF_LSTM" if k == "rf_lstm" else k): v for k, v in state.items()}
     if value is None:
         state.pop(algorithm, None)
     else:
@@ -143,12 +147,12 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
         log(f"本地库已有 {db.max_cut(face)} 刀，跳过历史导入")
 
     cuts = db.all_cuts(face)
-    ctx = _ctx(cfg, db, "rf_lstm", cuts)
+    ctx = _ctx(cfg, db, "RF_LSTM", cuts)
     V = ctx["V"]
     split = int(len(V) * (1 - cfg.train.bootstrap_holdout_ratio))
     log(f"离线评估：前 {split} 刀训练，后 {len(V) - split} 刀测试")
     ens = models.train_ensemble(V[:split], ctx["dt"][:split], cfg.train, log=log, inv=ctx["inv"][:split])
-    m, b, cdf = _score("rf_lstm", ens, ctx, split, cfg)
+    m, b, cdf = _score("RF_LSTM", ens, ctx, split, cfg)
     log(f"测试集 MAE {m['mae']:.3f}（沿用上一刀基线 {b['mae']:.3f}），RMSE {m['rmse']:.3f}，"
         f"相对误差<10% {m['p10']:.1f}%")
     log("用全部历史数据补训")
@@ -156,9 +160,9 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
     version = db.next_version()
     metrics = {"holdout_mae": m["mae"], "holdout_rmse": m["rmse"], "holdout_p10": m["p10"],
                "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": len(V) - split}
-    _save(cfg, db, "rf_lstm", ens, version, "candidate", "full", cuts, metrics, "40109 历史数据初始模型", cdf)
+    _save(cfg, db, "RF_LSTM", ens, version, "candidate", "full", cuts, metrics, "40109 历史数据初始模型", cdf)
     db.activate_version(face, version)
-    db.add_event("model_updated", {"version": version, "algorithm": "rf_lstm", "metrics": metrics})
+    db.add_event("model_updated", {"version": version, "algorithm": "RF_LSTM", "metrics": metrics})
     log(f"模型 {version} 已上线")
     return version
 

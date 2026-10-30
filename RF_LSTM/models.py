@@ -15,7 +15,7 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 
 from yyzj.config import TrainCfg
-from rf_lstm import features as fe
+from RF_LSTM import features as fe
 
 VAL_RATIO = 0.15
 

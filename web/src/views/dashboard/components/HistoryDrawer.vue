@@ -225,7 +225,7 @@ const predictionAlgorithms = computed<{ algorithm: string; values: (number | nul
   const map = cut.predicted_algorithms ?? {};
   const names = Object.keys(map);
   if (!names.length) {
-    return cut.predicted_values ? [{ algorithm: 'rf_lstm', values: cut.predicted_values }] : [];
+    return cut.predicted_values ? [{ algorithm: 'RF_LSTM', values: cut.predicted_values }] : [];
   }
   const picked = store.selectedAlgorithms.filter((name) => names.includes(name));
   if (picked.length) return picked.map((name) => ({ algorithm: name, values: map[name] ?? [] }));

@@ -107,7 +107,7 @@ const maeText = computed(() => {
   return mae === null || mae === undefined ? '' : `${fmt(mae)} / 基线 ${fmt(store.liveMae?.baseline_mae)}`;
 });
 
-/** 模型版本：算法名 + 版本（rf_lstm v0008） */
+/** 模型版本：算法名 + 版本（RF_LSTM v0008） */
 const modelText = computed(() => {
   const entries = Object.entries(store.algorithms || {});
   if (entries.length) {

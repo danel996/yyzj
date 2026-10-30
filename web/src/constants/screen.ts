@@ -99,19 +99,19 @@ export const HYDRAULIC = {
 
 /** 算法显示名 */
 export const ALGORITHM_TEXT: Record<string, string> = {
-  rf_lstm: '随机森林–长短期记忆网络堆叠集成回归模型'
+  RF_LSTM: '随机森林–长短期记忆网络堆叠集成回归模型'
 };
 
 /** 表格列头等空间有限处使用的短名 */
 export const ALGORITHM_SHORT: Record<string, string> = {
-  rf_lstm: 'RF–LSTM'
+  RF_LSTM: 'RF–LSTM'
 };
 
 /** 算法曲线的固定色序，深色背景下对比更清晰 */
 export const ALGORITHM_COLORS = ['#e040fb', '#26c6da', '#ffd54f', '#a5d6a7'];
 
 export function algorithmColor(name: string, index = 0): string {
-  const fixed: Record<string, string> = { rf_lstm: ALGORITHM_COLORS[0] };
+  const fixed: Record<string, string> = { RF_LSTM: ALGORITHM_COLORS[0] };
   return fixed[name] ?? ALGORITHM_COLORS[index % ALGORITHM_COLORS.length];
 }
 

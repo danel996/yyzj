@@ -78,11 +78,11 @@ export const useScreenStore = defineStore('screen', () => {
     return settings.value.algorithms ?? [];
   });
 
-  /** 主算法（rf_lstm）那一条：顶层 values / 输出面板统计都以它为准 */
+  /** 主算法（RF_LSTM）那一条：顶层 values / 输出面板统计都以它为准 */
   const primarySeries = computed<AlgorithmSeries | null>(() => {
     const all = prediction.value?.series ?? [];
     if (!all.length) return null;
-    return all.find((s) => s.algorithm === 'rf_lstm')
+    return all.find((s) => s.algorithm === 'RF_LSTM')
       ?? all.find((s) => s.version === prediction.value?.model_version)
       ?? all[0];
   });
@@ -96,9 +96,9 @@ export const useScreenStore = defineStore('screen', () => {
       // 兼容旧服务端：没有 series 时把顶层 values 当作主算法那一条。
       // 判有效性而不是长度：全 null 的 172 个值不是“有预测”。
       if (!p.values?.some((value) => value !== null)) return [];
-      // 用户明确只选了其他算法时，不能拿未勾选的 rf_lstm 顶替
-      if (selectedAlgorithms.value.length && !selectedAlgorithms.value.includes('rf_lstm')) return [];
-      return [{ algorithm: 'rf_lstm', title: algorithmText('rf_lstm'),
+      // 用户明确只选了其他算法时，不能拿未勾选的 RF_LSTM 顶替
+      if (selectedAlgorithms.value.length && !selectedAlgorithms.value.includes('RF_LSTM')) return [];
+      return [{ algorithm: 'RF_LSTM', title: algorithmText('RF_LSTM'),
                 version: p.model_version ?? '-', values: p.values }];
     }
     const ordered = selectedAlgorithms.value
@@ -126,7 +126,7 @@ export const useScreenStore = defineStore('screen', () => {
     const allowed = new Set(algorithmOptions.value);
     const requested = list.length
       ? list
-      : [selectedAlgorithms.value[0] ?? algorithmOptions.value[0] ?? 'rf_lstm'];
+      : [selectedAlgorithms.value[0] ?? algorithmOptions.value[0] ?? 'RF_LSTM'];
     const picked = requested.filter((name) => !allowed.size || allowed.has(name));
     const nextList = picked.length ? picked : [...allowed];
     const prev = [...selectedAlgorithms.value];

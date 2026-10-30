@@ -2,7 +2,7 @@
 
 当前注册的算法：
 
-    rf_lstm  随机森林–长短期记忆网络堆叠集成回归模型（rf_lstm/models.py 的 Ensemble）
+    RF_LSTM  随机森林–长短期记忆网络堆叠集成回归模型（RF_LSTM/models.py 的 Ensemble）
 
 统一协议按“目标刀”定义，而不是按数组签名定义：数据取用留在算法适配器内，
 服务层只按 base_cut 调用 ``predict_for_cut``。
@@ -17,13 +17,13 @@ import numpy as np
 from yyzj.config import Config
 from yyzj.core import data
 from yyzj.storage.db import Db
-from rf_lstm import features as fe
+from RF_LSTM import features as fe
 
-# 显示名称（界面术语以 docs/界面术语表.md 为准；代码、库字段仍用 rf_lstm）
+# 显示名称（界面术语以 docs/界面术语表.md 为准；代码、库字段仍用 RF_LSTM）
 ALGORITHMS = {
-    "rf_lstm": "随机森林–长短期记忆网络堆叠集成回归模型",
+    "RF_LSTM": "随机森林–长短期记忆网络堆叠集成回归模型",
 }
-DEFAULT_MAIN = "rf_lstm"
+DEFAULT_MAIN = "RF_LSTM"
 
 
 def title(algorithm: str) -> str:
@@ -43,13 +43,13 @@ class Predictor(Protocol):
 
 @dataclass
 class RfLstmPredictor:
-    """rf_lstm 适配器：按刀取最近 INFER_WINDOW 刀，调 Ensemble.predict_next。"""
+    """RF_LSTM 适配器：按刀取最近 INFER_WINDOW 刀，调 Ensemble.predict_next。"""
 
     cfg: Config
     db: Db
     ens: object
     version: str
-    algorithm: str = "rf_lstm"
+    algorithm: str = "RF_LSTM"
 
     @property
     def lags(self) -> int:
@@ -84,9 +84,9 @@ class RfLstmPredictor:
 
 def load_predictor(algorithm: str, models_dir, version: str, db: Db, cfg: Config):
     """按算法分派到该算法包内的 bundle.load()，返回 (predictor, meta)。"""
-    from rf_lstm import bundle
+    from RF_LSTM import bundle
 
-    if algorithm == "rf_lstm":
+    if algorithm == "RF_LSTM":
         ens, meta = bundle.load(models_dir, version)
         return RfLstmPredictor(cfg=cfg, db=db, ens=ens, version=version), meta
     raise KeyError(f"未注册的算法：{algorithm}")

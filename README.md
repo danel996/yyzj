@@ -323,7 +323,7 @@ package-deploy.bat
 
 - 三个进程只通过本地库 `var/yyzj.db`（SQLite WAL）和模型目录 `var/models/` 交换数据，不互相调用。
 - 采集轮询 IO 很轻，作为 `serve` 的后台任务运行，新数据可直接推给大屏。
-- 训练和推理共用 `rf_lstm/features.py`，保证特征口径一致。
+- 训练和推理共用 `RF_LSTM/features.py`，保证特征口径一致。
 
 ### 2.2 40109 数据特征
 
@@ -337,17 +337,17 @@ package-deploy.bat
 
 ### 2.3 预测任务与模型
 
-系统当前只运行 `rf_lstm` 算法：
+系统当前只运行 `RF_LSTM` 算法：
 
 | 缩写      | 中文名称                             | 代码位置                                               |
 | --------- | ------------------------------------ | ------------------------------------------------------ |
-| `rf_lstm` | 随机森林–长短期记忆网络堆叠集成回归模型 | `rf_lstm/models.py`（`Ensemble`）+ `rf_lstm/features.py` |
+| `RF_LSTM` | 随机森林–长短期记忆网络堆叠集成回归模型 | `RF_LSTM/models.py`（`Ensemble`）+ `RF_LSTM/features.py` |
 
 算法注册表与统一推理协议见 `yyzj/core/algorithms.py`（`ALGORITHMS` / `DEFAULT_MAIN` / `Predictor`）。
 
 算法是否启用由 `config.toml [algorithm]` 控制。禁用的算法不加载模型、不进入大屏勾选列表，`POST /predict` 与 `POST /train` 也会返回“算法未启用”；`GET /models?algorithm=` 仍可查看它的历史版本。改完重启 `serve` / `trainer` 生效。
 
-**rf_lstm**
+**RF_LSTM**
 
 - **目标**：已知第 t 刀及之前，预测每个支架第 t+1 刀压力（horizon=1）。对外接口、WebSocket 和大屏只承诺一步。
 - **清洗**：`-1`、NaN、低于 5 MPa（移架/未初撑）、高于 60 MPa 视为无效（NaN）；不作训练目标。作为特征时用本支架最近一次有效值填充，最初用支架均值。
@@ -357,13 +357,13 @@ package-deploy.bat
 - **融合**：RF、LSTM、“沿用上一刀”三路预测做线性融合，在内部验证段（训练段最后 15%）上拟合；之后 RF 在全部训练段重训，LSTM 微调 `refit_epochs=2` 轮。**融合结构保持不变**，已知的系数不稳定问题记录在 `TODO.md` 第 1 条。
 - **评估**：MAE、RMSE、相对误差 <10%/<20% 占比，并与“沿用上一刀”基线对比；离线 CDF 图存入版本目录。
 - **版本包**：`var/models/vNNNN/` 包含 `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放参数、特征配置、指标）与 `cdf.png`。
-- **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 172 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m rf_lstm.horizon_eval`（或 `pixi run eval-horizon`）。
+- **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 172 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m RF_LSTM.horizon_eval`（或 `pixi run eval-horizon`）。
 
 **pb_hgb（独立代码，不参与系统运行）**
 
 `pb_hgb/` 保留物理基线+HGB 修正模型的独立代码与参数（`zhijia_5min.py`、`zhijia_forecast.py`、`models/params_5min.json`），说明见 `pb_hgb/README.md`。系统不再加载、训练或展示该模型，`var/models/` 与本地库中也不再有它的版本和数据。
 
-- **与旧研究脚本的区别**：`legacy/yyzj_predict.py` 保留作参考，它使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力；当前实现只使用过去信息，rf_lstm 的训练/推理共用 `rf_lstm/features.py`。
+- **与旧研究脚本的区别**：`legacy/yyzj_predict.py` 保留作参考，它使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力；当前实现只使用过去信息，RF_LSTM 的训练/推理共用 `RF_LSTM/features.py`。
 
 ### 2.4 数据接入与仿真
 
@@ -426,7 +426,7 @@ TODO.md                    已知问题与待办
 docs/                      方案与术语文档
 legacy/yyzj_predict.py     改造前的研究版预测脚本（仅供参考，不参与运行）
 packages/                  打包输出（package-dev.bat / package-deploy.bat 生成）
-rf_lstm/                   算法：随机森林–长短期记忆网络堆叠集成回归模型
+RF_LSTM/                   算法：随机森林–长短期记忆网络堆叠集成回归模型
   features.py              特征工程（训练与推理共用）
   models.py                RF + LSTM + 线性融合，训练/微调/推理
   bundle.py                版本包读写：rf.joblib / lstm.keras / meta.json
@@ -441,7 +441,7 @@ pb_hgb/                    物理基线+HGB 修正模型的独立代码（不参
 yyzj/
   config.py                读取 config.toml + 全部参数的默认值
   core/
-    algorithms.py          算法注册表 + 统一推理协议（Predictor）+ rf_lstm 适配器
+    algorithms.py          算法注册表 + 统一推理协议（Predictor）+ RF_LSTM 适配器
     data.py                按刀宽表读取、清洗、矩阵化
     quality.py             单刀质检规则
     evaluate.py            MAE/RMSE/覆盖率指标与 CDF 图
@@ -506,7 +506,7 @@ var/                       运行期数据（不入库）：yyzj.db、sim_remote
 | `[source] time_col`               | `进刀时间`                    | **必改**               | 进刀时间列名（`YYYY-MM-DD HH:MM:SS`）                                                         |
 | `[source] support_col`            | `{i}#`                        | **必改（若列名不同）** | 支架列模板，`{i}` 从 1 到 `n_supports`                                                        |
 | `[source] tag`                    | `sim`                         | **必改**               | 数据来源标记（`sim` / `remote`），用于区分仿真与现场数据；现场用 `remote`                     |
-| `[algorithm] rf_lstm`             | `true`                        | 停用算法时改 `false`   | 算法启用开关；禁用后不加载、不进大屏勾选列表，`/predict` 与 `/train` 返回“算法未启用”        |
+| `[algorithm] RF_LSTM`             | `true`                        | 停用算法时改 `false`   | 算法启用开关；禁用后不加载、不进大屏勾选列表，`/predict` 与 `/train` 返回“算法未启用”        |
 | `[server] host`                   | `127.0.0.1`                   | 内网共享时改 `0.0.0.0` | 监听地址；非本机时会打印安全提示（无需登录，仅限内网）                                        |
 | `[server] port`                   | `8000`                        | 端口冲突时改           | 大屏与 API 端口                                                                               |
 
@@ -522,10 +522,10 @@ train_every_n_cuts = 15
 | 分组（`yyzj/config.py`） | 关键项                                                                                                                                                                                                                                                                                                                                                                              | 作用 / 相关位置                                                                                                                                                                                    |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SourceCfg`              | `poll_seconds=2.0`、`batch_limit=50`                                                                                                                                                                                                                                                                                                                                                | 采集轮询间隔与单批上限（`server/app.py` 启动轮询、`ingest/sources.py`）                                                                                                                            |
-| `AlgorithmCfg`           | `rf_lstm=true`                                                                                                                                                                                                                                                                                                                                                                      | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表                                                                                                           |
+| `AlgorithmCfg`           | `RF_LSTM=true`                                                                                                                                                                                                                                                                                                                                                                      | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表                                                                                                           |
 | `SimulatorCfg`           | `url`、`interval_seconds=10`、`seed=42`、`scenario="normal"`                                                                                                                                                                                                                                                                                                                        | 仿真器默认值；**`url` 固定为 `var/sim_remote.db`，与 `[source].url` 解耦，仿真器不会写到现场库**。想改节奏/场景用命令行：`python -m yyzj.ingest.simulator --interval 5 --scenario faulty --seed 3` |
 | `ReviewCfg`              | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50`                                                                                                       | 质检阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警。这些项已写入 `config.toml [review]`，可直接在文件里调                                                                |
-| `TrainCfg`               | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、rf_lstm 模型结构（`rf_lstm/models.py`）。`lags` 会随模型包保存，改它需要重训                                                                 |
+| `TrainCfg`               | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、RF_LSTM 模型结构（`RF_LSTM/models.py`）。`lags` 会随模型包保存，改它需要重训                                                                 |
 | `ServerCfg`              | `allowed_origins=[]`                                                                                                                                                                                                                                                                                                                                                                | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加                                                                                                                                       |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
@@ -556,12 +556,12 @@ train_every_n_cuts = 15
 | 左上 | 液压支架立柱压力实测：各支架实测（实线）+ 预警/危险阈值线，支架数按实际数据长度确定                                                                                  | WebSocket 推送       |
 | 右上 | 液压支架立柱压力预测：下一刀各支架预测（虚线）+ 预警/危险阈值线                                                                           | WebSocket 推送       |
 | 左下 | 工作面压力分布实测：最近 300 刀 × 实际支架数，x=工作面距离、y=工作面宽度、z=顶板压力，绘制 3D 颜色映射曲面（右侧色标、黑色网格）               | `/api/v1/surface`    |
-| 右下 | 工作面压力分布预测：rf_lstm 从当前刀之后连续预测，可在「10 刀 / 20 刀 / 30 刀」窗口间切换；x 轴从当前推进位置接续实测末端，已推进的距离不画预测值                                 | `/api/v1/surface`    |
+| 右下 | 工作面压力分布预测：RF_LSTM 从当前刀之后连续预测，可在「10 刀 / 20 刀 / 30 刀」窗口间切换；x 轴从当前推进位置接续实测末端，已推进的距离不画预测值                                 | `/api/v1/surface`    |
 | 右侧 | 输出：逐支架列出实测、预测和差值；可切换只看实测/只看预测/两者都看 | WebSocket 推送       |
 | 抽屉 | 数据审核 + 预警信息（原右侧预警面板已合并）；模型管理与阈值设置由顶栏「设置」单独打开 | HTTP API + WebSocket |
 
 - 顶栏模型版本旁显示模型陈旧度：`训练 X 前 · 落后 N 刀`；超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。多个算法时顶栏显示各自的算法名与版本，陈旧度取最陈旧的一条，悬停看各自明细。
-- 液压面板（预测模式）可勾选算法（当前只有 `rf_lstm`，紫色虚线）；选择写入 `settings.algorithms`，刷新页面保持，且与右侧输出面板、历史抽屉共享。
+- 液压面板（预测模式）可勾选算法（当前只有 `RF_LSTM`，紫色虚线）；选择写入 `settings.algorithms`，刷新页面保持，且与右侧输出面板、历史抽屉共享。
 - 左侧 2×2 面板与右侧输出面板宽度比例为 **4:1**；输出面板逐支架显示“实测 / 预测 / 差值”，并可在实测、预测、全部三种视图之间切换。
 - 顶栏“历史数据”打开历史抽屉：可按刀或按推进距离查看当前刀各支架的实测/预测/偏差，下方同步显示当前刀的实测与预测曲线，并用「上一刀 / 下一刀」逐刀浏览；表格每行「查看」按钮会弹出独立对话框显示该支架的跨刀实测曲线，可导出曲线数据，不占用当前刀曲线区域；支持支架号筛选、异常过滤、排序和 CSV 导出。刀列表覆盖到服务端当前最新一刀。
 - 审核列表支持表头全选、多选；可对选中行“批量确认/批量作废”，也可对全部待处理执行“全部确认/全部作废”。单条审核仍支持忽略支架、确认/作废。
@@ -572,7 +572,7 @@ train_every_n_cuts = 15
 - 审核“通过”前弹出警告框（确认/取消），确认后才把审核后的数据导入训练集；60 s 无操作自动收起抽屉。
 - 模型管理由顶栏「设置」打开，支持版本列表与指标、上线/回滚、手动增量/全量训练、自动上线开关、告警阈值。
 - 无需登录：审核、改设置、上线模型、触发训练均可直接操作；服务只应部署在内网。
-- 工作面压力分布（实测）是**由支架压力估算的压力场**，不是独立的 3D 实测数据；使用最近 300 刀的实际支架数矩阵，无效读数按邻近有效值补齐，避免曲面空洞。预测面板绘制 rf_lstm 从当前刀之后连续 N 刀的递推曲面（N 可选 10/20/30），从当前推进位置接续实测，不覆盖已推进距离。
+- 工作面压力分布（实测）是**由支架压力估算的压力场**，不是独立的 3D 实测数据；使用最近 300 刀的实际支架数矩阵，无效读数按邻近有效值补齐，避免曲面空洞。预测面板绘制 RF_LSTM 从当前刀之后连续 N 刀的递推曲面（N 可选 10/20/30），从当前推进位置接续实测，不覆盖已推进距离。
 - 前端开发与组件说明见 [`web/README.md`](web/README.md)。
 
 ### 5.2 HTTP API
@@ -583,13 +583,13 @@ train_every_n_cuts = 15
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | `GET /healthz`                                   | 存活检查                                                                                                                                                  |
 | `GET /status`                                    | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、`algorithms`（每个算法的版本/陈旧度）、近 30 刀实测 MAE（含基线）、待处理数、`pending_backlog` / `pending_threshold`、数据源 |
-| `POST /predict?algorithm=rf_lstm`                | `{supports?, history?:[{values:[172]}...]}`；不传 history 用库中最新数据，固定预测下一刀 |
+| `POST /predict?algorithm=RF_LSTM`                | `{supports?, history?:[{values:[172]}...]}`；不传 history 用库中最新数据，固定预测下一刀 |
 | `GET /predict/latest`                            | 新刀到达时预先算好的下一刀预测；`series` 为每个算法的 172 值，`missing` 记录未产出曲线的算法及原因，顶层 `values` 取主算法 |
 | `GET /cuts?from_cut=&to_cut=&limit=`             | 历史刀（含审核状态）                                                                                                                                      |
 | `GET /cuts/latest`                               | 最新一刀                                                                                                                                                  |
 | `GET /history/cuts`                              | 历史刀列表（不含各支架读数；默认最多 20000 刀；详情复用 `/review/cuts/{cut_no}`）                                                                                           |
 | `GET /history/supports/{support}`                | 单个支架跨刀实测压力序列（后端兼容保留，大屏已不再使用）                                                                                                  |
-| `GET /surface?limit=300`                         | 工作面压力分布：最近 N 刀实测矩阵（刀号 × 实际支架数）+ `forecast`（rf_lstm 从当前刀之后连续 30 刀预测，前端按 10/20/30 窗口筛选）                                                        |
+| `GET /surface?limit=300`                         | 工作面压力分布：最近 N 刀实测矩阵（刀号 × 实际支架数）+ `forecast`（RF_LSTM 从当前刀之后连续 30 刀预测，前端按 10/20/30 窗口筛选）                                                        |
 | `GET /review/cuts?status=pending`                | 审核列表；`approved` 同时包含已确认与自动放行                                                                                                             |
 | `GET /review/cuts/{cut_no}`                      | 审核详情：本刀/上一刀原始值、问题支架、预测值（`predicted_values` 主算法 + `predicted_algorithms` 按算法字典）                                            |
 | `POST /review/cuts/{cut_no}/approve`             | `{exclude_supports?:[支架号], reason?}`；不传忽略列表则保留数据检查自动忽略结果                                                                           |
@@ -598,7 +598,7 @@ train_every_n_cuts = 15
 | `POST /review/batch-reject`                      | `{cut_nos:[...]}` 或 `{all_pending:true, reason?}`；不传 reason 时记为“批量作废”                                                                          |
 | `GET /settings`，`PUT /settings`                 | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`、`algorithms`（至少 1 个已注册算法）                                        |
 | `GET /models?algorithm=`，`POST /models/{version}/activate` | 按算法的版本列表；上线/回滚（只归档同一算法的旧 active）                                                                                        |
-| `GET /train/requests`，`POST /train`             | `{mode: finetune\|full, algorithm?: rf_lstm}` 手动训练                                                                                                     |
+| `GET /train/requests`，`POST /train`             | `{mode: finetune\|full, algorithm?: RF_LSTM}` 手动训练                                                                                                     |
 
 ### 5.3 WebSocket `/ws/realtime`
 
@@ -630,7 +630,7 @@ train_every_n_cuts = 15
 | `var/models/vNNNN/` | 版本包     | `rf.joblib`、`lstm.keras`、`meta.json`、`cdf.png` |
 | `var/sim_remote.db` | 仿真对方库 | 仅验收期使用；对接现场后 `reset.bat` 一并清除                                                                        |
 
-`model_versions.meta.json` 通过 `algorithm` 区分版本类型（旧版本没有该字段时按 `rf_lstm` 处理，不做迁移脚本）；`predictions` 的主键是 `(face_id, target_cut, algorithm)`。旧库在首次打开时自动重建 `predictions` 并补齐 `algorithm` 列（历史预测全部归到 `rf_lstm`）。
+`model_versions.meta.json` 通过 `algorithm` 区分版本类型（旧版本没有该字段时按 `RF_LSTM` 处理，不做迁移脚本；旧值 `rf_lstm` 在打开数据库时会自动改名为 `RF_LSTM`）；`predictions` 的主键是 `(face_id, target_cut, algorithm)`。旧库在首次打开时自动重建 `predictions` 并补齐 `algorithm` 列（历史预测全部归到 `RF_LSTM`）。
 
 `cuts.status`：`pending` 待处理 / `approved` 已确认 / `auto_approved` 自动放行 / `rejected` 已作废。
 只有前三种中的通过态参与训练。
@@ -657,7 +657,7 @@ train_every_n_cuts = 15
 - **融合系数不稳定**：RF/LSTM/上一刀三路线性融合的系数偶有波动；改进方向（消融实验等）记录在 `TODO.md` 第 1 条，在完成前不要靠放宽 `promote_tolerance` 让新版本通过。
 - **风险升级可能放大噪声**：`escalate_on_regression=true` / `dev_supports>0` 会把模型噪声变成待处理量；若现场审核能力不足或融合稳定性未结论，可临时设 `escalate_on_regression=false`、`dev_supports=0`，仅保留失效支架占比与定期抽检。
 - **多步预测不对外**：只有 horizon=1 有训练目标和验收；h2–h5 仅供离线研究，误差只增不减，不能作为产品承诺。
-- **工作面压力分布是估算场**：实测曲面由支架压力沿工作面长度插值得到，不是独立的 3D 实测数据；预测曲面用 rf_lstm 从当前刀之后连续递推（默认 30 刀，可切换 10/20 刀），不覆盖已推进距离。
+- **工作面压力分布是估算场**：实测曲面由支架压力沿工作面长度插值得到，不是独立的 3D 实测数据；预测曲面用 RF_LSTM 从当前刀之后连续递推（默认 30 刀，可切换 10/20 刀），不覆盖已推进距离。
 - **无鉴权**：审核、设置、训练、模型上线接口均无登录，服务只能部署在内网。
 - **单 worker**：WebSocket 广播只在单 uvicorn worker 内有效；多机/多 worker 需要 Redis pub/sub。
 - **版本增长**：仿真每 10 s 一刀，按 30 刀触发训练会快速生成多个版本；现场真实数据间隔以小时计，增长会慢得多。旧仿真版本由 `prune_versions` 清理，只保留 `meta.json`。

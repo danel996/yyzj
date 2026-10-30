@@ -74,7 +74,7 @@ export interface Prediction {
   series?: AlgorithmSeries[];
   /** 未产出曲线的算法 → 原因 */
   missing?: Record<string, string>;
-  /** 主算法（rf_lstm）未产出时为 true；此时顶层 values 为空 */
+  /** 主算法（RF_LSTM）未产出时为 true；此时顶层 values 为空 */
   primary_missing?: boolean;
   created_at?: string;
 }
@@ -206,7 +206,7 @@ export interface SurfaceCut {
   predicted: CutValues | null;
 }
 
-/** 未来某一刀的 rf_lstm 预测剖面（工作面压力分布预测模式） */
+/** 未来某一刀的 RF_LSTM 预测剖面（工作面压力分布预测模式） */
 export interface SurfaceForecastCut {
   horizon: number;
   cut_no: number;

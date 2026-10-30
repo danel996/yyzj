@@ -1,4 +1,4 @@
-"""rf_lstm 版本包读写：var/models/vNNNN/{rf.joblib, lstm.keras, meta.json}。
+"""RF_LSTM 版本包读写：var/models/vNNNN/{rf.joblib, lstm.keras, meta.json}。
 
 先写入临时目录再整体改名，避免服务进程读到半成品。跨算法的可用性判断与清理见
 `yyzj/core/bundle.py`（按 meta.json 的 algorithm 取必需文件）。
@@ -12,7 +12,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-from rf_lstm.models import Ensemble, _keras
+from RF_LSTM.models import Ensemble, _keras
 
 
 def save(ens: Ensemble, models_dir: Path, version: str, info: dict, files: dict | None = None) -> Path:
@@ -27,7 +27,7 @@ def save(ens: Ensemble, models_dir: Path, version: str, info: dict, files: dict 
     ens.lstm.save(tmp / "lstm.keras")
     meta = {
         "version": version,
-        "algorithm": "rf_lstm",
+        "algorithm": "RF_LSTM",
         "lags": ens.lags,
         "means": ens.means.tolist(),
         "mu": ens.mu,

@@ -1,9 +1,9 @@
 """训练器命令行。
 
-python -m yyzj.trainer bootstrap [--force] [--algorithm rf_lstm]
+python -m yyzj.trainer bootstrap [--force] [--algorithm RF_LSTM]
                                         导入历史数据并训练初始模型
 python -m yyzj.trainer daemon           守护进程：处理手动训练请求，按新增审核通过数据自动更新
-python -m yyzj.trainer once [--mode full] [--algorithm rf_lstm]
+python -m yyzj.trainer once [--mode full] [--algorithm RF_LSTM]
                                         立即训练一次
 
 清空运行数据请用 `python run.py reset`（等价于删除整个 var/）。
@@ -145,11 +145,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bootstrap")
     b.add_argument("--force", action="store_true")
-    b.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）")
+    b.add_argument("--algorithm", default=DEFAULT_MAIN, help="RF_LSTM（默认）")
     sub.add_parser("daemon")
     o = sub.add_parser("once")
     o.add_argument("--mode", choices=["finetune", "full"], default="finetune")
-    o.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）")
+    o.add_argument("--algorithm", default=DEFAULT_MAIN, help="RF_LSTM（默认）")
     args = ap.parse_args(argv)
 
     cfg = load_config()

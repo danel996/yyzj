@@ -94,11 +94,11 @@ class AlgorithmCfg:
     """
 
     # 随机森林–长短期记忆网络堆叠集成回归模型
-    rf_lstm: bool = True
+    RF_LSTM: bool = True
 
     def resolved(self) -> list[str]:
         """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
-        return [name for name in ("rf_lstm",) if getattr(self, name, False)]
+        return [name for name in ("RF_LSTM",) if getattr(self, name, False)]
 
 
 @dataclass

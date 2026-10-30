@@ -41,7 +41,7 @@ import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
  *
  * 坐标：x=工作面距离、y=工作面宽度（支架数由数据决定）、z=顶板压力。
  * 实测取服务端 /api/v1/surface 返回的历史 items.values；预测取 forecast
- * （rf_lstm 未来 1–30 刀连续递推，覆盖 10/20/30 刀），从当前推进位置接续实测，
+ * （RF_LSTM 未来 1–30 刀连续递推，覆盖 10/20/30 刀），从当前推进位置接续实测，
  * 已推进的距离不再可视化预测值。
  */
 const props = defineProps<{ mode: 'actual' | 'prediction' }>();

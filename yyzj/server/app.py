@@ -226,7 +226,7 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
 
     @api.get("/surface")
     async def surface(limit: int = Query(300, ge=20, le=1000)):
-        """工作面压力分布：历史 N 刀的实测矩阵 + rf_lstm 未来第 10/20/30 刀预测。
+        """工作面压力分布：历史 N 刀的实测矩阵 + RF_LSTM 未来第 10/20/30 刀预测。
 
         items 只含已发生刀的实测值（predicted 保留旧字段兼容，不再作为预测面板数据）；
         forecast 独立返回未来三个 horizon，已推进的距离不再可视化预测值。

@@ -19,7 +19,7 @@ from yyzj.core.evaluate import metrics
 from yyzj.core.quality import BLOCKING, check_cut
 from yyzj.storage.db import Db, now, to_json_values
 from yyzj.trainer.core import REVIEW_MODES, load_settings
-from rf_lstm import features as fe
+from RF_LSTM import features as fe
 
 # 连续多少刀实测 MAE 高于基线就告警（不自动回滚，见 README 2.6）
 REGRESS_RUN = 2
@@ -462,19 +462,19 @@ class Service:
 
     # ---------- 状态 ----------
     def surface_forecast(self, horizons: tuple[int, ...] = tuple(range(1, 31))) -> dict:
-        """工作面压力分布的未来预测（只给 rf_lstm，已推进距离不再给预测值）。
+        """工作面压力分布的未来预测（只给 RF_LSTM，已推进距离不再给预测值）。
 
         默认返回未来 1–30 刀的连续递推，包含 10/20/30 刀：预测曲面必须从当前
         推进位置紧接实测末端，只给 10/20/30 三条会留下 9 刀的空档。
         """
         latest = self.db.recent_cuts(self.face, 1)
         if not latest:
-            return {"algorithm": "rf_lstm", "items": [], "reason": "暂无数据"}
+            return {"algorithm": "RF_LSTM", "items": [], "reason": "暂无数据"}
         base = latest[0]
-        rec = self.models.get("rf_lstm")
+        rec = self.models.get("RF_LSTM")
         if rec is None:
-            reason = self.unavailable.get("rf_lstm") or "rf_lstm 未加载（缺少可用版本）"
-            return {"algorithm": "rf_lstm", "items": [], "reason": reason}
+            reason = self.unavailable.get("RF_LSTM") or "RF_LSTM 未加载（缺少可用版本）"
+            return {"algorithm": "RF_LSTM", "items": [], "reason": reason}
         version = rec["version"]
         key = (int(base["cut_no"]), version, tuple(horizons))
         if self._forecast_key == key and self._forecast_cache is not None:
@@ -482,7 +482,7 @@ class Service:
         try:
             ys = rec["predictor"].predict_horizons(base["cut_no"], max(horizons))
         except Exception as e:          # 多步预测失败只影响预测曲面，不影响下一刀预测
-            return {"algorithm": "rf_lstm", "version": version, "items": [], "reason": f"预测失败：{e}"}
+            return {"algorithm": "RF_LSTM", "version": version, "items": [], "reason": f"预测失败：{e}"}
         step = float(self.cfg.face.step_m)
         base_distance = float(base["distance_m"] or 0)
         items = []
@@ -494,8 +494,8 @@ class Service:
                 "values": to_json_values(ys[int(h) - 1]),
             })
         out = {
-            "algorithm": "rf_lstm",
-            "title": title("rf_lstm"),
+            "algorithm": "RF_LSTM",
+            "title": title("RF_LSTM"),
             "version": version,
             "base_cut": base["cut_no"],
             "base_distance_m": base["distance_m"],

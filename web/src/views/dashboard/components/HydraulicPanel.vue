@@ -78,7 +78,7 @@ async function onPick(value: Array<string | number | boolean>) {
   const names = value.filter((item): item is string => typeof item === 'string');
   if (!names.length) {
     // 至少保留 1 项选中（禁用最后一格的取消也会走到这里，兜底一次）
-    picked.value = [store.selectedAlgorithms[0] ?? store.algorithmOptions[0] ?? 'rf_lstm'];
+    picked.value = [store.selectedAlgorithms[0] ?? store.algorithmOptions[0] ?? 'RF_LSTM'];
     return;
   }
   try {
@@ -278,7 +278,7 @@ function renderLine() {
       data: series.values.map((value) => (isValid(value) ? value : null)),
       color: algorithmColor(series.algorithm, index),
       lineType: algorithmLineType(),
-      width: series.algorithm === 'rf_lstm' ? 2.2 : 2.0,
+      width: series.algorithm === 'RF_LSTM' ? 2.2 : 2.0,
       primary: index === 0
     }));
 

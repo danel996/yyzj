@@ -24,10 +24,10 @@ CREATE INDEX IF NOT EXISTS ix_cuts_status ON cuts(face_id, status);
 CREATE TABLE IF NOT EXISTS model_versions (
     version TEXT PRIMARY KEY, face_id TEXT, status TEXT, mode TEXT, created_at TEXT,
     activated_at TEXT, train_from_cut INTEGER, train_to_cut INTEGER, includes_sim INTEGER,
-    metrics TEXT, note TEXT, algorithm TEXT NOT NULL DEFAULT 'rf_lstm'
+    metrics TEXT, note TEXT, algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'
 );
 CREATE TABLE IF NOT EXISTS predictions (
-    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'rf_lstm',
+    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'RF_LSTM',
     base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL,
     PRIMARY KEY (face_id, target_cut, algorithm)
 );
@@ -35,7 +35,7 @@ CREATE INDEX IF NOT EXISTS ix_predictions_alg ON predictions(face_id, algorithm,
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS train_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT, status TEXT, requested_by TEXT,
-    algorithm TEXT NOT NULL DEFAULT 'rf_lstm',
+    algorithm TEXT NOT NULL DEFAULT 'RF_LSTM',
     requested_at TEXT, started_at TEXT, finished_at TEXT, message TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS events (
 # 迁移必须在单个事务里完成：executescript 会逐条自动提交，中途中断会丢 4300+ 条记录。
 CREATE_PREDICTIONS_V2 = """
 CREATE TABLE predictions_v2 (
-    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'rf_lstm',
+    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'RF_LSTM',
     base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT,
     mae REAL, baseline_mae REAL,
     PRIMARY KEY (face_id, target_cut, algorithm)
@@ -57,7 +57,7 @@ CREATE TABLE predictions_v2 (
 COPY_PREDICTIONS_V2 = """
 INSERT INTO predictions_v2 (face_id, target_cut, algorithm, base_cut, model_version,
                             vals, created_at, mae, baseline_mae)
-    SELECT face_id, target_cut, 'rf_lstm', base_cut, model_version,
+    SELECT face_id, target_cut, 'RF_LSTM', base_cut, model_version,
            vals, created_at, mae, baseline_mae FROM predictions
 """
 PREDICTIONS_INDEX = ("CREATE INDEX IF NOT EXISTS ix_predictions_alg"
@@ -108,7 +108,11 @@ def _migrate(c, db_path: Path) -> None:
     for table in ("model_versions", "train_requests"):
         cols = _columns(c, table)
         if cols and "algorithm" not in cols:
-            c.execute(f"ALTER TABLE {table} ADD COLUMN algorithm TEXT NOT NULL DEFAULT 'rf_lstm'")
+            c.execute(f"ALTER TABLE {table} ADD COLUMN algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'")
+    # 算法标识由 rf_lstm 更名为 RF_LSTM：旧库记录原地改名，避免已有模型/预测失联
+    for table in ("model_versions", "predictions", "train_requests"):
+        if _columns(c, table):
+            c.execute(f"UPDATE {table} SET algorithm='RF_LSTM' WHERE algorithm='rf_lstm'")
 
 
 def now() -> str:
@@ -254,7 +258,7 @@ class Db:
         return f"v{(max(nums) + 1) if nums else 1:04d}"
 
     def add_version(self, version, face_id, status, mode, train_from_cut, train_to_cut, includes_sim,
-                    metrics, note=None, algorithm="rf_lstm"):
+                    metrics, note=None, algorithm="RF_LSTM"):
         with self.conn() as c:
             c.execute("INSERT INTO model_versions (version, face_id, status, mode, created_at, train_from_cut,"
                       " train_to_cut, includes_sim, metrics, note, algorithm) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -271,20 +275,20 @@ class Db:
                           (version, face_id)).fetchone()
             if not r:
                 return False
-            alg = r[0] or "rf_lstm"
+            alg = r[0] or "RF_LSTM"
             # 只归档同一算法的旧 active，另一个算法的冠军不受影响
             c.execute("UPDATE model_versions SET status='archived' WHERE face_id=? AND algorithm=?"
                       " AND status='active'", (face_id, alg))
             c.execute("UPDATE model_versions SET status='active', activated_at=? WHERE version=?", (now(), version))
             return True
 
-    def active_version(self, face_id, algorithm="rf_lstm") -> dict | None:
+    def active_version(self, face_id, algorithm="RF_LSTM") -> dict | None:
         with self.conn() as c:
             r = c.execute("SELECT * FROM model_versions WHERE face_id=? AND algorithm=? AND status='active'",
                           (face_id, algorithm)).fetchone()
             return self._ver_row(r) if r else None
 
-    def latest_version(self, face_id, algorithm="rf_lstm") -> dict | None:
+    def latest_version(self, face_id, algorithm="RF_LSTM") -> dict | None:
         with self.conn() as c:
             r = c.execute("SELECT * FROM model_versions WHERE face_id=? AND algorithm=? ORDER BY version DESC"
                           " LIMIT 1", (face_id, algorithm)).fetchone()
@@ -305,7 +309,7 @@ class Db:
             c.executemany("DELETE FROM model_versions WHERE version=?", [(v,) for v in versions])
 
     # ---------- predictions ----------
-    def save_prediction(self, face_id, target_cut, base_cut, version, values, algorithm="rf_lstm"):
+    def save_prediction(self, face_id, target_cut, base_cut, version, values, algorithm="RF_LSTM"):
         with self.conn() as c:
             c.execute("INSERT OR REPLACE INTO predictions (face_id, target_cut, algorithm, base_cut,"
                       " model_version, vals, created_at) VALUES (?,?,?,?,?,?,?)",
@@ -318,7 +322,7 @@ class Db:
         d["values"] = _loads(d.pop("vals"))
         return d
 
-    def get_prediction(self, face_id, target_cut, algorithm="rf_lstm") -> dict | None:
+    def get_prediction(self, face_id, target_cut, algorithm="RF_LSTM") -> dict | None:
         with self.conn() as c:
             r = c.execute("SELECT * FROM predictions WHERE face_id=? AND target_cut=? AND algorithm=?",
                           (face_id, int(target_cut), algorithm)).fetchone()
@@ -329,14 +333,14 @@ class Db:
         with self.conn() as c:
             rows = c.execute("SELECT * FROM predictions WHERE face_id=? AND target_cut=?",
                              (face_id, int(target_cut))).fetchall()
-        return {r["algorithm"] or "rf_lstm": self._pred_row(r) for r in rows}
+        return {r["algorithm"] or "RF_LSTM": self._pred_row(r) for r in rows}
 
-    def score_prediction(self, face_id, target_cut, mae, baseline_mae, algorithm="rf_lstm"):
+    def score_prediction(self, face_id, target_cut, mae, baseline_mae, algorithm="RF_LSTM"):
         with self.conn() as c:
             c.execute("UPDATE predictions SET mae=?, baseline_mae=? WHERE face_id=? AND target_cut=? AND algorithm=?",
                       (mae, baseline_mae, face_id, int(target_cut), algorithm))
 
-    def live_mae(self, face_id, n=30, algorithm="rf_lstm") -> dict:
+    def live_mae(self, face_id, n=30, algorithm="RF_LSTM") -> dict:
         """最近 n 次该算法预测的实测 MAE；必须按算法过滤，否则会变成两算法混在一起的均值。"""
         with self.conn() as c:
             r = c.execute("SELECT AVG(mae), AVG(baseline_mae), COUNT(*) FROM (SELECT mae, baseline_mae FROM"
@@ -359,7 +363,7 @@ class Db:
                           [(k, json.dumps(v)) for k, v in values.items()])
 
     # ---------- train_requests ----------
-    def add_train_request(self, mode, requested_by, algorithm="rf_lstm") -> int:
+    def add_train_request(self, mode, requested_by, algorithm="RF_LSTM") -> int:
         with self.conn() as c:
             return c.execute("INSERT INTO train_requests (mode, status, requested_by, algorithm, requested_at)"
                              " VALUES (?, 'queued', ?, ?, ?)",

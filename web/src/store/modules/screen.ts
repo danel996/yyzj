@@ -57,8 +57,6 @@ export const useScreenStore = defineStore('screen', () => {
   /** 面板勾选的算法集合：全局共享（预测面板、右侧输出、历史抽屉口径一致）。
    *  初始为空，由服务端 snapshot.settings.algorithms 初始化；只包含 config.toml 启用的算法。 */
   const selectedAlgorithms = ref<string[]>([]);
-  /** 5 分钟数据截止时刻（pb_hgb 缺数据时用于提示） */
-  const p5LastTs = ref<string | null>(null);
   /** 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵 */
   const surface = ref<SurfaceData | null>(null);
   let surfaceLoading = false;
@@ -107,7 +105,7 @@ export const useScreenStore = defineStore('screen', () => {
       .map((name) => all.find((s) => s.algorithm === name))
       .filter((s): s is AlgorithmSeries => Boolean(s));
     if (ordered.length) return ordered;
-    // 有明确选择但都没命中（例如只勾了 pb_hgb 而它缺 5 分钟数据）→ 空态，
+    // 有明确选择但都没命中（例如勾选的算法没有产出预测）→ 空态，
     // 不能回退到用户已经取消勾选的算法。
     if (selectedAlgorithms.value.length) return [];
     return primarySeries.value ? [primarySeries.value] : all.slice(0, 1);
@@ -183,7 +181,6 @@ export const useScreenStore = defineStore('screen', () => {
     source.value = snapshot.source || '-';
     model.value = snapshot.model;
     if (snapshot.algorithms) algorithms.value = { ...snapshot.algorithms };
-    p5LastTs.value = snapshot.p5_last_ts ?? null;
     liveMae.value = snapshot.live_mae;
     applyBacklog(snapshot);
     applySettings(snapshot.settings || DEFAULT_SETTINGS);
@@ -311,7 +308,6 @@ export const useScreenStore = defineStore('screen', () => {
     algorithms,
     algorithmOptions,
     selectedAlgorithms,
-    p5LastTs,
     liveMae,
     pendingCount,
     pendingBacklog,

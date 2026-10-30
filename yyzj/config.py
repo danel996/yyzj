@@ -87,76 +87,18 @@ class SourceCfg:
 
 
 @dataclass
-class Source5Cfg:
-    """5 分钟双通道数据源（pb_hgb 用）的连接参数与字段映射。
-
-    现状：p5 历史由 `p5-import` 从监测系统导出的 Excel 一次性导入；增量轮询默认关闭，
-    现场开通后改 url/表名/列名并置 enabled=true 即可。
-    """
-
-    # 是否启用增量轮询；默认关闭，避免没有现场表时反复重连
-    enabled: bool = False
-    # SQLAlchemy 连接串；sqlite:///相对路径按 config.toml 所在目录解析
-    url: str = "sqlite:///var/sim_remote_p5.db"
-    # A 通道（“压力数据”）表名；一行一个时刻，列为 1#..N#
-    table_a: str = "pressure_5min"
-    # B 通道（“左后压力数据”）表名
-    table_b: str = "left_pressure_5min"
-    # 时刻列名；必须是 5 分钟网格上的时间
-    time_col: str = "时刻"
-    # 支架列模板；i 从 1 到 n_supports
-    support_col: str = "{i}#"
-    # 轮询间隔（秒）
-    poll_seconds: float = 10.0
-    # 单次最多读取的时刻数
-    batch_limit: int = 500
-    # 数据来源标记；写入 p5.source
-    tag: str = "remote"
-    # 现场导出的 5 分钟 Excel 目录（p5-import 与 bootstrap 使用），相对路径基于 config.toml 所在目录
-    history_dir: str = "pb_hgb/shuju/40109"
-
-
-@dataclass
 class AlgorithmCfg:
     """算法启用开关（[algorithm]）。
 
-    每个算法一个布尔开关，默认都启用；服务只加载启用集合内的算法，
-    大屏的勾选列表也直接来自这里（禁用的算法不会出现）。
+    服务只加载启用集合内的算法，大屏的勾选列表也直接来自这里。
     """
 
     # 随机森林–长短期记忆网络堆叠集成回归模型
     rf_lstm: bool = True
-    # 物理基线+HGB修正模型
-    pb_hgb: bool = True
 
     def resolved(self) -> list[str]:
         """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
-        return [name for name in ("rf_lstm", "pb_hgb") if getattr(self, name, False)]
-
-
-@dataclass
-class HgbCfg:
-    """物理基线+HGB 修正模型（pb_hgb）的参数。"""
-
-    # 每刀停留时间（分钟）：物理基线把 Burgers 时效曲线外推到 tt + dwell_min
-    dwell_min: float = 60.0
-    # 移架预警概率阈值（5 分钟头使用；本期面板不展示）
-    warn: float = 0.5
-    # 开采初期前 start_m 米不参与统计
-    start_m: float = 20.0
-    # 截深（m）；必须与 [face].step_m 一致，不一致时启动即报错
-    jie_m: float = 0.865
-    # HGB 超参数（对照预训练权重 hgb_final.joblib）
-    hgb_max_iter: int = 500
-    hgb_learning_rate: float = 0.1
-    hgb_max_leaf_nodes: int = 63
-    hgb_min_samples_leaf: int = 200
-    hgb_l2: float = 1.0
-    # 保形区间常数；None 表示按验证段自动计算
-    conformal_q: float | None = None
-    # pb_hgb 交付包目录：训练时读取 params_5min.json 的 Burgers 系数与特征名；
-    # 预训练权重不再作为运行时兜底（它是 5 分钟尺度，不能用于下一刀面板）
-    pretrained_dir: str = "pb_hgb/models"
+        return [name for name in ("rf_lstm",) if getattr(self, name, False)]
 
 
 @dataclass
@@ -263,16 +205,14 @@ class Config:
     """完整配置对象；各分组与 config.toml 中的同名 section 一一对应。"""
 
     # 以下分组分别对应 config.toml 的 [face] / [paths] / [clean] / [alerts] / [source] /
-    # [source5] / [algorithm] / [hgb] / [simulator] / [review] / [train] / [server]；
+    # [algorithm] / [simulator] / [review] / [train] / [server]；
     # config.toml 未写出的字段取这里各字段的默认值。
     face: FaceCfg = field(default_factory=FaceCfg)
     paths: PathsCfg = field(default_factory=PathsCfg)
     clean: CleanCfg = field(default_factory=CleanCfg)
     alerts: AlertsCfg = field(default_factory=AlertsCfg)
     source: SourceCfg = field(default_factory=SourceCfg)
-    source5: Source5Cfg = field(default_factory=Source5Cfg)
     algorithm: AlgorithmCfg = field(default_factory=AlgorithmCfg)
-    hgb: HgbCfg = field(default_factory=HgbCfg)
     simulator: SimulatorCfg = field(default_factory=SimulatorCfg)
     review: ReviewCfg = field(default_factory=ReviewCfg)
     train: TrainCfg = field(default_factory=TrainCfg)

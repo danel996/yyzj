@@ -3,9 +3,8 @@
 一个版本目录 `var/models/vNNNN/` 由哪个算法创建，写在 `meta.json` 的 `algorithm` 字段里；
 旧版本（algorithm 维度上线前）没有该字段，统一按 `rf_lstm` 兜底。
 
-各算法的权重读写在本算法的包里：
+算法的权重读写在算法自己的包里：
     rf_lstm/bundle.py   save() / load()
-    yyzj/core/bundle_hgb.py   save() / load()
 """
 from __future__ import annotations
 
@@ -13,14 +12,12 @@ import json
 import shutil
 from pathlib import Path
 
-# 每个算法上线所需的文件；strip() 清理时删除的权重与图
+# 当前算法上线所需的文件；strip() 清理时删除的权重与图
 REQUIRED_FILES = {
     "rf_lstm": ("rf.joblib", "lstm.keras", "meta.json"),
-    "pb_hgb": ("hgb_final.joblib", "hgb_quantile.joblib", "params_hgb.json", "meta.json"),
 }
 STRIP_FILES = {
     "rf_lstm": ("rf.joblib", "lstm.keras", "cdf.png"),
-    "pb_hgb": ("hgb_final.joblib", "hgb_quantile.joblib", "cdf.png"),
 }
 
 

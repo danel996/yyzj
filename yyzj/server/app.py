@@ -85,12 +85,9 @@ def _cut_summary(c: dict) -> dict:
         "review_reason": qc.get("review_reason")}
 
 
-def create_app(cfg: Config, source=None, background: bool = True, p5_source=None) -> FastAPI:
+def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
     db = Db(cfg.db_path)
-    if p5_source is None and cfg.source5.enabled and background:
-        from yyzj.ingest.p5 import P5PollingSource
-        p5_source = P5PollingSource(cfg)
-    svc = Service(cfg, db, source, p5_source)
+    svc = Service(cfg, db, source)
     hub = Hub()
 
     def publish(msgs):
@@ -124,15 +121,11 @@ def create_app(cfg: Config, source=None, background: bool = True, p5_source=None
             tasks = [asyncio.create_task(loop(svc.poll_events, EVENTS_SECONDS)), asyncio.create_task(pinger())]
             if source is not None:
                 tasks.append(asyncio.create_task(loop(svc.poll_source, cfg.source.poll_seconds)))
-            if p5_source is not None:
-                tasks.append(asyncio.create_task(loop(svc.poll_p5, cfg.source5.poll_seconds)))
         yield
         for t in tasks:
             t.cancel()
         if source is not None:
             source.close()
-        if p5_source is not None:
-            p5_source.close()
 
     app = FastAPI(title="40109 工作面矿压预测服务", version="1.0", lifespan=lifespan)
     app.state.svc, app.state.hub = svc, hub
@@ -165,9 +158,6 @@ def create_app(cfg: Config, source=None, background: bool = True, p5_source=None
         lo = hi = None
         try:
             if req.history:
-                # 请求体是「若干刀 × 172 值」，无法重建 pb_hgb 需要的 5 分钟 A/B 矩阵
-                if algorithm != "rf_lstm":
-                    raise HTTPException(400, "pb_hgb 不支持 history 入参，需 5 分钟数据源")
                 if any(len(h.values) != n for h in req.history):
                     raise HTTPException(422, f"history 每刀需要 {n} 个支架读数")
                 y, ver = await run(svc.predict_from_history, [h.model_dump() for h in req.history], algorithm, 1)

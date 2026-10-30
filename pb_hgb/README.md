@@ -1,6 +1,6 @@
 # pb_hgb 算法说明（物理基线+HGB修正模型）
 
-> 原交付包 `pb_hgb/使用说明.md`。本文件只保留算法本身的说明；在 40109 系统里的接入方式见第 9 节。
+> 本文件只保留 `pb_hgb/` 独立算法代码的说明，不参与 40109 系统运行。
 
 ## 1. 内容
 
@@ -8,8 +8,7 @@
 |---|---|
 | `pb_hgb/zhijia_forecast.py` | 实验二（报告第6章）：每台支架前方约100 m的压力水平、80%范围、下一刀压力 |
 | `pb_hgb/zhijia_5min.py` | 实验一（报告第5章）：每台支架5分钟后的压力、80%预测区间、下一步移架预警 |
-| `pb_hgb/models/` | 实验一的预训练模型和参数：`hgb_final.joblib`、`hgb_quantile.joblib`、`params_5min.json`（未纳入 git） |
-| `scripts/pb_hgb_demo.py` | 读 Excel 并调用两个模块的完整例子 |
+| `pb_hgb/models/` | 实验一的预训练模型和参数：`hgb_final.joblib`、`hgb_quantile.joblib`、`params_5min.json`（`*.joblib` 未纳入 git） |
 
 ## 2. 运行环境
 
@@ -93,23 +92,5 @@ info5：数据最后时刻、预测时刻、移架预警的支架、最近2小�
 ## 8. 注意
 
 - 实验一的模型用40109工作面（172架）2025年11—12月的数据训练，特征里含支架号，只适用于这个工作面和这套监测数据；支架数不同会报错，用于其他工作面需要重新训练。
-- 实验二的参数从传入的数据自动计算；支架数不同时按比例取中部支架，截深用 `jie_m` 参数（默认 0.865 m，与 `[face].step_m` 同源）。
+- 实验二的参数从传入的数据自动计算；支架数不同时按比例取中部支架，截深用 `jie_m` 参数（默认 0.865 m）。
 - 输出的压力单位都是MPa。
-
-## 9. 在 40109 系统中的接入方式
-
-系统把 pb_hgb 作为与 `rf_lstm` 同级的算法接入，缩写与中文名见 `docs/双算法预测接入方案.md` §1.1。
-
-| 环节 | 实现 |
-|---|---|
-| 命名 | `yyzj/core/algorithms.py` 的 `ALGORITHMS["pb_hgb"]`；界面显示「物理基线+HGB修正模型」 |
-| 数据 | 5 分钟双通道存本地库 `p5` 表（`face_id, ts, channel, vals`）；`python run.py p5-import --dir pb_hgb/shuju/40109` 一次性导入历史 Excel |
-| 训练 | `yyzj/core/pb_hgb_model.py`：`_features` 的 35 个特征不变，**目标改为「下一刀刀内最大压力 − 物理基线」**；HGB 用 `loss='absolute_error'`，分位头 0.1/0.9，残差在验证段上算保形常数 `Q` |
-| 版本包 | `var/models/vNNNN/{hgb_final.joblib, hgb_quantile.joblib, params_hgb.json, meta.json, cdf.png}`，`meta.json` 带 `algorithm: "pb_hgb"` |
-| 推理 | `HgbPredictor.predict_for_cut(base_cut)`：5 分钟数据截止不到 `base_cut` 时抛 `P5Unavailable`，面板只把该曲线置空，不阻塞 rf_lstm |
-| 尺度 | 面板取「下一刀」，与 rf_lstm 同一时间点：物理基线把 Burgers 曲线从 `tt` 外推到 `tt + dwell_min`，HGB 只拟合残差 |
-| 版本 | 与 rf_lstm 共用全局递增的 `vNNNN`，各自独立维护 champion / challenger 与清理策略 |
-
-未纳入 git 的二进制：`pb_hgb/shuju/`（12 个 Excel）与 `pb_hgb/models/*.joblib`。前者用 `p5-import` 从现场盘导入；
-后者只作为参数与特征定义来源（`params_5min.json`），**不作运行时兜底**——预训练权重是 5 分钟尺度，
-用于「下一刀」会静默产出错值；正式使用前必须在目标环境重训（scikit-learn 版本与运行时一致）。

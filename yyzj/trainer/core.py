@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from yyzj.config import Config
-from yyzj.core import bundle, bundle_hgb, data, evaluate, pb_hgb_model
+from yyzj.core import bundle, data, evaluate
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.quality import check_cut
 from yyzj.storage.db import APPROVED, Db, now
@@ -20,7 +20,7 @@ KEEP_VERSIONS = 20
 
 
 class WaitingForData(RuntimeError):
-    """5 分钟数据还没覆盖到验证窗口；不是训练失败，守护进程只记「等待 5 分钟数据」。"""
+    """数据还没到齐；不是训练失败，守护进程只记录等待。"""
 
 
 def settings_defaults(cfg: Config) -> dict:
@@ -51,43 +51,31 @@ def load_settings(cfg: Config, db: Db) -> dict:
 
 
 def _ctx(cfg: Config, db: Db, algorithm: str, cuts: list[dict]):
-    """按算法准备训练上下文：rf_lstm 用按刀矩阵，pb_hgb 用 5 分钟数据集。"""
-    if algorithm == "rf_lstm":
-        V, dt, inv = data.matrix_from_cuts(cuts, cfg, training=True)
-        return {"n": len(V), "V": V, "dt": dt, "inv": inv}
-    ds = pb_hgb_model.build_dataset(db, cfg, cuts)
-    return {"n": len(ds), "ds": ds}
+    """按刀准备训练上下文。"""
+    V, dt, inv = data.matrix_from_cuts(cuts, cfg, training=True)
+    return {"n": len(V), "V": V, "dt": dt, "inv": inv}
 
 
 def _cut_at(algorithm: str, ctx: dict, cuts: list[dict], idx: int) -> int:
-    return int(cuts[idx]["cut_no"]) if algorithm == "rf_lstm" else int(ctx["ds"].cut_nos[idx])
+    return int(cuts[idx]["cut_no"])
 
 
 def _load_model(cfg: Config, algorithm: str, version: str):
-    if algorithm == "rf_lstm":
-        return rf_bundle.load(cfg.models_dir, version)[0]
-    return bundle_hgb.load(cfg.models_dir, version)[0]
+    return rf_bundle.load(cfg.models_dir, version)[0]
 
 
 def _train(cfg: Config, algorithm: str, ctx: dict, first: int, mode: str, base, log=print):
-    if algorithm == "rf_lstm":
-        return models.train_ensemble(ctx["V"][:first], ctx["dt"][:first], cfg.train, base=base,
-                                     log=log, inv=ctx["inv"][:first])
-    return pb_hgb_model.train_hgb(ctx["ds"], cfg, holdout=len(ctx["ds"]) - first, log=log)[0]
+    return models.train_ensemble(ctx["V"][:first], ctx["dt"][:first], cfg.train, base=base,
+                                 log=log, inv=ctx["inv"][:first])
 
 
 def _refit(cfg: Config, algorithm: str, model, ctx: dict, log=print):
-    if algorithm == "rf_lstm":
-        return models.refit(model, ctx["V"], ctx["dt"], cfg.train, inv=ctx["inv"])
-    return pb_hgb_model.refit_hgb(model, ctx["ds"], cfg, log=log, holdout=cfg.train.holdout_cuts)
+    return models.refit(model, ctx["V"], ctx["dt"], cfg.train, inv=ctx["inv"])
 
 
 def _score(algorithm: str, model, ctx: dict, first: int, cfg: Config):
     """验证窗口上的 (挑战者指标, 沿用上一刀基线指标, (实测, 预测))。"""
-    if algorithm == "rf_lstm":
-        yt, yp, pers = models.evaluate_on(model, ctx["V"], ctx["dt"], first, ctx["inv"])
-    else:
-        yt, yp, pers = pb_hgb_model.evaluate_on(model, ctx["ds"], first, cfg)
+    yt, yp, pers = models.evaluate_on(model, ctx["V"], ctx["dt"], first, ctx["inv"])
     return evaluate.metrics(yt, yp), evaluate.metrics(yt, pers), (yt, yp)
 
 
@@ -102,10 +90,7 @@ def _save(cfg, db, algorithm, model, version, status, mode, cuts, metrics, note,
     from_cut, to_cut = span or (cuts[0]["cut_no"], cuts[-1]["cut_no"])
     info = {"mode": mode, "train_from_cut": from_cut, "train_to_cut": to_cut,
             "includes_sim": includes_sim, "metrics": metrics, "created_at": now()}
-    if algorithm == "rf_lstm":
-        rf_bundle.save(model, cfg.models_dir, version, info, files)
-    else:
-        bundle_hgb.save(model, cfg.models_dir, version, info, files)
+    rf_bundle.save(model, cfg.models_dir, version, info, files)
     for f in files.values():
         try:
             f.parent.rmdir()
@@ -133,15 +118,6 @@ def _put_promote_state(cfg, db, algorithm, value: dict | None):
     db.put_settings({"promote_state": state})
 
 
-def _p5_covers_cuts(db: Db, face: str) -> bool:
-    """5 分钟数据是否已经覆盖到最新一刀（没覆盖时 pb_hgb 只能等待，不是训练失败）。"""
-    last = db.p5_last_ts(face)
-    latest = db.recent_cuts(face, 1)
-    if not last or not latest or not latest[0]["cut_time"]:
-        return False
-    return str(last) >= str(latest[0]["cut_time"])
-
-
 def _import_history(cfg: Config, db: Db, log=print) -> None:
     tb = data.load_history(cfg)
     inserted, prev = 0, []
@@ -155,56 +131,12 @@ def _import_history(cfg: Config, db: Db, log=print) -> None:
     log(f"导入历史 {len(tb)} 刀（新增 {inserted}）")
 
 
-def _bootstrap_hgb(cfg: Config, db: Db, log=print) -> str | None:
-    """pb_hgb 初始版本：p5 历史缺失时先按 [source5].history_dir 导入，再全量训练一次。
-
-    没有 5 分钟历史（全新检出 / 现场尚未导出）时直接跳过并返回 None，
-    由调用方决定是否继续；不能让整个训练器因为缺一个算法的数据而起不来。
-    """
-    face = cfg.face.id
-    if db.p5_last_ts(face) is None:
-        folder = cfg.path(cfg.source5.history_dir)
-        files_a = list(folder.glob("压力数据*.xlsx")) if folder.exists() else []
-        files_b = list(folder.glob("左后压力数据*.xlsx")) if folder.exists() else []
-        if not files_a or not files_b:
-            log(f"跳过 pb_hgb 自举：缺 5 分钟历史（{folder} 下没有「压力数据*.xlsx」/"
-                f"「左后压力数据*.xlsx」；请先 python run.py p5-import --dir <目录>）")
-            return None
-        from yyzj.ingest.p5 import import_excel_dir
-        log(f"本地库没有 5 分钟数据，先导入 {folder}")
-        import_excel_dir(folder, db, cfg, log=log)
-    cuts = [c for c in db.all_cuts(face) if c["status"] in APPROVED]
-    if not cuts:
-        raise RuntimeError("没有审核通过的历史刀，无法训练 pb_hgb")
-    ds = pb_hgb_model.build_dataset(db, cfg, cuts, log=log)
-    holdout = max(10, int(len(ds) * cfg.train.bootstrap_holdout_ratio))
-    log(f"pb_hgb 离线评估：前 {len(ds) - holdout} 刀训练，后 {holdout} 刀测试")
-    model, first = pb_hgb_model.train_hgb(ds, cfg, holdout=holdout, log=log)
-    m, b, cdf = _score("pb_hgb", model, {"ds": ds}, first, cfg)
-    log(f"测试集 MAE {m['mae']:.3f}（沿用上一刀基线 {b['mae']:.3f}），RMSE {m['rmse']:.3f}，"
-        f"相对误差<10% {m['p10']:.1f}%")
-    log("用全部 5 分钟数据补训")
-    model = pb_hgb_model.refit_hgb(model, ds, cfg, log=log)
-    version = db.next_version()
-    metrics = {"holdout_mae": m["mae"], "holdout_rmse": m["rmse"], "holdout_p10": m["p10"],
-               "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": int(len(ds) - first),
-               "conformal_q": model.Q}
-    _save(cfg, db, "pb_hgb", model, version, "candidate", "full", cuts, metrics,
-          "40109 5 分钟历史初始模型", cdf, span=(int(ds.cut_from), int(ds.cut_to)))
-    db.activate_version(face, version)
-    db.add_event("model_updated", {"version": version, "algorithm": "pb_hgb", "metrics": metrics})
-    log(f"pb_hgb 模型 {version} 已上线")
-    return version
-
-
 def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: str = DEFAULT_MAIN) -> str | None:
-    """导入历史数据并训练初始版本；algorithm 决定训练 rf_lstm 还是 pb_hgb。"""
+    """导入历史数据并训练初始版本。"""
     face = cfg.face.id
     if db.active_version(face, algorithm) and not force:
         log(f"{title(algorithm)} 已存在 active 模型，跳过（--force 可重新训练）")
         return None
-    if algorithm == "pb_hgb":
-        return _bootstrap_hgb(cfg, db, log)
     if db.max_cut(face) == 0:
         _import_history(cfg, db, log)
     else:
@@ -252,11 +184,6 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     cuts = cuts[:last_ok + 1]
     if tc.train_window_cuts > 0:
         cuts = cuts[-tc.train_window_cuts:]
-    if algorithm == "pb_hgb":
-        last_ts, latest = db.p5_last_ts(face), db.recent_cuts(face, 1)
-        if not _p5_covers_cuts(db, face):
-            raise WaitingForData(f"等待 5 分钟数据（截止 {last_ts or '无'}，"
-                                 f"最新刀 {latest[0]['cut_time'] if latest else '无'}）")
     ctx = _ctx(cfg, db, algorithm, cuts)
     T = ctx["n"]
     H = tc.holdout_cuts
@@ -271,13 +198,10 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
         f"验证最近 {H} 刀（第 {from_cut}–{to_cut} 刀）")
 
     champ = _load_model(cfg, algorithm, active["version"])
-    # rf_lstm 微调需要独立副本，避免改动冠军权重；pb_hgb 无 partial_fit，按全量重训
+    # 微调需要独立副本，避免改动冠军权重
     base = None
     if mode == "finetune":
-        if algorithm == "rf_lstm":
-            base = _load_model(cfg, algorithm, active["version"])
-        else:
-            log(f"{title(algorithm)} 不支持增量，按全量重训")
+        base = _load_model(cfg, algorithm, active["version"])
     ch = _train(cfg, algorithm, ctx, first, mode, base, log)
     mc, mb, cdf = _score(algorithm, ch, ctx, first, cfg)
     ma, _, _ = _score(algorithm, champ, ctx, first, cfg)
@@ -360,17 +284,6 @@ def due_mode(cfg: Config, db: Db, settings: dict, algorithm: str = DEFAULT_MAIN)
     n_new = db.count_status(face, APPROVED, after_cut=last_try)
     if n_new < max(1, int(settings["train_every_n_cuts"])):
         return None
-    if algorithm == "pb_hgb":
-        # 5 分钟数据要真正覆盖到验证窗口：cuts 表里的新刀如果没有 p5，
-        # 不能算作可训练的新数据，否则 train_once 每轮拒绝、守护进程每 2 秒重试一次。
-        if not _p5_covers_cuts(db, face):
-            return None
-        holdout = int(cfg.train.holdout_cuts)
-        cut_nos = pb_hgb_model.valid_target_cuts(db, cfg)
-        if len(cut_nos) < holdout + pb_hgb_model.MIN_TRAIN_CUTS:
-            return None
-        if int(cut_nos[len(cut_nos) - holdout]) <= int(active["train_to_cut"]):
-            return None
     fulls = [v["created_at"] for v in versions if v["mode"] == "full" and v["status"] != "rejected"]
     if fulls:
         # 历史数据有 "YYYY-MM-DD HH:MM:SS" 与 "YYYY-MM-DDTHH:MM:SS" 两种写法，

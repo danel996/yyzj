@@ -50,37 +50,10 @@ time_col = "进刀时间"
 support_col = "{i}#"
 tag = "sim"
 
-[source5]
-# 5 分钟双通道数据源（pb_hgb 用）。现状：历史由 p5-import 从导出的 Excel 一次性导入，
-# 增量轮询默认关闭；现场开通后改 url / 表名 / 列名并置 enabled = true。
-enabled = false
-url = "sqlite:///var/sim_remote_p5.db"
-table_a = "pressure_5min"
-table_b = "left_pressure_5min"
-time_col = "时刻"
-support_col = "{i}#"
-poll_seconds = 10.0
-batch_limit = 500
-tag = "remote"
-history_dir = "pb_hgb/shuju/40109"
-
 [algorithm]
-# 每个算法一个开关，默认都启用。禁用的算法不会加载、不会出现在大屏勾选列表，
-# /predict 与 /train 也会拒绝；改完重启 serve / trainer 生效。
-# rf_lstm = 随机森林–长短期记忆网络堆叠集成回归模型；pb_hgb = 物理基线+HGB修正模型。
+# 算法启用开关。禁用的算法不会加载、不会出现在大屏勾选列表，/predict 与 /train 也会拒绝；
+# 改完重启 serve / trainer 生效。
 rf_lstm = true
-# 临时关闭 pb_hgb（2026-10-30）；恢复时改回 true 并重启 serve / trainer
-pb_hgb = false
-
-[hgb]
-# 物理基线+HGB 修正模型（pb_hgb）参数。
-dwell_min = 60.0                # 每刀停留分钟数：Burgers 时效曲线外推到 tt + dwell_min
-jie_m = 0.865                   # 截深，必须与 [face].step_m 一致
-start_m = 20.0                  # 开采初期前 20 m 不参与统计
-warn = 0.5                      # 移架预警概率阈值（5 分钟头，本期面板不展示）
-hgb_max_iter = 500              # HGB 迭代轮数
-# conformal_q 不写则按验证段自动计算
-pretrained_dir = "pb_hgb/models"   # 交付包目录：训练时读取 params_5min.json；权重不作运行时兜底
 
 [server]
 host = "127.0.0.1"              # 大屏/接口监听地址，内网部署可改 0.0.0.0

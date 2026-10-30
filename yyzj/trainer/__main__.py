@@ -1,9 +1,9 @@
 """训练器命令行。
 
-python -m yyzj.trainer bootstrap [--force] [--algorithm rf_lstm|pb_hgb]
-                                        导入历史数据（pb_hgb 会先导入 5 分钟 Excel）并训练初始模型
+python -m yyzj.trainer bootstrap [--force] [--algorithm rf_lstm]
+                                        导入历史数据并训练初始模型
 python -m yyzj.trainer daemon           守护进程：处理手动训练请求，按新增审核通过数据自动更新
-python -m yyzj.trainer once [--mode full] [--algorithm rf_lstm|pb_hgb]
+python -m yyzj.trainer once [--mode full] [--algorithm rf_lstm]
                                         立即训练一次
 
 清空运行数据请用 `python run.py reset`（等价于删除整个 var/）。
@@ -83,7 +83,7 @@ def bootstrap_enabled(cfg, db, log=log):
         if version:
             started.append(alg)
         else:
-            skipped.append((alg, "无可用历史数据（请先 p5-import 或导入历史宽表）"))
+            skipped.append((alg, "无可用历史数据（请先导入历史宽表）"))
             log(f"{title(alg)} 自举未生成模型，跳过")
     return started, skipped
 
@@ -145,11 +145,11 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bootstrap")
     b.add_argument("--force", action="store_true")
-    b.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）或 pb_hgb")
+    b.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）")
     sub.add_parser("daemon")
     o = sub.add_parser("once")
     o.add_argument("--mode", choices=["finetune", "full"], default="finetune")
-    o.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）或 pb_hgb")
+    o.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）")
     args = ap.parse_args(argv)
 
     cfg = load_config()

@@ -107,7 +107,7 @@ const maeText = computed(() => {
   return mae === null || mae === undefined ? '' : `${fmt(mae)} / 基线 ${fmt(store.liveMae?.baseline_mae)}`;
 });
 
-/** 模型版本：算法名 + 各自版本（rf_lstm v0008 · pb_hgb v0011） */
+/** 模型版本：算法名 + 版本（rf_lstm v0008） */
 const modelText = computed(() => {
   const entries = Object.entries(store.algorithms || {});
   if (entries.length) {
@@ -141,7 +141,7 @@ function describeStaleness(age: number | null, behind: number | null) {
 }
 
 /** 模型陈旧度：训练静默停摆时，版本号和预测曲线都可能看起来正常，必须有独立指示。
- *  双算法时取最陈旧的一条作为顶栏提示，悬停可看各自明细。 */
+ *  多个算法时取最陈旧的一条作为顶栏提示，悬停可看各自明细。 */
 const staleness = computed(() => {
   const entries = Object.entries(store.algorithms || {}).filter(([, status]) => status?.version);
   if (!entries.length) {

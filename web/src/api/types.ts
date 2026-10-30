@@ -72,14 +72,14 @@ export interface Prediction {
   values: CutValues;
   /** 多算法：每个算法一条（顶层 values 仍取主算法，兼容旧代码） */
   series?: AlgorithmSeries[];
-  /** 未产出曲线的算法 → 原因（如“缺 5 分钟数据（截止 …）”） */
+  /** 未产出曲线的算法 → 原因 */
   missing?: Record<string, string>;
   /** 主算法（rf_lstm）未产出时为 true；此时顶层 values 为空 */
   primary_missing?: boolean;
   created_at?: string;
 }
 
-/** 单个算法的一条预测曲线（下一刀 172 个支架；pb_hgb 带 80% 区间） */
+/** 单个算法的一条预测曲线（下一刀 172 个支架） */
 export interface AlgorithmSeries {
   algorithm: string;
   title: string;
@@ -102,9 +102,6 @@ export interface AlgorithmStatus {
   behind_cuts?: number | null;
   /** 未加载的原因（无版本 / 加载失败） */
   reason?: string | null;
-  /** pb_hgb：5 分钟数据截止时刻与是否已覆盖最新一刀 */
-  p5_last_ts?: string | null;
-  p5_covers_until_cut?: boolean;
 }
 
 export interface ModelMetrics {
@@ -243,8 +240,6 @@ export interface Snapshot {
   /** 每个启用算法的版本与陈旧度（仅 /status 与 snapshot 带） */
   algorithms?: Record<string, AlgorithmStatus>;
   live_mae: LiveMae;
-  /** 5 分钟数据截止时刻（pb_hgb 用），无数据为 null */
-  p5_last_ts?: string | null;
   pending_count: number;
   /** 待审数是否已达到积压阈值（服务端 pending_block_alert） */
   pending_backlog?: boolean;

@@ -51,7 +51,6 @@ MIN_MINOR, MAX_MINOR = 10, 13
 
 COMMANDS = {
     "bootstrap": "导入历史数据并训练初始模型",
-    "p5-import": "导入 5 分钟双通道 Excel（pb_hgb）：--dir <目录>",
     "sim": "仿真对方数据库",
     "serve": "大屏 + API 服务",
     "trainer": "训练器（默认 daemon；可跟 bootstrap / once）",
@@ -121,18 +120,8 @@ def cmd_check() -> int:
         print(f"√ 启用算法：{', '.join(enabled_algorithms(cfg)) or '无（见 config.toml [algorithm]）'}")
         hist = cfg.path(cfg.face.history_xlsx)
         print(f"{'√' if hist.exists() else '×'} 历史数据 {hist}")
-        if cfg.db_path.exists():
-            print(f"√ 本地库 {cfg.db_path}")
-            try:
-                from yyzj.ingest.p5 import p5_summary
-                from yyzj.storage.db import Db
-                s = p5_summary(Db(cfg.db_path), cfg)
-                print(f"{'√' if s['covered'] else '·'} 5 分钟数据 p5：{s['rows']} 行"
-                      f"（A {s['A']} / B {s['B']}），{s['first_ts'] or '-'} ~ {s['last_ts'] or '-'}")
-            except Exception as e:
-                print(f"× 读取 5 分钟数据失败：{e}")
-        else:
-            print(f"· 本地库 {cfg.db_path}（首次运行会创建；需先执行 bootstrap）")
+        print(f"{'√' if cfg.db_path.exists() else '·'} 本地库 {cfg.db_path}"
+              f"{'' if cfg.db_path.exists() else '（首次运行会创建；需先执行 bootstrap）'}")
         if (cfg.path("web") / "dist" / "index.html").exists():
             print("√ 前端产物 web/dist 已就绪")
         else:
@@ -152,26 +141,6 @@ def cmd_bootstrap(argv: list[str]) -> int:
 def cmd_sim(argv: list[str]) -> int:
     from yyzj.ingest.simulator import main
     return main(argv) or 0
-
-
-def cmd_p5_import(argv: list[str]) -> int:
-    """导入 5 分钟双通道 Excel；目录未给时用 [source5].history_dir。"""
-    import argparse
-
-    from yyzj.config import load_config
-    from yyzj.ingest.p5 import import_excel_dir, p5_summary
-    from yyzj.storage.db import Db
-
-    ap = argparse.ArgumentParser(prog="run.py p5-import", description="导入 5 分钟双通道 Excel（pb_hgb）")
-    ap.add_argument("--dir", default=None, help="Excel 目录（默认 [source5].history_dir）")
-    args = ap.parse_args(argv)
-    cfg = load_config()
-    folder = cfg.path(args.dir or cfg.source5.history_dir)
-    db = Db(cfg.db_path)
-    stats = import_excel_dir(folder, db, cfg)
-    s = p5_summary(db, cfg)
-    print(f"p5：{s['rows']} 行（A {s['A']} / B {s['B']}），{s['first_ts']} ~ {s['last_ts']}")
-    return 0 if stats["written"] else 1
 
 
 def cmd_serve(argv: list[str]) -> int:
@@ -247,7 +216,7 @@ def cmd_web_build(argv: list[str]) -> int:
 
 
 HANDLERS = {
-    "bootstrap": cmd_bootstrap, "p5-import": cmd_p5_import, "sim": cmd_sim, "serve": cmd_serve,
+    "bootstrap": cmd_bootstrap, "sim": cmd_sim, "serve": cmd_serve,
     "trainer": cmd_trainer, "reset": cmd_reset, "test": cmd_test,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
     "check": lambda argv: cmd_check(),

@@ -13,7 +13,7 @@ import numpy as np
 
 from yyzj.config import Config
 from yyzj.core import data
-from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, P5Unavailable, enabled_algorithms,
+from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
                                  load_predictor, title)
 from yyzj.core.evaluate import metrics
 from yyzj.core.quality import BLOCKING, check_cut
@@ -57,9 +57,8 @@ def _review_status(cfg: Config, qc: dict, mode: str, cut_no) -> tuple[str, str |
 
 
 class Service:
-    def __init__(self, cfg: Config, db: Db, source=None, p5_source=None):
+    def __init__(self, cfg: Config, db: Db, source=None):
         self.cfg, self.db, self.source = cfg, db, source
-        self.p5_source = p5_source
         self.face = cfg.face.id
         # 每个算法一个条目：{algorithm: {"predictor", "meta", "version", "title"}}
         self.models: dict[str, dict] = {}
@@ -97,8 +96,8 @@ class Service:
     def reload_model(self, force=False) -> bool:
         """遍历启用的算法，各自取 active 版本热加载；某个算法加载失败只禁用该算法。
 
-        没有 active 版本的算法不加载任何兜底权重：预训练包是 5 分钟尺度，用于「下一刀」
-        会静默产出错值，必须先在目标环境训练出版本（trainer bootstrap/once）。
+        没有 active 版本的算法不加载任何兜底权重：必须先在目标环境训练出版本
+        （trainer bootstrap/once）。
         """
         new: dict[str, dict] = {}
         changed = False
@@ -186,18 +185,8 @@ class Service:
                          "reason": self.unavailable.get(alg)}
             else:
                 entry = {**self._info(alg, rec), "reason": None}
-            if alg == "pb_hgb":
-                entry.update(self.p5_coverage())
             out[alg] = entry
         return out
-
-    def p5_coverage(self) -> dict:
-        """pb_hgb 的可观测性：5 分钟数据截止到哪、是否已覆盖最新一刀。"""
-        last = self.db.p5_last_ts(self.face)
-        latest = self.db.recent_cuts(self.face, 1)
-        cut_time = latest[0]["cut_time"] if latest else None
-        return {"p5_last_ts": last, "p5_covers_until_cut": bool(last and cut_time and str(last) >= str(cut_time)),
-                "p5_latest_cut_time": cut_time}
 
     def _require_model(self, algorithm: str = DEFAULT_MAIN):
         rec = self.models.get(algorithm)
@@ -221,8 +210,6 @@ class Service:
 
     def predict_from_history(self, history: list[dict], algorithm: str = DEFAULT_MAIN,
                              horizon: int = 1) -> tuple[np.ndarray, str]:
-        if algorithm != "rf_lstm":
-            raise ValueError("pb_hgb 不支持 history 入参，需 5 分钟数据源")
         predictor, ver = self._require_model(algorithm)
         return predictor.predict_history(history, horizon), ver
 
@@ -230,7 +217,7 @@ class Service:
         """对每个已加载算法各预测一次下一刀，缓存并返回推送消息。
 
         顶层 model_version / values 取 DEFAULT_MAIN 那一条（不是 series[0]，避免遍历顺序变化时静默改口径）。
-        某个算法缺 5 分钟数据时只把该曲线置空，不阻塞另一个算法。
+        某个算法预测失败时只把该曲线置空，不阻塞其他算法。
         """
         last_cuts = self.db.recent_cuts(self.face, 1)
         if not last_cuts:
@@ -244,9 +231,6 @@ class Service:
         for alg, rec in self.models.items():
             try:
                 values, lo, hi = rec["predictor"].predict_for_cut(last["cut_no"])
-            except P5Unavailable as e:
-                missing[alg] = str(e)
-                continue
             except Exception as e:          # 单个算法出错不影响另一个
                 missing[alg] = f"预测失败：{e}"
                 continue
@@ -419,17 +403,6 @@ class Service:
                 msgs += self.ingest_cut(cut, self.source.tag)
             return msgs
 
-    def poll_p5(self) -> list:
-        """[source5].enabled=true 时增量读取 5 分钟数据；有新行才重算预测。"""
-        if self.p5_source is None:
-            return []
-        with self.ingest_lock:
-            rows = self.p5_source.fetch(self.db.p5_last_ts(self.face))
-            if not rows:
-                return []
-            self.db.upsert_p5(self.face, rows, source=getattr(self.p5_source, "tag", "remote"))
-        return self.refresh_prediction()
-
     # ---------- 审核 ----------
     def pending_count(self) -> int:
         return self.db.count_status(self.face, "pending")
@@ -493,7 +466,6 @@ class Service:
 
         默认返回未来 1–30 刀的连续递推，包含 10/20/30 刀：预测曲面必须从当前
         推进位置紧接实测末端，只给 10/20/30 三条会留下 9 刀的空档。
-        pb_hgb 的物理基线只定义「下一刀」，无法可靠递推到多刀，因此不参与。
         """
         latest = self.db.recent_cuts(self.face, 1)
         if not latest:
@@ -544,7 +516,6 @@ class Service:
             "model": self.model_info(),
             "algorithms": self.algorithms_info(),
             "live_mae": self.db.live_mae(self.face),
-            "p5_last_ts": self.db.p5_last_ts(self.face),
             **self.pending_info(),
             "source": self.source.tag if self.source else None,
             "settings": self.settings(),

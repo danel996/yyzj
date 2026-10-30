@@ -34,9 +34,9 @@ cdf_plot.png
 Thumbs.db
 desktop.ini
 
-# ===== pb_hgb 交付包（源码入库，数据与预训练权重不入库）=====
+# ===== pb_hgb 独立代码（源码入库，数据与预训练权重不入库）=====
 pb_hgb/shuju/
 pb_hgb/models/*.joblib
 
-# scripts/pb_hgb_demo.py 的输出
+# pb_hgb 演示/导出的中间输出
 pb_hgb/*.csv

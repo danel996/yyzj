@@ -95,10 +95,14 @@ class AlgorithmCfg:
 
     # 随机森林–长短期记忆网络堆叠集成回归模型
     RF_LSTM: bool = True
+    # 轻量级梯度提升树
+    LightGBM: bool = True
+    # 物理信息神经网络
+    PINN: bool = True
 
     def resolved(self) -> list[str]:
         """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
-        return [name for name in ("RF_LSTM",) if getattr(self, name, False)]
+        return [name for name in ("RF_LSTM", "LightGBM", "PINN") if getattr(self, name, False)]
 
 
 @dataclass

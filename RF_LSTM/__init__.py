@@ -6,6 +6,6 @@
     bundle        版本包读写：var/models/vNNNN/{rf.joblib, lstm.keras, meta.json, cdf.png}
     horizon_eval  多步预测误差增长离线评估（研究用）
 
-平台侧（`yyzj/core/algorithms.py`）通过 `RfLstmPredictor` 适配到统一的「预测下一刀」协议；
+平台侧（`RF_LSTM/plugin.py` / `RF_LSTM/predictor.py`）通过统一接口适配「预测下一刀」协议；
 版本包的可用性判断与清理在 `yyzj/core/bundle.py`（跨算法通用）。
 """

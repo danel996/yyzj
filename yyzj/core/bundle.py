@@ -1,10 +1,7 @@
 """模型版本包的跨算法工具：可用性判断、清理与算法识别。
 
 一个版本目录 `var/models/vNNNN/` 由哪个算法创建，写在 `meta.json` 的 `algorithm` 字段里；
-旧版本（algorithm 维度上线前）没有该字段，统一按 `RF_LSTM` 兜底。
-
-算法的权重读写在算法自己的包里：
-    RF_LSTM/bundle.py   save() / load()
+旧版本没有该字段时按 `RF_LSTM` 兜底。版本文件清单来自 `yyzj.core.algorithm_spec`。
 """
 from __future__ import annotations
 
@@ -12,13 +9,10 @@ import json
 import shutil
 from pathlib import Path
 
-# 当前算法上线所需的文件；strip() 清理时删除的权重与图
-REQUIRED_FILES = {
-    "RF_LSTM": ("rf.joblib", "lstm.keras", "meta.json"),
-}
-STRIP_FILES = {
-    "RF_LSTM": ("rf.joblib", "lstm.keras", "cdf.png"),
-}
+from yyzj.core.algorithm_spec import ALGORITHM_SPECS
+
+REQUIRED_FILES = {name: spec.required_files for name, spec in ALGORITHM_SPECS.items()}
+STRIP_FILES = {name: spec.strip_files for name, spec in ALGORITHM_SPECS.items()}
 
 
 def algorithm_of(models_dir: Path, version: str) -> str:

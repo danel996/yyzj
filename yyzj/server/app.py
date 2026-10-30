@@ -225,8 +225,9 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         return {"support": support, "items": items}
 
     @api.get("/surface")
-    async def surface(limit: int = Query(300, ge=20, le=1000)):
-        """工作面压力分布：历史 N 刀的实测矩阵 + RF_LSTM 未来第 10/20/30 刀预测。
+    async def surface(limit: int = Query(300, ge=20, le=1000),
+                      algorithm: str = Query("RF_LSTM")):
+        """工作面压力分布：历史 N 刀的实测矩阵 + 指定算法的未来第 10/20/30 刀预测。
 
         items 只含已发生刀的实测值（predicted 保留旧字段兼容，不再作为预测面板数据）；
         forecast 独立返回未来三个 horizon，已推进的距离不再可视化预测值。
@@ -245,7 +246,7 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             })
         # 支架数以实际数据长度为准，不依赖配置里的 172
         n_supports = len(rows[-1]["values"]) if rows else int(cfg.face.n_supports)
-        forecast = await run(svc.surface_forecast)
+        forecast = await run(lambda: svc.surface_forecast(algorithm=algorithm))
         return {"n_supports": n_supports, "items": items, "forecast": forecast}
 
     @api.get("/alerts")

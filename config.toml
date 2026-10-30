@@ -54,6 +54,8 @@ tag = "sim"
 # 算法启用开关。禁用的算法不会加载、不会出现在大屏勾选列表，/predict 与 /train 也会拒绝；
 # 改完重启 serve / trainer 生效。
 RF_LSTM = true
+LightGBM = true
+PINN = true
 
 [server]
 host = "127.0.0.1"              # 大屏/接口监听地址，内网部署可改 0.0.0.0

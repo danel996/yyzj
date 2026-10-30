@@ -4,7 +4,14 @@
       {{ titleBase }} - <span class="mode-badge" :class="`mode-${mode}`">{{ modeText }}</span>
     </template>
     <template #actions>
-      <!-- 预测模式：选择从当前刀之后连续预测多少刀（10/20/30），不是只取第 N 刀 -->
+      <!-- 预测模式：切换算法；选择从当前刀之后连续预测多少刀（10/20/30） -->
+      <el-segmented
+        v-if="!isActual && algorithmChoices.length > 1"
+        v-model="selectedAlgorithm"
+        :options="algorithmChoices"
+        size="small"
+        class="window-picker"
+      />
       <el-segmented
         v-if="!isActual"
         v-model="forecastWindow"
@@ -31,7 +38,7 @@ import 'echarts-gl';
 import ModulePanel from '@/components/ModulePanel.vue';
 import StatBox from '@/components/StatBox.vue';
 import { useECharts } from '@/composables/useECharts';
-import { HYDRAULIC } from '@/constants/screen';
+import { HYDRAULIC, algorithmShort } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
 import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
@@ -51,10 +58,15 @@ const store = useScreenStore();
 const isActual = computed(() => props.mode === 'actual');
 const titleBase = '工作面压力分布';
 const modeText = computed(() => (isActual.value ? '实测' : '预测'));
-const forecast = computed<SurfaceForecast | null>(() => store.surface?.forecast ?? null);
+const forecast = computed<SurfaceForecast | null>(() => {
+  const f = store.surface?.forecast ?? null;
+  // 切换算法后，旧算法的曲面在响应返回前不显示
+  return f && f.algorithm === store.surfaceAlgorithm ? f : null;
+});
 const emptyText = computed(() => {
   if (isActual.value) return '等待实测曲面…';
-  return forecast.value?.reason || '等待预测曲面…';
+  if (forecast.value?.reason) return forecast.value.reason;
+  return `等待 ${algorithmShort(selectedAlgorithm.value)} 预测曲面…`;
 });
 const statsLabel = computed(() =>
   isActual.value ? { max: '最大实测压力', avg: '平均实测压力' } : { max: '最大预测压力', avg: '平均预测压力' }
@@ -70,6 +82,17 @@ const FORECAST_OPTIONS = [
   { label: '30 刀', value: 30 }
 ];
 const forecastWindow = ref(30);
+
+/** 3D 预测算法的单选切换（同时叠加多个曲面会混在一起） */
+const algorithmChoices = computed(() =>
+  store.algorithmOptions.map((name) => ({ label: algorithmShort(name), value: name }))
+);
+const selectedAlgorithm = computed({
+  get: () => store.surfaceAlgorithm || store.algorithmOptions[0] || 'RF_LSTM',
+  set: (value: string) => {
+    void store.loadSurface(300, value);
+  }
+});
 
 const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
@@ -132,7 +155,8 @@ const subText = computed(() => {
   const last = rows.value[rows.value.length - 1];
   if (!isActual.value) {
     const base = forecast.value?.base_cut;
-    return `连续 ${rows.value.length} 刀 · ${nSupports.value} 支架` +
+    const name = algorithmShort(forecast.value?.algorithm ?? selectedAlgorithm.value);
+    return `连续 ${rows.value.length} 刀 · ${nSupports.value} 支架 · ${name}` +
       (base ? ` · 基准 #${base}` : '');
   }
   return `最近 ${rows.value.length} 刀 / ${nSupports.value} 个支架 / 实测 / 第 ${first.cut_no}–${last.cut_no} 刀`;
@@ -287,7 +311,7 @@ function buildOption() {
     },
     series: [
       {
-        name: isActual.value ? '实测压力' : 'RF–LSTM 未来预测',
+        name: isActual.value ? '实测压力' : `${algorithmShort(forecast.value?.algorithm ?? selectedAlgorithm.value)} 未来预测`,
         type: 'surface',
         coordinateSystem: 'cartesian3D',
         data,

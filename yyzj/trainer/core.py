@@ -10,9 +10,9 @@ import numpy as np
 from yyzj.config import Config
 from yyzj.core import bundle, data, evaluate
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
+from yyzj.core.algorithm_spec import spec_of
 from yyzj.core.quality import check_cut
 from yyzj.storage.db import APPROVED, Db, now
-from RF_LSTM import bundle as rf_bundle, models
 
 
 REVIEW_MODES = ("hybrid", "manual")
@@ -50,32 +50,43 @@ def load_settings(cfg: Config, db: Db) -> dict:
     return s
 
 
+def _plugin(algorithm: str):
+    """加载算法包的统一 plugin 接口（导入缓存由 importlib 负责）。"""
+    return spec_of(algorithm).load_plugin()
+
+
+def _algo_cuts(algorithm: str, cuts: list[dict]) -> list[dict]:
+    """是否只用审核通过的刀由算法元数据声明。"""
+    if spec_of(algorithm).approved_only:
+        return [c for c in cuts if c["status"] in APPROVED]
+    return cuts
+
+
 def _ctx(cfg: Config, db: Db, algorithm: str, cuts: list[dict]):
-    """按刀准备训练上下文。"""
-    V, dt, inv = data.matrix_from_cuts(cuts, cfg, training=True)
-    return {"n": len(V), "V": V, "dt": dt, "inv": inv}
+    """按算法准备训练上下文。"""
+    return _plugin(algorithm).build_ctx(cfg, db, cuts)
 
 
 def _cut_at(algorithm: str, ctx: dict, cuts: list[dict], idx: int) -> int:
-    return int(cuts[idx]["cut_no"])
+    use = ctx.get("cuts") or cuts
+    return int(use[idx]["cut_no"])
 
 
 def _load_model(cfg: Config, algorithm: str, version: str):
-    return rf_bundle.load(cfg.models_dir, version)[0]
+    return _plugin(algorithm).load(cfg.models_dir, version)[0]
 
 
 def _train(cfg: Config, algorithm: str, ctx: dict, first: int, mode: str, base, log=print):
-    return models.train_ensemble(ctx["V"][:first], ctx["dt"][:first], cfg.train, base=base,
-                                 log=log, inv=ctx["inv"][:first])
+    return _plugin(algorithm).train(cfg, ctx, first, mode, base=base, log=log)
 
 
 def _refit(cfg: Config, algorithm: str, model, ctx: dict, log=print):
-    return models.refit(model, ctx["V"], ctx["dt"], cfg.train, inv=ctx["inv"])
+    return _plugin(algorithm).refit(cfg, model, ctx, log=log)
 
 
 def _score(algorithm: str, model, ctx: dict, first: int, cfg: Config):
     """验证窗口上的 (挑战者指标, 沿用上一刀基线指标, (实测, 预测))。"""
-    yt, yp, pers = models.evaluate_on(model, ctx["V"], ctx["dt"], first, ctx["inv"])
+    yt, yp, pers = _plugin(algorithm).evaluate(cfg, model, ctx, first)
     return evaluate.metrics(yt, yp), evaluate.metrics(yt, pers), (yt, yp)
 
 
@@ -90,7 +101,7 @@ def _save(cfg, db, algorithm, model, version, status, mode, cuts, metrics, note,
     from_cut, to_cut = span or (cuts[0]["cut_no"], cuts[-1]["cut_no"])
     info = {"mode": mode, "train_from_cut": from_cut, "train_to_cut": to_cut,
             "includes_sim": includes_sim, "metrics": metrics, "created_at": now()}
-    rf_bundle.save(model, cfg.models_dir, version, info, files)
+    _plugin(algorithm).save(model, cfg.models_dir, version, info, files)
     for f in files.values():
         try:
             f.parent.rmdir()
@@ -136,7 +147,7 @@ def _import_history(cfg: Config, db: Db, log=print) -> None:
 
 
 def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: str = DEFAULT_MAIN) -> str | None:
-    """导入历史数据并训练初始版本。"""
+    """导入历史数据并训练/导入初始版本。PINN 直接导入交付包预训练权重。"""
     face = cfg.face.id
     if db.active_version(face, algorithm) and not force:
         log(f"{title(algorithm)} 已存在 active 模型，跳过（--force 可重新训练）")
@@ -146,23 +157,37 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
     else:
         log(f"本地库已有 {db.max_cut(face)} 刀，跳过历史导入")
 
-    cuts = db.all_cuts(face)
-    ctx = _ctx(cfg, db, "RF_LSTM", cuts)
-    V = ctx["V"]
-    split = int(len(V) * (1 - cfg.train.bootstrap_holdout_ratio))
-    log(f"离线评估：前 {split} 刀训练，后 {len(V) - split} 刀测试")
-    ens = models.train_ensemble(V[:split], ctx["dt"][:split], cfg.train, log=log, inv=ctx["inv"][:split])
-    m, b, cdf = _score("RF_LSTM", ens, ctx, split, cfg)
+    cuts = _algo_cuts(algorithm, db.all_cuts(face))
+    plugin = _plugin(algorithm)
+    if hasattr(plugin, "bootstrap_import"):
+        version = db.next_version()
+        bundle, info = plugin.bootstrap_import(cfg, db, cfg.models_dir, version, log=log)
+        metrics = info.get("metrics") or {}
+        span = (int(info["train_from_cut"]), int(info["train_to_cut"]))
+        db.add_version(version, face, "candidate", "full", *span, bool(info.get("includes_sim")),
+                       metrics, info.get("note"), algorithm=algorithm)
+        db.activate_version(face, version)
+        db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
+        log(f"{title(algorithm)} 模型 {version} 已上线")
+        return version
+
+    ctx = _ctx(cfg, db, algorithm, cuts)
+    T = ctx["n"]
+    split = int(T * (1 - cfg.train.bootstrap_holdout_ratio))
+    log(f"离线评估：前 {split} 刀训练，后 {T - split} 刀测试")
+    model = _train(cfg, algorithm, ctx, split, "full", None, log)
+    m, b, cdf = _score(algorithm, model, ctx, split, cfg)
     log(f"测试集 MAE {m['mae']:.3f}（沿用上一刀基线 {b['mae']:.3f}），RMSE {m['rmse']:.3f}，"
         f"相对误差<10% {m['p10']:.1f}%")
     log("用全部历史数据补训")
-    ens = models.refit(ens, V, ctx["dt"], cfg.train, inv=ctx["inv"])
+    model = _refit(cfg, algorithm, model, ctx, log)
     version = db.next_version()
     metrics = {"holdout_mae": m["mae"], "holdout_rmse": m["rmse"], "holdout_p10": m["p10"],
-               "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": len(V) - split}
-    _save(cfg, db, "RF_LSTM", ens, version, "candidate", "full", cuts, metrics, "40109 历史数据初始模型", cdf)
+               "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": T - split}
+    _save(cfg, db, algorithm, model, version, "candidate", "full", ctx.get("cuts", cuts),
+          metrics, "40109 历史数据初始模型", cdf)
     db.activate_version(face, version)
-    db.add_event("model_updated", {"version": version, "algorithm": "RF_LSTM", "metrics": metrics})
+    db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
     log(f"模型 {version} 已上线")
     return version
 
@@ -188,6 +213,7 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     cuts = cuts[:last_ok + 1]
     if tc.train_window_cuts > 0:
         cuts = cuts[-tc.train_window_cuts:]
+    cuts = _algo_cuts(algorithm, cuts)
     ctx = _ctx(cfg, db, algorithm, cuts)
     T = ctx["n"]
     H = tc.holdout_cuts
@@ -223,7 +249,8 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
                "holdout_from_cut": from_cut, "holdout_to_cut": to_cut}
     version = db.next_version()
     cuts_span = (_cut_at(algorithm, ctx, cuts, 0), _cut_at(algorithm, ctx, cuts, T - 1))
-    includes_sim = any(c["source"] == "sim" for c in cuts)
+    used_cuts = ctx.get("cuts", cuts)
+    includes_sim = any(c["source"] == "sim" for c in used_cuts)
     if not passed:
         db.add_version(version, face, "rejected", mode, *cuts_span, includes_sim, metrics,
                        "未同时满足：不差于当前版本 2%、优于基线 3%", algorithm=algorithm)
@@ -231,7 +258,7 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
         return {"version": version, "status": "rejected", "metrics": metrics, "algorithm": algorithm}
 
     ch = _refit(cfg, algorithm, ch, ctx, log)
-    _save(cfg, db, algorithm, ch, version, "candidate", mode, cuts, metrics, None, cdf)
+    _save(cfg, db, algorithm, ch, version, "candidate", mode, used_cuts, metrics, None, cdf)
 
     # 连续通过计数：每轮都是新版本号，所以按“同一冠军 + 同一训练方式”计数——
     # 连续两轮在同一冠军之上跑赢才算通过；冠军被替换、被回滚或任一轮失败都清零。
@@ -276,6 +303,8 @@ def prune_versions(cfg: Config, db: Db, log=print, algorithm: str | None = None)
 
 def due_mode(cfg: Config, db: Db, settings: dict, algorithm: str = DEFAULT_MAIN) -> str | None:
     """自动触发判断：新增审核通过刀数达到阈值 → finetune；距上次全量超过 full_retrain_hours → full。"""
+    if not spec_of(algorithm).auto_train:
+        return None          # 预训练权重版本，不参与自动重训
     face = cfg.face.id
     active = db.active_version(face, algorithm)
     if active is None:

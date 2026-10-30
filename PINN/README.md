@@ -1,0 +1,73 @@
+﻿# 矿压 PINN 单文件预测包
+
+本包只包含运行矿压预测所需的文件：
+
+```text
+MiningPressurePINN_singlefile_package/
+├─ main.py                   # 算法核心 + 预测 + 评价指标
+├─ requirements.txt
+├─ install_deps.bat          # 首次安装依赖
+├─ run_predict.bat           # 运行预测
+├─ artifacts/cache/          # 3 个集成权重
+└─ outputs/                  # 运行后生成预测结果与指标
+````
+数据统一读取仓库根目录的 `../datas/40109总推进距离矿压数据集.xlsx`，本目录不再复制数据文件。
+## 独立开发/测试
+
+在 `PINN/` 目录下任选一种方式；`main.py` 是带 `if __name__ == "__main__"`
+的独立脚本，直接运行即可预测/训练。
+
+```bat
+REM pixi（推荐）
+pixi install
+pixi run
+
+REM 或 venv
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+## 运行方法
+
+1. 安装 Python 3.10 或更高版本（本包在 Python 3.14 上测试）。
+2. 双击 `install_deps.bat`，等待依赖安装完成（首次会下载 PyTorch，约几分钟）。
+3. 双击 `run_predict.bat`，或在命令行运行：
+
+````powershell
+python main.py
+````
+## 输出
+
+运行后在 `outputs/` 生成：
+
+- `mining_pressure_predictions.csv`
+- `mining_pressure_predictions.xlsx`
+- `metrics.json`
+
+控制台同时打印：
+
+- MAE、RMSE、P10/P20/P30
+- AE_P10/P50/P90
+- ACI 区间 PICP、MPIW
+- PDE 残差 RMS
+- 预测结果预览
+
+当前 3-seed 集成结果：MAE **3.7230 MPa**、RMSE **5.4236 MPa**、P10 **57.35%**、P30 **95.90%**。
+
+## 说明
+
+- `main.py` 会自动读取 `../datas/40109总推进距离矿压数据集.xlsx` 和本目录下的 `artifacts/cache`。
+- 默认使用 CPU 即可完成预测；若安装了 CUDA 版 PyTorch，会自动使用 GPU。
+- 重新运行会覆盖 `outputs/` 中的同名结果文件。
+
+## 重新训练
+
+如果更换了数据集，需要重新训练 3 个种子（默认 tag=rawtarget）：
+
+```powershell
+python main.py --mode train --tag newdata --overwrite
+```
+
+训练完成后会立即在同一份数据上输出预测结果和指标。CPU 训练较慢；有 NVIDIA GPU 时安装 CUDA 版 PyTorch 会自动加速。

@@ -1,7 +1,7 @@
 [workspace]
 authors = ["dlj <anheihb03dlj@163.com>"]
-# 清华 TUNA 的 conda-forge 镜像
-channels = ["https://mirrors.tuna.tsinghua.edu.cn/anaconda/cloud/conda-forge/"]
+# 依赖索引：官方 conda-forge / PyPI（清华镜像当前对 pixi 请求返回 403）
+channels = ["conda-forge"]
 name = "yyzj"
 platforms = ["win-64"]
 version = "0.1.0"
@@ -47,7 +47,9 @@ sqlalchemy = "==2.0.55"
 tomli = "==2.5.0"
 httpx = "==0.28.1"
 pytest = "==9.1.1"
+lightgbm = "==4.7.0"
+torch = "==2.5.1"
 
 [pypi-options]
-# 清华 PyPI 镜像
-index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+# 依赖索引：官方 PyPI（清华镜像当前对 pixi 请求返回 403）
+index-url = "https://pypi.org/simple"

@@ -1,0 +1,9 @@
+# RF_LSTM 独立开发依赖（pip install -r requirements.txt）
+# 平台侧再额外需要 yyzj 的核心依赖（tomli、numpy、pandas）与 pytest。
+numpy==2.2.6
+pandas==2.3.3
+scikit-learn==1.7.2
+tensorflow==2.20.0
+joblib>=1.3
+tomli==2.5.0
+openpyxl==3.1.5

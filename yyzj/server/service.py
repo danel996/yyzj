@@ -105,7 +105,7 @@ class Service:
             rec = self.models.get(alg)
             active = self.db.active_version(self.face, alg)
             if active is None:
-                self.unavailable[alg] = f"无可用模型，需先训练（trainer once --algorithm {alg}）"
+                self.unavailable[alg] = "无可用模型，需先执行 trainer bootstrap（PINN 会导入预训练版本）"
                 self.failed.pop(alg, None)
                 continue
             if rec is not None and rec["version"] == active["version"] and not force:
@@ -210,6 +210,8 @@ class Service:
 
     def predict_from_history(self, history: list[dict], algorithm: str = DEFAULT_MAIN,
                              horizon: int = 1) -> tuple[np.ndarray, str]:
+        if algorithm != "RF_LSTM":
+            raise ValueError(f"{title(algorithm)} 不支持 history 入参，请使用库中历史数据")
         predictor, ver = self._require_model(algorithm)
         return predictor.predict_history(history, horizon), ver
 
@@ -461,28 +463,33 @@ class Service:
         return msgs
 
     # ---------- 状态 ----------
-    def surface_forecast(self, horizons: tuple[int, ...] = tuple(range(1, 31))) -> dict:
-        """工作面压力分布的未来预测（只给 RF_LSTM，已推进距离不再给预测值）。
+    def surface_forecast(self, algorithm: str = "RF_LSTM",
+                         horizons: tuple[int, ...] = tuple(range(1, 31))) -> dict:
+        """工作面压力分布的未来预测；按 algorithm 选择 RF_LSTM / LightGBM / PINN。
 
         默认返回未来 1–30 刀的连续递推，包含 10/20/30 刀：预测曲面必须从当前
         推进位置紧接实测末端，只给 10/20/30 三条会留下 9 刀的空档。
         """
+        algorithm = algorithm or DEFAULT_MAIN
         latest = self.db.recent_cuts(self.face, 1)
         if not latest:
-            return {"algorithm": "RF_LSTM", "items": [], "reason": "暂无数据"}
+            return {"algorithm": algorithm, "items": [], "reason": "暂无数据"}
+        if algorithm not in ALGORITHMS:
+            return {"algorithm": algorithm, "items": [], "reason": f"未注册的算法：{algorithm}"}
         base = latest[0]
-        rec = self.models.get("RF_LSTM")
+        rec = self.models.get(algorithm)
         if rec is None:
-            reason = self.unavailable.get("RF_LSTM") or "RF_LSTM 未加载（缺少可用版本）"
-            return {"algorithm": "RF_LSTM", "items": [], "reason": reason}
+            reason = self.unavailable.get(algorithm) or f"{title(algorithm)} 未加载（缺少可用版本）"
+            return {"algorithm": algorithm, "items": [], "reason": reason}
         version = rec["version"]
-        key = (int(base["cut_no"]), version, tuple(horizons))
+        key = (algorithm, int(base["cut_no"]), version, tuple(horizons))
         if self._forecast_key == key and self._forecast_cache is not None:
             return self._forecast_cache
         try:
             ys = rec["predictor"].predict_horizons(base["cut_no"], max(horizons))
         except Exception as e:          # 多步预测失败只影响预测曲面，不影响下一刀预测
-            return {"algorithm": "RF_LSTM", "version": version, "items": [], "reason": f"预测失败：{e}"}
+            return {"algorithm": algorithm, "version": version, "items": [],
+                    "reason": f"预测失败：{e}"}
         step = float(self.cfg.face.step_m)
         base_distance = float(base["distance_m"] or 0)
         items = []
@@ -494,8 +501,8 @@ class Service:
                 "values": to_json_values(ys[int(h) - 1]),
             })
         out = {
-            "algorithm": "RF_LSTM",
-            "title": title("RF_LSTM"),
+            "algorithm": algorithm,
+            "title": title(algorithm),
             "version": version,
             "base_cut": base["cut_no"],
             "base_distance_m": base["distance_m"],

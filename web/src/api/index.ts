@@ -55,8 +55,8 @@ export const fetchCuts = (limit = 2000) =>
 export const fetchHistorySupport = (support: number, limit = 20000) =>
   http.get<HistorySupport>(`/history/supports/${support}`, { params: { limit } }).then((r) => r.data);
 
-export const fetchSurface = (limit = 300) =>
-  http.get<SurfaceData>('/surface', { params: { limit } }).then((r) => r.data);
+export const fetchSurface = (limit = 300, algorithm = 'RF_LSTM') =>
+  http.get<SurfaceData>('/surface', { params: { limit, algorithm } }).then((r) => r.data);
 
 // ---------- 设置 / 模型 / 训练 ----------
 export const fetchSettings = () => http.get<Settings>('/settings').then((r) => r.data);

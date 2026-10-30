@@ -59,7 +59,9 @@ export const useScreenStore = defineStore('screen', () => {
   const selectedAlgorithms = ref<string[]>([]);
   /** 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵 */
   const surface = ref<SurfaceData | null>(null);
-  let surfaceLoading = false;
+  /** 3D 工作面压力分布预测当前选择的算法 */
+  const surfaceAlgorithm = ref('RF_LSTM');
+  let surfaceSeq = 0;
 
   // ---------- 抽屉刷新信号 ----------
   /** 待审/审核结果变化时自增，抽屉据此重新拉列表 */
@@ -280,15 +282,15 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   // ---------- HTTP ----------
-  async function loadSurface(limit = 300) {
-    if (surfaceLoading) return;
-    surfaceLoading = true;
+  async function loadSurface(limit = 300, algorithm = surfaceAlgorithm.value) {
+    surfaceAlgorithm.value = algorithm;
+    const seq = ++surfaceSeq;
     try {
-      surface.value = await api.fetchSurface(limit);
+      const data = await api.fetchSurface(limit, algorithm);
+      // 只接受最后一次请求，快速切换算法时避免旧响应覆盖新曲面
+      if (seq === surfaceSeq) surface.value = data;
     } catch {
       // 保留上一次曲面；服务端不可用时不要清空大屏
-    } finally {
-      surfaceLoading = false;
     }
   }
 
@@ -319,6 +321,7 @@ export const useScreenStore = defineStore('screen', () => {
     primarySeries,
     alerts,
     surface,
+    surfaceAlgorithm,
     warnMpa,
     dangerMpa,
     reviewTick,

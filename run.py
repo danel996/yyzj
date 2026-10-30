@@ -44,7 +44,7 @@ REQUIRED = [
     ("numpy", "numpy"), ("pandas", "pandas"), ("sklearn", "scikit-learn"),
     ("tensorflow", "tensorflow"), ("openpyxl", "openpyxl"), ("fastapi", "fastapi"),
     ("uvicorn", "uvicorn"), ("websockets", "websockets"), ("sqlalchemy", "SQLAlchemy"),
-    ("tomli", "tomli"), ("joblib", "joblib"),
+    ("tomli", "tomli"), ("joblib", "joblib"), ("lightgbm", "lightgbm"), ("torch", "torch"),
 ]
 # TensorFlow 2.20 没有 3.13 以上、3.9 以下的官方轮子
 MIN_MINOR, MAX_MINOR = 10, 13

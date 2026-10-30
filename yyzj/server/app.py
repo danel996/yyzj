@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from yyzj.config import Config
 from yyzj.core import bundle
+from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms
 from yyzj.server.hub import Hub, message
 from yyzj.server.service import Service
 from yyzj.storage.db import Db, to_json_values
@@ -62,10 +63,14 @@ class SettingsReq(BaseModel):
     train_every_n_cuts: int | None = Field(None, ge=1, le=1000)
     warn_mpa: float | None = Field(None, gt=0, lt=100)
     danger_mpa: float | None = Field(None, gt=0, lt=100)
+    # 面板勾选的算法集合（全局共享）；至少 1 个，且必须是已注册算法
+    algorithms: list[str] | None = None
 
 
 class TrainReq(BaseModel):
     mode: Literal["finetune", "full"] = "finetune"
+    # 缺省取 config.toml [algorithm] 启用的第一个算法
+    algorithm: str | None = None
 
 
 def _cut_summary(c: dict) -> dict:
@@ -80,9 +85,12 @@ def _cut_summary(c: dict) -> dict:
         "review_reason": qc.get("review_reason")}
 
 
-def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
+def create_app(cfg: Config, source=None, background: bool = True, p5_source=None) -> FastAPI:
     db = Db(cfg.db_path)
-    svc = Service(cfg, db, source)
+    if p5_source is None and cfg.source5.enabled and background:
+        from yyzj.ingest.p5 import P5PollingSource
+        p5_source = P5PollingSource(cfg)
+    svc = Service(cfg, db, source, p5_source)
     hub = Hub()
 
     def publish(msgs):
@@ -116,11 +124,15 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             tasks = [asyncio.create_task(loop(svc.poll_events, EVENTS_SECONDS)), asyncio.create_task(pinger())]
             if source is not None:
                 tasks.append(asyncio.create_task(loop(svc.poll_source, cfg.source.poll_seconds)))
+            if p5_source is not None:
+                tasks.append(asyncio.create_task(loop(svc.poll_p5, cfg.source5.poll_seconds)))
         yield
         for t in tasks:
             t.cancel()
         if source is not None:
             source.close()
+        if p5_source is not None:
+            p5_source.close()
 
     app = FastAPI(title="40109 工作面矿压预测服务", version="1.0", lifespan=lifespan)
     app.state.svc, app.state.hub = svc, hub
@@ -139,24 +151,40 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         return await run(svc.status)
 
     @api.post("/predict")
-    async def predict(req: PredictReq):
+    async def predict(req: PredictReq, algorithm: str | None = Query(None)):
         n = cfg.face.n_supports
+        enabled = enabled_algorithms(cfg)
+        algorithm = algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
+        if algorithm not in ALGORITHMS:
+            raise HTTPException(404, f"未注册的算法：{algorithm}")
+        if algorithm not in enabled:
+            raise HTTPException(404, f"算法未启用：{algorithm}（见 config.toml [algorithm]）")
         sup = req.supports or list(range(1, n + 1))
         if any(not 1 <= s <= n for s in sup):
             raise HTTPException(422, f"支架号需在 1–{n}")
+        lo = hi = None
         try:
             if req.history:
+                # 请求体是「若干刀 × 172 值」，无法重建 pb_hgb 需要的 5 分钟 A/B 矩阵
+                if algorithm != "rf_lstm":
+                    raise HTTPException(400, "pb_hgb 不支持 history 入参，需 5 分钟数据源")
                 if any(len(h.values) != n for h in req.history):
                     raise HTTPException(422, f"history 每刀需要 {n} 个支架读数")
-                y, ver = await run(svc.predict_from_history, [h.model_dump() for h in req.history], 1)
+                y, ver = await run(svc.predict_from_history, [h.model_dump() for h in req.history], algorithm, 1)
                 base = None
             else:
-                y, last, ver = await run(svc.predict_from_db, 1)
+                y, last, ver, lo, hi = await run(svc.predict_from_db, algorithm, 1)
                 base = last["cut_no"]
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409, str(e))
-        return {"model_version": ver, "base_cut": base, "target_cut": None if base is None else base + 1,
-                "supports": sup, "values": to_json_values(y[0][[s - 1 for s in sup]])}
+        idx = [s - 1 for s in sup]
+        out = {"algorithm": algorithm, "model_version": ver, "base_cut": base,
+               "target_cut": None if base is None else base + 1,
+               "supports": sup, "values": to_json_values(y[0][idx])}
+        if lo is not None:
+            out["lo"] = to_json_values(lo[idx])
+            out["hi"] = to_json_values(hi[idx])
+        return out
 
     @api.get("/predict/latest")
     async def predict_latest():
@@ -181,8 +209,11 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
 
     # ---------- 历史数据 ----------
     @api.get("/history/cuts")
-    async def history_cuts(limit: int = Query(5000, ge=1, le=20000)):
-        """历史刀列表（不含 172 个读数，避免一次传输过大）；详情复用 /review/cuts/{cut_no}。"""
+    async def history_cuts(limit: int = Query(20000, ge=1, le=200000)):
+        """历史刀列表（不含 172 个读数，避免一次传输过大）；详情复用 /review/cuts/{cut_no}。
+
+        默认上限放宽到 20000 刀，保证按推进距离查看时能覆盖到服务端当前最新一刀。
+        """
         rows = await run(lambda: db.list_cuts(face, limit=limit, desc=True))
         return [_cut_summary(c) for c in rows]
 
@@ -205,7 +236,11 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
 
     @api.get("/surface")
     async def surface(limit: int = Query(300, ge=20, le=1000)):
-        """围岩压力 3D 颜色映射：最近 N 刀的实测/预测矩阵（刀号 × 支架）。"""
+        """工作面压力分布：历史 N 刀的实测矩阵 + rf_lstm 未来第 10/20/30 刀预测。
+
+        items 只含已发生刀的实测值（predicted 保留旧字段兼容，不再作为预测面板数据）；
+        forecast 独立返回未来三个 horizon，已推进的距离不再可视化预测值。
+        """
         rows = await run(lambda: db.list_cuts(face, limit=limit, desc=True))
         rows.reverse()
         items = []
@@ -218,7 +253,10 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
                 "values": c["values"],
                 "predicted": pred["values"] if pred else None,
             })
-        return {"n_supports": cfg.face.n_supports, "items": items}
+        # 支架数以实际数据长度为准，不依赖配置里的 172
+        n_supports = len(rows[-1]["values"]) if rows else int(cfg.face.n_supports)
+        forecast = await run(svc.surface_forecast)
+        return {"n_supports": n_supports, "items": items, "forecast": forecast}
 
     @api.get("/alerts")
     async def alerts():
@@ -237,10 +275,13 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         if c is None:
             raise HTTPException(404, "无此刀")
         prev = await run(db.prev_cuts, face, cut_no, 1)
-        pred = await run(db.get_prediction, face, cut_no)
+        preds = await run(db.get_predictions, face, cut_no)
+        main = preds.get(DEFAULT_MAIN) or (next(iter(preds.values())) if preds else None)
         return {**_cut_summary(c), "values": c["values"], "qc": c["qc"],
                 "prev_values": prev[0]["values"] if prev else None,
-                "predicted_values": pred["values"] if pred else None}
+                # 保留旧字段（主算法）并新增按算法字典，历史抽屉据此展开预测列
+                "predicted_values": main["values"] if main else None,
+                "predicted_algorithms": {alg: p["values"] for alg, p in preds.items()}}
 
     async def _after_review():
         hub.publish("review_updated", await run(svc.pending_info))
@@ -300,6 +341,12 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
     @api.put("/settings")
     async def put_settings(req: SettingsReq):
         new = {k: v for k, v in req.model_dump().items() if v is not None}
+        if "algorithms" in new:
+            enabled = enabled_algorithms(cfg)
+            picked = [a for a in new["algorithms"] if a in enabled]
+            if not picked:
+                raise HTTPException(422, "至少保留 1 个已启用算法（见 config.toml [algorithm]）")
+            new["algorithms"] = picked
         merged = {**await run(svc.settings), **new}
         if merged["warn_mpa"] >= merged["danger_mpa"]:
             raise HTTPException(422, "预警阈值需小于危险阈值")
@@ -311,9 +358,12 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         return merged
 
     @api.get("/models")
-    async def list_models():
-        active = svc.model_info()
-        return {"active": active["version"] if active else None, "items": await run(db.list_versions, face)}
+    async def list_models(algorithm: str | None = None):
+        if algorithm is not None and algorithm not in ALGORITHMS:
+            raise HTTPException(404, f"未注册的算法：{algorithm}")
+        active = svc.model_info(algorithm)
+        return {"algorithm": algorithm, "active": active["version"] if active else None,
+                "items": await run(db.list_versions, face, algorithm)}
 
     @api.post("/models/{version}/activate")
     async def activate(version: str):
@@ -322,10 +372,11 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             raise HTTPException(404, f"版本 {version} 的模型文件已清理，不能上线")
         if not await run(db.activate_version, face, version):
             raise HTTPException(404, "版本不存在或不可上线")
-        await run(svc.reload_model)
+        await run(lambda: svc.reload_model(force=True))
         hub.publish("model_updated", svc.model_info())
+        hub.publish("algorithms_updated", svc.algorithms_info())
         publish(await run(svc.refresh_prediction))
-        return svc.model_info()
+        return svc.model_info(bundle.algorithm_of(cfg.models_dir, version))
 
     @api.get("/train/requests")
     async def train_requests():
@@ -333,9 +384,14 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
 
     @api.post("/train")
     async def train(req: TrainReq):
-        rid = await run(db.add_train_request, req.mode, "大屏")
-        hub.publish("train_progress", {"stage": "queued", "mode": req.mode, "message": "训练请求已提交，等待训练器处理"})
-        return {"id": rid, "status": "queued"}
+        enabled = enabled_algorithms(cfg)
+        algorithm = req.algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
+        if algorithm not in enabled:
+            raise HTTPException(422, f"算法未启用：{algorithm}（见 config.toml [algorithm]）")
+        rid = await run(db.add_train_request, req.mode, "大屏", algorithm)
+        hub.publish("train_progress", {"stage": "queued", "mode": req.mode, "algorithm": algorithm,
+                                       "message": "训练请求已提交，等待训练器处理"})
+        return {"id": rid, "status": "queued", "algorithm": algorithm}
 
     app.include_router(api)
 

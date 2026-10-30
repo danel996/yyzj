@@ -45,14 +45,14 @@ export const batchReject = (allPending = true, cutNos: number[] = [], reason?: s
   http.post<{ rejected: number }>('/review/batch-reject', { all_pending: allPending, cut_nos: cutNos, reason }).then((r) => r.data);
 
 // ---------- 历史数据 ----------
-export const fetchHistoryCuts = (limit = 5000) =>
+export const fetchHistoryCuts = (limit = 20000) =>
   http.get<CutSummary[]>('/history/cuts', { params: { limit } }).then((r) => r.data);
 
 /** 兼容旧服务端：没有 /history/* 时仍可用 /cuts 拉历史（带 172 个读数，较大）。 */
 export const fetchCuts = (limit = 2000) =>
   http.get<CutSummary[]>('/cuts', { params: { limit } }).then((r) => r.data);
 
-export const fetchHistorySupport = (support: number, limit = 5000) =>
+export const fetchHistorySupport = (support: number, limit = 20000) =>
   http.get<HistorySupport>(`/history/supports/${support}`, { params: { limit } }).then((r) => r.data);
 
 export const fetchSurface = (limit = 300) =>
@@ -63,11 +63,14 @@ export const fetchSettings = () => http.get<Settings>('/settings').then((r) => r
 
 export const putSettings = (patch: Partial<Settings>) => http.put<Settings>('/settings', patch).then((r) => r.data);
 
-export const fetchModels = () => http.get<ModelList>('/models').then((r) => r.data);
+export const fetchModels = (algorithm?: string) =>
+  http.get<ModelList>('/models', { params: algorithm ? { algorithm } : undefined }).then((r) => r.data);
 
 export const activateModel = (version: string) => http.post<ModelInfo>(`/models/${version}/activate`).then((r) => r.data);
 
 export const fetchTrainRequests = () => http.get<TrainRequest[]>('/train/requests').then((r) => r.data);
 
-export const requestTrain = (mode: 'finetune' | 'full') =>
-  http.post<{ id: number; status: string }>('/train', { mode }).then((r) => r.data);
+export const requestTrain = (mode: 'finetune' | 'full', algorithm?: string) =>
+  http
+    .post<{ id: number; status: string; algorithm?: string }>('/train', algorithm ? { mode, algorithm } : { mode })
+    .then((r) => r.data);

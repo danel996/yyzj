@@ -1,6 +1,9 @@
 <template>
   <div class="header">
-    <h1>{{ title }} · 矿压预测大屏</h1>
+    <h1>
+      <span class="system-title">液压支架立柱压力智能监测与预测系统</span>
+      <span v-if="title" class="face-title">{{ title }}</span>
+    </h1>
     <div class="status-bar">
       <button
         type="button"
@@ -12,9 +15,9 @@
       >
         {{ connectionText }}
       </button>
-      <span class="srv-chip" title="数据来源：仿真 / 现场">数据源 <b>{{ sourceText }}</b></span>
+      <span class="srv-chip source-chip" title="数据来源：仿真 / 现场">数据源 <b>{{ sourceText }}</b></span>
       <span class="srv-chip" title="当前在线模型版本与最近 30 刀实测误差">
-        模型 <b>{{ store.model?.version ?? '未加载' }}</b>
+        模型 <b>{{ modelText }}</b>
         <template v-if="maeText"> · 实测MAE <b>{{ maeText }}</b></template>
       </span>
       <span
@@ -104,19 +107,22 @@ const maeText = computed(() => {
   return mae === null || mae === undefined ? '' : `${fmt(mae)} / 基线 ${fmt(store.liveMae?.baseline_mae)}`;
 });
 
+/** 模型版本：算法名 + 各自版本（rf_lstm v0008 · pb_hgb v0011） */
+const modelText = computed(() => {
+  const entries = Object.entries(store.algorithms || {});
+  if (entries.length) {
+    return entries.map(([name, status]) => `${name} ${status?.version ?? '未加载'}`).join(' · ');
+  }
+  return store.model?.version ?? '未加载';
+});
+
 function formatAge(hours: number): string {
   if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} 分钟`;
   if (hours < 48) return `${hours.toFixed(1)} 小时`;
   return `${(hours / 24).toFixed(1)} 天`;
 }
 
-/** 模型陈旧度：训练静默停摆时，版本号和预测曲线都可能看起来正常，必须有独立指示 */
-const staleness = computed(() => {
-  const m = store.model;
-  if (!m) return null;
-  const age = m.age_hours ?? null;
-  const behind = m.behind_cuts ?? null;
-  if (age === null && behind === null) return null;
+function describeStaleness(age: number | null, behind: number | null) {
   const level =
     (age !== null && age > 168) || (behind !== null && behind > 150)
       ? 2
@@ -125,14 +131,35 @@ const staleness = computed(() => {
         : 0;
   const ageText = age === null ? '训练时间未知' : `训练 ${formatAge(age)}前`;
   const behindText = behind === null ? '落后刀数未知' : `落后 ${behind} 刀`;
-  const title =
-    `距上次训练：${age === null ? '未知' : formatAge(age)}；落后最新刀：${behind ?? '未知'} 刀。` +
-    '超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。';
   return {
-    text: `${ageText} · ${behindText}`,
     level,
-    className: level === 2 ? 'danger' : level === 1 ? 'warn' : '',
-    title
+    short: `${ageText} · ${behindText}`,
+    title:
+      `距上次训练：${age === null ? '未知' : formatAge(age)}；落后最新刀：${behind ?? '未知'} 刀。` +
+      '超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。'
+  };
+}
+
+/** 模型陈旧度：训练静默停摆时，版本号和预测曲线都可能看起来正常，必须有独立指示。
+ *  双算法时取最陈旧的一条作为顶栏提示，悬停可看各自明细。 */
+const staleness = computed(() => {
+  const entries = Object.entries(store.algorithms || {}).filter(([, status]) => status?.version);
+  if (!entries.length) {
+    const m = store.model;
+    if (!m) return null;
+    const d = describeStaleness(m.age_hours ?? null, m.behind_cuts ?? null);
+    return { text: d.short, level: d.level, className: d.level === 2 ? 'danger' : d.level === 1 ? 'warn' : '', title: d.title };
+  }
+  const items = entries.map(([name, status]) => ({
+    name,
+    ...describeStaleness(status.age_hours ?? null, status.behind_cuts ?? null)
+  }));
+  const worst = items.reduce((a, b) => (b.level > a.level ? b : a), items[0]);
+  return {
+    text: worst.short,
+    level: worst.level,
+    className: worst.level === 2 ? 'danger' : worst.level === 1 ? 'warn' : '',
+    title: items.map((item) => `${item.name}：${item.title}`).join('\n')
   };
 });
 
@@ -154,6 +181,7 @@ const reviewTitle = computed(() =>
   padding: 0 24px;
   flex-shrink: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .header::after {
@@ -168,18 +196,37 @@ const reviewTitle = computed(() =>
 }
 
 .header h1 {
-  font-size: 20px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 16px;
   color: #fff;
-  letter-spacing: 3px;
+  letter-spacing: 0.5px;
   text-shadow: 0 0 12px rgba(79, 195, 247, 0.5);
   margin: 0;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
+
+.header h1 .system-title {
+  flex: 0 0 auto;
+}
+
+.header h1 .face-title {
+  flex-shrink: 0;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #90caf9;
+  text-shadow: none;
+}
+
 
 .status-bar {
   display: flex;
-  gap: 18px;
+  gap: 10px;
   align-items: center;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 /* 实时连接开关：沿用 srv-chip 外观，点击切换 WebSocket 连接 */
@@ -302,5 +349,25 @@ const reviewTitle = computed(() =>
   background: rgba(255, 23, 68, 0.3);
   color: #fff;
   font-weight: bold;
+}
+
+/* 窄屏（浏览器窗口较小时）隐藏次要状态，保证标题和主要操作完整可见 */
+@media (max-width: 1500px) {
+  .header {
+    padding: 0 16px;
+  }
+
+  .header h1 {
+    font-size: 15px;
+  }
+
+  .status-bar {
+    gap: 8px;
+  }
+
+  .source-chip,
+  .stale-chip {
+    display: none;
+  }
 }
 </style>

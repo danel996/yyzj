@@ -1,8 +1,10 @@
 """训练器命令行。
 
-python -m yyzj.trainer bootstrap [--force]   导入 40109 历史数据并训练初始模型
-python -m yyzj.trainer daemon                守护进程：处理手动训练请求，按新增审核通过数据自动更新
-python -m yyzj.trainer once [--mode full]    立即训练一次
+python -m yyzj.trainer bootstrap [--force] [--algorithm rf_lstm|pb_hgb]
+                                        导入历史数据（pb_hgb 会先导入 5 分钟 Excel）并训练初始模型
+python -m yyzj.trainer daemon           守护进程：处理手动训练请求，按新增审核通过数据自动更新
+python -m yyzj.trainer once [--mode full] [--algorithm rf_lstm|pb_hgb]
+                                        立即训练一次
 
 清空运行数据请用 `python run.py reset`（等价于删除整个 var/）。
 """
@@ -14,63 +16,124 @@ import time
 import traceback
 
 from yyzj.config import load_config
+from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.storage.db import APPROVED, Db
 from yyzj.trainer import core
 
 
 HEARTBEAT_SECONDS = 600
+# 同一算法在“等待数据”后至少隔这么久再自动重试，避免每 2 秒重训/刷日志
+WAIT_COOLDOWN_SECONDS = 60
 
 
 def log(msg):
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def run_request(cfg, db, mode, settings, rid=None):
-    db.add_event("train_progress", {"stage": "started", "mode": mode, "message": f"开始{'增量' if mode == 'finetune' else '全量'}训练"})
+def run_request(cfg, db, mode, settings, rid=None, algorithm: str = DEFAULT_MAIN) -> str:
+    """执行一次训练请求，返回 done / waiting / failed（waiting 由 daemon 设置冷却）。"""
+    db.add_event("train_progress", {"stage": "started", "mode": mode, "algorithm": algorithm,
+                                    "message": f"开始{title(algorithm)}{'增量' if mode == 'finetune' else '全量'}训练"})
     if rid:
         db.update_train_request(rid, "running")
     try:
-        r = core.train_once(cfg, db, mode, bool(settings["auto_promote"]), log=log)
-        core.prune_versions(cfg, db, log=log)
+        r = core.train_once(cfg, db, mode, bool(settings["auto_promote"]), algorithm=algorithm, log=log)
+        core.prune_versions(cfg, db, log=log, algorithm=algorithm)
         msg = f"{r['version']} {r['status']}，验证 MAE {r['metrics']['holdout_mae']:.3f}"
         if rid:
             db.update_train_request(rid, "done", msg)
-        db.add_event("train_progress", {"stage": "finished", "mode": mode, "message": msg, "result": r})
+        db.add_event("train_progress", {"stage": "finished", "mode": mode, "algorithm": algorithm,
+                                       "message": msg, "result": r})
+        return "done"
+    except core.WaitingForData as e:
+        # 数据还没到齐：记录等待，不当作训练失败（也保留手动请求的完成状态）
+        log(f"{title(algorithm)} 跳过本轮：{e}")
+        if rid:
+            db.update_train_request(rid, "done", str(e))
+        db.add_event("train_progress", {"stage": "waiting", "mode": mode, "algorithm": algorithm,
+                                       "message": str(e)})
+        return "waiting"
     except Exception as e:  # 训练失败不退出守护进程
         traceback.print_exc()
         if rid:
             db.update_train_request(rid, "failed", str(e))
-        db.add_event("train_progress", {"stage": "failed", "mode": mode, "message": str(e)})
+        db.add_event("train_progress", {"stage": "failed", "mode": mode, "algorithm": algorithm,
+                                       "message": str(e)})
+        return "failed"
+
+
+def bootstrap_enabled(cfg, db, log=log):
+    """启动时为每个启用算法补一次 bootstrap；缺数据的算法只记录并跳过。
+
+    返回 (启动的算法, [(跳过的算法, 原因)])，供守护进程日志与测试复用。
+    """
+    started: list[str] = []
+    skipped: list[tuple[str, str]] = []
+    for alg in enabled_algorithms(cfg):
+        if db.active_version(cfg.face.id, alg) is not None:
+            started.append(alg)
+            continue
+        log(f"{title(alg)} 没有 active 模型，尝试 bootstrap")
+        try:
+            version = core.bootstrap(cfg, db, log=log, algorithm=alg)
+        except Exception as e:      # 一个算法缺数据/训练失败不影响其他算法
+            skipped.append((alg, str(e) or e.__class__.__name__))
+            log(f"跳过 {title(alg)} 自举：{e}")
+            continue
+        if version:
+            started.append(alg)
+        else:
+            skipped.append((alg, "无可用历史数据（请先 p5-import 或导入历史宽表）"))
+            log(f"{title(alg)} 自举未生成模型，跳过")
+    return started, skipped
 
 
 def daemon(cfg, db):
-    log(f"训练器启动，本地库 {cfg.db_path}")
-    if db.active_version(cfg.face.id) is None:
-        core.bootstrap(cfg, db, log=log)
+    log(f"训练器启动，本地库 {cfg.db_path}，启用算法 {', '.join(enabled_algorithms(cfg))}")
+    started, skipped = bootstrap_enabled(cfg, db)
+    log("启动的算法：" + (", ".join(started) or "无")
+        + ("；跳过：" + "；".join(f"{a}（{why}）" for a, why in skipped) if skipped else ""))
     last_heartbeat = 0.0
+    cooldown: dict[str, float] = {}      # 算法 → 等待冷却截止时间
     while True:
         try:
             settings = core.load_settings(cfg, db)
             req = db.next_train_request()
             if req:
-                log(f"处理手动训练请求 #{req['id']}（{req['mode']}）")
-                run_request(cfg, db, req["mode"], settings, req["id"])
+                alg = req.get("algorithm") or DEFAULT_MAIN
+                log(f"处理手动训练请求 #{req['id']}（{alg} / {req['mode']}）")
+                cooldown.pop(alg, None)
+                run_request(cfg, db, req["mode"], settings, req["id"], algorithm=alg)
                 continue
-            mode = core.due_mode(cfg, db, settings)
-            if mode:
-                log(f"新增审核通过数据达到阈值，自动{'增量' if mode == 'finetune' else '全量'}训练")
-                run_request(cfg, db, mode, settings)
+            # 每个启用算法各自判定、各自训练；时间戳间隔由 due_mode 与 train_every_n_cuts 控制
+            fired = False
+            for alg in enabled_algorithms(cfg):
+                if cooldown.get(alg, 0.0) > time.time():
+                    continue
+                mode = core.due_mode(cfg, db, settings, algorithm=alg)
+                if mode:
+                    log(f"{title(alg)} 新增审核通过数据达到阈值，自动{'增量' if mode == 'finetune' else '全量'}训练")
+                    outcome = run_request(cfg, db, mode, settings, algorithm=alg)
+                    if outcome == "waiting":
+                        # 数据没到齐：冷却期内不再自动重试，等新数据或下一次心跳
+                        cooldown[alg] = time.time() + WAIT_COOLDOWN_SECONDS
+                    else:
+                        cooldown.pop(alg, None)
+                    fired = True
+                    break
+            if fired:
                 continue
             now_ts = time.time()
             if now_ts - last_heartbeat >= HEARTBEAT_SECONDS:
-                active = db.active_version(cfg.face.id)
-                if active:
-                    n_new = db.count_status(cfg.face.id, APPROVED, after_cut=active["train_to_cut"])
-                    n_pending = db.count_status(cfg.face.id, "pending")
-                    log(f"心跳：模型 {active['version']} 训练截止 {active['train_to_cut']}，"
-                        f"新增已通过 {n_new} 刀，待审 {n_pending} 刀")
-                else:
-                    log("心跳：没有 active 模型")
+                for alg in enabled_algorithms(cfg):
+                    active = db.active_version(cfg.face.id, alg)
+                    if active:
+                        n_new = db.count_status(cfg.face.id, APPROVED, after_cut=active["train_to_cut"])
+                        log(f"心跳：{title(alg)} {active['version']} 训练截止 {active['train_to_cut']}，"
+                            f"新增已通过 {n_new} 刀")
+                    else:
+                        log(f"心跳：{title(alg)} 没有 active 模型")
+                log(f"心跳：待审 {db.count_status(cfg.face.id, 'pending')} 刀")
                 last_heartbeat = now_ts
         except Exception:
             traceback.print_exc()
@@ -82,22 +145,24 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bootstrap")
     b.add_argument("--force", action="store_true")
+    b.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）或 pb_hgb")
     sub.add_parser("daemon")
     o = sub.add_parser("once")
     o.add_argument("--mode", choices=["finetune", "full"], default="finetune")
+    o.add_argument("--algorithm", default=DEFAULT_MAIN, help="rf_lstm（默认）或 pb_hgb")
     args = ap.parse_args(argv)
 
     cfg = load_config()
     db = Db(cfg.db_path)
     if args.cmd == "bootstrap":
-        core.bootstrap(cfg, db, log=log, force=args.force)
+        core.bootstrap(cfg, db, log=log, force=args.force, algorithm=args.algorithm)
     elif args.cmd == "daemon":
         try:
             daemon(cfg, db)
         except KeyboardInterrupt:
             pass
     elif args.cmd == "once":
-        run_request(cfg, db, args.mode, core.load_settings(cfg, db))
+        run_request(cfg, db, args.mode, core.load_settings(cfg, db), algorithm=args.algorithm)
     return 0
 
 

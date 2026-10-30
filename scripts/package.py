@@ -1,0 +1,93 @@
+# -*- coding: utf-8 -*-
+"""Build development / deployment zip packages (used by package-*.bat).
+
+    python scripts/package.py dev|deploy [--dry-run]
+
+dev    : source package, excludes .pixi/, var/, web/node_modules/, *.pyc
+deploy : field package, keeps .pixi/ (bundled runtime), excludes var/, web/node_modules/
+
+Output: packages/yyzj-{mode}-YYYYMMDD-HHMMSS.zip
+"""
+from __future__ import annotations
+
+import argparse
+import shutil
+import tempfile
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Directories excluded in both modes (root-level or web/node_modules).
+ALWAYS_EXCLUDE = {"var", ".venv", "packages", ".pytest_cache", ".reasonix", ".git"}
+
+
+def _ignore_factory(mode: str):
+    def ignore(dir_path: str, names: list[str]) -> set[str]:
+        base = Path(dir_path)
+        ignored: set[str] = set()
+        for name in names:
+            if name in ALWAYS_EXCLUDE:
+                ignored.add(name)
+            elif name == "node_modules" and base == ROOT / "web":
+                ignored.add(name)
+            elif mode == "dev" and name == ".pixi" and base == ROOT:
+                ignored.add(name)
+            elif mode == "dev" and name.endswith(".pyc"):
+                ignored.add(name)
+        return ignored
+
+    return ignore
+
+
+def _write_zip(source: Path, target: Path) -> None:
+    """Zip the staged tree, keeping empty directories."""
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(source.rglob("*")):
+            arc = path.relative_to(source).as_posix()
+            if path.is_dir():
+                zf.writestr(arc + "/", "")
+            elif path.is_file():
+                zf.write(path, arc)
+
+
+def build(mode: str, dry_run: bool = False) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_dir = ROOT / "packages"
+    out = out_dir / f"yyzj-{mode}-{stamp}.zip"
+
+    if dry_run:
+        ignore = _ignore_factory(mode)
+        names = ignore(str(ROOT), [p.name for p in ROOT.iterdir()])
+        kept = sorted(p.name for p in ROOT.iterdir() if p.name not in names)
+        print(f"mode: {mode}")
+        print(f"output: {out}")
+        print(f"root entries kept ({len(kept)}): {', '.join(kept)}")
+        return out
+
+    stage_root = Path(tempfile.mkdtemp(prefix=f"yyzj-package-{mode}-"))
+    stage = stage_root / "stage"
+    try:
+        print("Staging files...")
+        shutil.copytree(ROOT, stage, ignore=_ignore_factory(mode), symlinks=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        print("Compressing...")
+        _write_zip(stage, out)
+        print(f"Package created: {out} ({out.stat().st_size} bytes)")
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build yyzj dev/deploy package")
+    parser.add_argument("mode", choices=("dev", "deploy"))
+    parser.add_argument("--dry-run", action="store_true", help="print kept root entries, write nothing")
+    args = parser.parse_args(argv)
+    build(args.mode, dry_run=args.dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

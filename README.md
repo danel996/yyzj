@@ -76,8 +76,10 @@
 | 命令                                               | 说明                                                                                        |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `python run.py test`                               | pytest（用临时 `var/` 和小模型，不影响正式数据）                                            |
+| `python run.py p5-import --dir <目录>`             | 导入 5 分钟双通道 Excel（A/B 各若干文件），供 `pb_hgb` 训练与推理                            |
 | `python run.py reset`                              | 清空运行数据：删除整个 `var/`（本地库、模型版本、仿真库），回到首次运行前。对接真实库前执行 |
 | `python run.py trainer once --mode full`           | 立即训练一次，不跑守护进程                                                                  |
+| `python run.py trainer once --algorithm pb_hgb`     | 只训练 `pb_hgb`（`--mode full` 可选）                                                       |
 | `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
 | `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |
 
@@ -323,7 +325,7 @@ package-deploy.bat
 
 - 三个进程只通过本地库 `var/yyzj.db`（SQLite WAL）和模型目录 `var/models/` 交换数据，不互相调用。
 - 采集轮询 IO 很轻，作为 `serve` 的后台任务运行，新数据可直接推给大屏。
-- 训练和推理共用 `yyzj/core`，保证特征口径一致。
+- 训练和推理共用 `rf_lstm/features.py`（rf_lstm）与 `pb_hgb/zhijia_5min.py`（pb_hgb），保证各算法的特征口径一致。
 
 ### 2.2 40109 数据特征
 
@@ -337,6 +339,19 @@ package-deploy.bat
 
 ### 2.3 预测任务与模型
 
+系统里有两个同级、各自独立版本管理的算法，面板可勾选 1 个或同时多个叠加曲线：
+
+| 缩写      | 中文名称                             | 代码位置                                                               |
+| --------- | ------------------------------------ | ---------------------------------------------------------------------- |
+| `rf_lstm` | 随机森林–长短期记忆网络堆叠集成回归模型 | `rf_lstm/models.py`（`Ensemble`）+ `rf_lstm/features.py`                 |
+| `pb_hgb`  | 物理基线+HGB修正模型                 | `pb_hgb/zhijia_*.py` + `yyzj/core/pb_hgb_model.py` + `pb_hgb/models/`    |
+
+算法注册表与统一推理协议见 `yyzj/core/algorithms.py`（`ALGORITHMS` / `DEFAULT_MAIN` / `Predictor`）。
+
+算法是否启用由 `config.toml [algorithm]` 控制（`rf_lstm` / `pb_hgb` 两个开关，默认都 `true`）。禁用的算法不加载模型、不进入大屏勾选列表，`POST /predict` 与 `POST /train` 也会返回“算法未启用”；`GET /models?algorithm=` 仍可查看它的历史版本。改完重启 `serve` / `trainer` 生效。
+
+**rf_lstm**
+
 - **目标**：已知第 t 刀及之前，预测每个支架第 t+1 刀压力（horizon=1）。对外接口、WebSocket 和大屏只承诺一步。
 - **清洗**：`-1`、NaN、低于 5 MPa（移架/未初撑）、高于 60 MPa 视为无效（NaN）；不作训练目标。作为特征时用本支架最近一次有效值填充，最初用支架均值。
 - **审核影响**：审核剔除的支架按无效处理；被驳回的刀整行按无效处理，但保留时间位置，避免特征窗口错位。
@@ -345,8 +360,16 @@ package-deploy.bat
 - **融合**：RF、LSTM、“沿用上一刀”三路预测做线性融合，在内部验证段（训练段最后 15%）上拟合；之后 RF 在全部训练段重训，LSTM 微调 `refit_epochs=2` 轮。**融合结构保持不变**，已知的系数不稳定问题记录在 `TODO.md` 第 1 条。
 - **评估**：MAE、RMSE、相对误差 <10%/<20% 占比，并与“沿用上一刀”基线对比；离线 CDF 图存入版本目录。
 - **版本包**：`var/models/vNNNN/` 包含 `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放参数、特征配置、指标）与 `cdf.png`。
-- **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 172 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m yyzj.core.horizon_eval`（或 `pixi run eval-horizon`）。
-- **与旧研究脚本的区别**：`legacy/yyzj_predict.py` 保留作参考，它使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力；当前实现只使用过去信息，训练/推理共用 `yyzj/core`。
+- **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 172 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m rf_lstm.horizon_eval`（或 `pixi run eval-horizon`）。
+
+**pb_hgb**
+
+- **数据**：严格 5 分钟一格的双通道（A「压力数据」、B「左后压力数据」），存本地库 `p5` 表；历史 Excel 用 `python run.py p5-import --dir pb_hgb/shuju/40109` 一次性导入，增量轮询 `[source5].enabled=false` 默认关闭，现场开通后改 URL/表名/列名即可。算法本身的说明见 `docs/pb_hgb算法说明.md`。
+- **尺度**：面板取「下一刀」，与 rf_lstm 同一时间点：物理基线把 Burgers 时效曲线从 `tt` 外推到 `tt + dwell_min`，HGB 只拟合「下一刀刀内最大压力 − 基线」的残差。原 `zhijia_5min` 的 5 分钟头仍保留在训练模块里（移架预警/区间以后要用），本期不进面板。
+- **特征**：复用 `zhijia_5min._features` 的 35 个特征名与顺序（`params_5min.json`），保证与预训练权重同构；刀边界按 `cuts` 表对齐，并用 5 分钟数据自身的移架检测校验，差异超过 25% 时告警。
+- **区间**：HGB 0.1/0.9 分位 + 验证段保形常数 `Q`；`POST /predict` 与 `/predict/latest` 的 `series[].lo/hi` 返回 80% 区间。
+- **版本包**：`var/models/vNNNN/{hgb_final.joblib, hgb_quantile.joblib, params_hgb.json, meta.json, cdf.png}`，`meta.json` 带 `algorithm: "pb_hgb"`；在目标环境（scikit-learn 1.7.2）重训，不加载 1.6.1 的旧 pickle。**没有已训练版本时 pb_hgb 不产出曲线**（交付包的预训练权重是 5 分钟尺度，只用于读取 Burgers 系数与特征名，不作运行时兜底），先在目标环境跑一次 `trainer bootstrap --algorithm pb_hgb`。
+- **与旧研究脚本的区别**：`legacy/yyzj_predict.py` 保留作参考，它使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力；当前实现只使用过去信息，rf_lstm 的训练/推理共用 `rf_lstm/features.py`。
 
 ### 2.4 数据接入与仿真
 
@@ -356,6 +379,9 @@ package-deploy.bat
 - 仿真器参数从 40109 历史统计拟合，不写死：保留两端偏低形态；整体因子做 AR(1) 平滑 + 周期来压脉冲；相邻支架空间噪声 + 单点时间噪声，校准到单支架滞后 1 刀相关约 0.4；按实测比例注入 `-1`、0–5 MPa、卡死值。
 - `sim.bat --scenario faulty` 会提高异常比例并注入整支架失效、突跳，用于演示审核流程。
 - 仿真器固定写 `var/sim_remote.db`，与 `[source].url` 解耦，不会写到现场库；节奏、场景、种子分别用 `--interval` / `--scenario` / `--seed` 控制。
+- **5 分钟数据（pb_hgb）**：`p5` 表一行一个 `(时刻, 通道)`（A/B），`python run.py p5-import --dir pb_hgb/shuju/40109` 导入监测系统导出的 Excel；`upsert_p5` 按 `(ts, channel)` 幂等覆盖。读取时统一重采样到严格 5 分钟网格，缺行补 NaN（缺格不能压缩时间轴，否则 `zhijia_5min._time_ns` 会拒绝）。
+- 仿真器默认同时写 5 分钟数据（每刀视为 60 分钟停留，等间隔 12 行 A/B，B 通道取 A 的滞后 + 噪声）；`python run.py sim --no-p5` 可关闭，只验证 rf_lstm 时使用。
+- 现场增量轮询由 `yyzj/ingest/p5.py:P5PollingSource` 承担，`[source5].enabled=false` 时不启动；开通只需改 URL / 表名 / 列名。
 
 ### 2.5 数据检查与人工处理
 
@@ -387,8 +413,11 @@ package-deploy.bat
 
 ### 2.6 模型上线（冠军/挑战者）
 
-- **触发**：自上一版本训练截止刀号之后，新增 `train_every_n_cuts`（默认 30）刀审核通过数据 → 增量训练；距上次非 rejected 的全量训练超过 `full_retrain_hours`（24 h）→ 全量训练；也可在大屏或 `POST /train` 手动触发。数据不足或训练异常只记录并继续轮询，守护进程不退出。
-- **训练方式**：`finetune` 在最近 `train_window_cuts` 刀上重训 RF（RF 不支持增量），LSTM 在当前权重上微调 `finetune_epochs` 轮；`full` 全部从头训练并重新拟合融合系数。
+> 两个算法**各自独立**维护冠军/挑战者与清理策略，版本号仍全局递增（`vNNNN`）。门限与状态机完全复用，只是训练函数按算法分派。`/status.algorithms` 分别给出各自的版本与陈旧度。
+
+- **触发**：自上一版本训练截止刀号之后，新增 `train_every_n_cuts`（默认 30）刀审核通过数据 → 增量训练；距上次非 rejected 的全量训练超过 `full_retrain_hours`（24 h）→ 全量训练；也可在大屏或 `POST /train`（可带 `algorithm`）手动触发。数据不足或训练异常只记录并继续轮询，守护进程不退出。
+- **pb_hgb 的数据要求**：验证窗口的 5 分钟数据必须齐全；`p5_last_ts` 未覆盖最新刀、或中间断档导致有效样本不足时，记「等待 5 分钟数据」并跳过本轮，**不每 2 秒重训**（`due_mode` 用 `valid_target_cuts` 判断，失败后守护进程冷却 60 秒）。
+- **训练方式**：`finetune` 在最近 `train_window_cuts` 刀上重训 RF（RF 不支持增量），LSTM 在当前权重上微调 `finetune_epochs` 轮；`full` 全部从头训练并重新拟合融合系数。pb_hgb 的 `finetune` 语义同 RF：全量重训 HGB，复用物理系数与保形 `Q`。
 - **验证**：固定使用最近 `holdout_cuts`（30）刀连续段，训练只用其之前的数据；该窗口必须整段落在当前 active 版本训练截止之后，否则报“等待新数据”。
 - **通过条件**：`challenger_mae <= champion_mae × (1 + promote_tolerance=2%)` **且** `challenger_mae <= persistence_mae × (1 - baseline_margin=3%)`。
 - **状态机**：`rejected`（未通过，只记数据库，不写模型目录）/ `candidate`（第一轮通过，等待第二轮）/ `active`（第二轮仍通过）。`auto_promote=true` 时自动走到 `active`，否则停在 `candidate` 等大屏确认；同一冠军 + 同一训练方式连续 `promote_min_rounds=2` 轮通过才上线，冠军变更或任一轮失败即清零。
@@ -406,19 +435,31 @@ package-deploy.bat
 config.toml                部署配置（见第 4 节）
 datas/                     40109 历史宽表
 TODO.md                    已知问题与待办
+docs/                      方案与术语文档；双算法接入见「双算法预测接入方案.md」
 legacy/yyzj_predict.py     改造前的研究版预测脚本（仅供参考，不参与运行）
 packages/                  打包输出（package-dev.bat / package-deploy.bat 生成）
+rf_lstm/                   算法 1：随机森林–长短期记忆网络堆叠集成回归模型
+  features.py              特征工程（训练与推理共用）
+  models.py                RF + LSTM + 线性融合，训练/微调/推理
+  bundle.py                版本包读写：rf.joblib / lstm.keras / meta.json
+  horizon_eval.py          多步误差增长离线评估（研究用）
+pb_hgb/                    算法 2：物理基线+HGB修正模型
+  zhijia_5min.py           5 分钟头：压力预测、80% 区间、移架预警
+  zhijia_forecast.py       前方压力水平 + 监测系统 Excel 读取
+  models/                  预训练权重与参数（*.joblib 未纳入 git）
+  shuju/                   现场导出的 5 分钟 Excel（未纳入 git；与 models/ 是兄弟目录）
+  __init__.py
 yyzj/
   config.py                读取 config.toml + 全部参数的默认值
   core/
-    data.py                宽表读取、清洗、矩阵化
-    features.py            特征工程（训练与推理共用）
-    models.py              RF + LSTM + 线性融合，训练/微调/推理
+    algorithms.py          算法注册表 + 统一推理协议（Predictor）+ 两个适配器
+    data.py                按刀宽表读取、清洗、矩阵化（两个算法共用）
     quality.py             单刀质检规则
-    bundle.py              模型版本包读写（临时目录 + 原子改名）
-    evaluate.py            MAE/RMSE/覆盖率指标与 CDF 图
-    horizon_eval.py        多步误差增长离线评估
-  storage/db.py            本地库：cuts / model_versions / predictions / settings / train_requests / events
+    evaluate.py            MAE/RMSE/覆盖率指标与 CDF 图（共用）
+    bundle.py              跨算法版本包工具（可用性判断、清理、算法识别）
+    pb_hgb_model.py        pb_hgb 数据集/训练/推理（平台侧适配，依赖本地库）
+    bundle_hgb.py          pb_hgb 版本包读写：hgb_final / hgb_quantile / params_hgb
+  storage/db.py            本地库：cuts / model_versions / predictions / p5 / settings / train_requests / events
   ingest/sources.py        数据源抽象 SqlPollingSource（换库只改 URL 与字段映射）
   ingest/simulator.py      仿真生成器（按 40109 统计特征 + 异常注入）
   trainer/core.py          bootstrap、冠军/挑战者训练迭代、版本清理、清除仿真数据
@@ -429,7 +470,7 @@ yyzj/
   server/__main__.py       CLI：--host / --port / --no-ingest
 web/                        Vite + Vue3 + Element Plus 大屏，构建产物 dist/ 由 serve 托管
   src/store/modules/screen.ts   实时状态中心
-  src/views/dashboard/          顶栏、液压支架实测/预测、围岩压力 3D 颜色映射、数据审核/预警抽屉、模型管理、历史数据抽屉
+  src/views/dashboard/          顶栏、液压支架立柱压力实测/预测、工作面压力分布 3D 颜色映射、数据审核/预警抽屉、模型管理、历史数据抽屉
   legacy/                       改造前单文件大屏（回退对照，现场验收后删除）
 tests/                     pytest：配置、核心算法、端到端流水线
 var/                       运行期数据（不入库）：yyzj.db、sim_remote.db、models/vNNNN/
@@ -478,6 +519,15 @@ var/                       运行期数据（不入库）：yyzj.db、sim_remote
 | `[source] time_col`               | `进刀时间`                    | **必改**               | 进刀时间列名（`YYYY-MM-DD HH:MM:SS`）                                                         |
 | `[source] support_col`            | `{i}#`                        | **必改（若列名不同）** | 支架列模板，`{i}` 从 1 到 `n_supports`                                                        |
 | `[source] tag`                    | `sim`                         | **必改**               | 数据来源标记（`sim` / `remote`），用于区分仿真与现场数据；现场用 `remote`                     |
+| `[source5] enabled`               | `false`                       | 现场开通时改 `true`    | 5 分钟双通道增量轮询开关（pb_hgb）；关闭时只用 `p5-import` 导入的历史数据                      |
+| `[source5] url` / `table_a` / `table_b` | `sqlite:///var/sim_remote_p5.db` / `pressure_5min` / `left_pressure_5min` | **现场开通时必改** | A/B 两张 5 分钟表的连接串与表名 |
+| `[source5] time_col` / `support_col` | `时刻` / `{i}#`            | **现场开通时改**       | 5 分钟表的时刻列与支架列模板                                                                  |
+| `[source5] history_dir`           | `pb_hgb/shuju/40109`          | 换数据目录时改         | `p5-import` 与 `bootstrap --algorithm pb_hgb` 默认读取的 Excel 目录                            |
+| `[algorithm] rf_lstm` / `pb_hgb`   | `true` / `true`               | 停用某算法时改 `false` | 算法启用开关；禁用的算法不加载、不进大屏勾选列表，`/predict` 与 `/train` 返回“算法未启用” |
+| `[hgb] dwell_min`                 | `60.0`                        | 现场停留时间不同时改   | 物理基线外推时长（分钟）                                                                      |
+| `[hgb] jie_m`                     | `0.865`                       | **必须与 `[face].step_m` 一致** | 截深；不一致时启动即报错                                                              |
+| `[hgb] hgb_max_iter`              | `500`                         | 训练调参时改           | HGB 迭代轮数（其余超参默认值见 `[hgb]` 分组）                                                  |
+| `[hgb] pretrained_dir`            | `pb_hgb/models`               | 换交付包位置时改       | 训练时读取 `params_5min.json`（Burgers 系数、特征名）；预训练权重**不再兜底加载**（5 分钟尺度，不能用于下一刀） |
 | `[server] host`                   | `127.0.0.1`                   | 内网共享时改 `0.0.0.0` | 监听地址；非本机时会打印安全提示（无需登录，仅限内网）                                        |
 | `[server] port`                   | `8000`                        | 端口冲突时改           | 大屏与 API 端口                                                                               |
 
@@ -493,9 +543,12 @@ train_every_n_cuts = 15
 | 分组（`yyzj/config.py`） | 关键项                                                                                                                                                                                                                                                                                                                                                                              | 作用 / 相关位置                                                                                                                                                                                    |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `SourceCfg`              | `poll_seconds=2.0`、`batch_limit=50`                                                                                                                                                                                                                                                                                                                                                | 采集轮询间隔与单批上限（`server/app.py` 启动轮询、`ingest/sources.py`）                                                                                                                            |
+| `Source5Cfg`             | `enabled=false`、`url`、`table_a`、`table_b`、`poll_seconds=10`、`batch_limit=500`                                                                                                                                                                                                                                                                                                   | 5 分钟双通道增量轮询（`ingest/p5.py:P5PollingSource`）；关闭时只读本地 `p5` 表                                                                                                                     |
+| `AlgorithmCfg`           | `rf_lstm=true`、`pb_hgb=true`                                                                                                                                                                                                                                                                                                                                                       | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用的算法不加载、不进大屏勾选列表                                                                                                        |
+| `HgbCfg`                 | `dwell_min=60`、`jie_m=0.865`、`start_m=20`、`warn=0.5`、`hgb_max_iter=500`、`hgb_learning_rate=0.1`、`hgb_max_leaf_nodes=63`、`hgb_min_samples_leaf=200`、`hgb_l2=1.0`、`conformal_q=None`、`pretrained_dir="pb_hgb/models"`                                                                                                                                                        | pb_hgb 训练与推理（`core/pb_hgb_model.py`）；`conformal_q` 为空时按验证段自动计算                                                                                                                   |
 | `SimulatorCfg`           | `url`、`interval_seconds=10`、`seed=42`、`scenario="normal"`                                                                                                                                                                                                                                                                                                                        | 仿真器默认值；**`url` 固定为 `var/sim_remote.db`，与 `[source].url` 解耦，仿真器不会写到现场库**。想改节奏/场景用命令行：`python -m yyzj.ingest.simulator --interval 5 --scenario faulty --seed 3` |
 | `ReviewCfg`              | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50`                                                                                                       | 质检阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警。这些项已写入 `config.toml [review]`，可直接在文件里调                                                                |
-| `TrainCfg`               | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、模型结构（`core/models.py`）。`lags` 会随模型包保存，改它需要重训                                                                                         |
+| `TrainCfg`               | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、rf_lstm 模型结构（`rf_lstm/models.py`）。`lags` 会随模型包保存，改它需要重训                                                                 |
 | `ServerCfg`              | `allowed_origins=[]`                                                                                                                                                                                                                                                                                                                                                                | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加                                                                                                                                       |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
@@ -508,8 +561,9 @@ train_every_n_cuts = 15
 | `warn_mpa` / `danger_mpa` | `[alerts]`              | 顶栏「设置」→ 模型管理           |
 | `train_every_n_cuts`      | `[train]`               | 顶栏「设置」→ 模型管理           |
 | `auto_promote`            | `[train]`               | 顶栏「设置」→ 模型管理           |
+| `algorithms`              | `[algorithm]`           | 液压面板（预测模式）勾选算法     |
 
-**已经在大屏修改过的设置以 `settings` 表为准，改 `config.toml` 不会覆盖它们**。只有 `settings` 表中没有该键时，才使用 `config.toml` / 代码默认值；需要恢复默认时，删除对应 `settings` 行或直接在大屏改。
+**已经在大屏修改过的设置以 `settings` 表为准，改 `config.toml` 不会覆盖它们**。只有 `settings` 表中没有该键时，才使用 `config.toml` / 代码默认值；需要恢复默认时，删除对应 `settings` 行或直接在大屏改。`algorithms` 例外：它始终会被 `[algorithm]` 的启用集合过滤，禁用的算法不会因为库里的旧值重新出现在前端。
 
 ---
 
@@ -522,17 +576,17 @@ train_every_n_cuts = 15
 | 区域 | 内容                                                                                                                                           | 数据来源             |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | 顶栏 | 数据源（仿真/现场）、模型版本、近 30 刀实测 MAE（含基线）、模型陈旧度（距上次训练 / 落后刀数）、实时连接开关、历史数据、待处理 N（积压时高亮） | 服务端               |
-| 左上 | 液压支架工作压力实测：172 个支架实测（实线）+ 预警/危险阈值线                                                                                  | WebSocket 推送       |
-| 右上 | 液压支架工作压力预测：下一刀 172 个支架预测（虚线）+ 预警/危险阈值线                                                                           | WebSocket 推送       |
-| 左下 | 工作面围岩压力实测：最近 300 刀 × 172 个支架，x=工作面距离、y=工作面宽度、z=顶板压力，绘制 3D 颜色映射曲面（右侧色标、黑色网格）               | `/api/v1/surface`    |
-| 右下 | 工作面围岩压力预测：同一历史窗口的模型预测值，用同一套 3D 颜色映射显示                                                                         | `/api/v1/surface`    |
-| 右下 | 工作面围岩压力预测：同一历史窗口的模型预测值，用同一套 3D 颜色映射显示                                                                         | `/api/v1/surface`    |
+| 左上 | 液压支架立柱压力实测：各支架实测（实线）+ 预警/危险阈值线，支架数按实际数据长度确定                                                                                  | WebSocket 推送       |
+| 右上 | 液压支架立柱压力预测：下一刀各支架预测（虚线）+ 预警/危险阈值线                                                                           | WebSocket 推送       |
+| 左下 | 工作面压力分布实测：最近 300 刀 × 实际支架数，x=工作面距离、y=工作面宽度、z=顶板压力，绘制 3D 颜色映射曲面（右侧色标、黑色网格）               | `/api/v1/surface`    |
+| 右下 | 工作面压力分布预测：rf_lstm 从当前刀之后连续预测，可在「10 刀 / 20 刀 / 30 刀」窗口间切换；x 轴从当前推进位置接续实测末端，已推进的距离不画预测值                                 | `/api/v1/surface`    |
 | 右侧 | 输出：逐支架列出实测、预测和差值；可切换只看实测/只看预测/两者都看 | WebSocket 推送       |
 | 抽屉 | 数据审核 + 预警信息（原右侧预警面板已合并）；模型管理与阈值设置由顶栏「设置」单独打开 | HTTP API + WebSocket |
 
-- 顶栏模型版本旁显示模型陈旧度：`训练 X 前 · 落后 N 刀`；超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。
+- 顶栏模型版本旁显示模型陈旧度：`训练 X 前 · 落后 N 刀`；超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。双算法时顶栏显示 `rf_lstm v0008 · pb_hgb v0011`，陈旧度取两条中最陈旧的一条，悬停看各自明细。
+- 液压面板（预测模式）可勾选 1 个或同时多个算法：`rf_lstm` 紫色虚线、`pb_hgb` 青色虚线；选择写入 `settings.algorithms`，刷新页面保持，且与右侧输出面板、历史抽屉共享。某算法缺 5 分钟数据时该曲线为空，副标题标注「pb_hgb 缺 5 分钟数据（截止 …）」。
 - 左侧 2×2 面板与右侧输出面板宽度比例为 **4:1**；输出面板逐支架显示“实测 / 预测 / 差值”，并可在实测、预测、全部三种视图之间切换。
-- 顶栏“历史数据”打开历史抽屉：可按刀或按推进距离查看 172 个支架的实测/预测/偏差，也可按支架查看跨刀历史曲线；支持支架号筛选、异常过滤、排序和 CSV 导出。
+- 顶栏“历史数据”打开历史抽屉：可按刀或按推进距离查看当前刀各支架的实测/预测/偏差，下方同步显示当前刀的实测与预测曲线，并用「上一刀 / 下一刀」逐刀浏览；表格每行「查看」按钮会弹出独立对话框显示该支架的跨刀实测曲线，可导出曲线数据，不占用当前刀曲线区域；支持支架号筛选、异常过滤、排序和 CSV 导出。刀列表覆盖到服务端当前最新一刀。
 - 审核列表支持表头全选、多选；可对选中行“批量确认/批量作废”，也可对全部待处理执行“全部确认/全部作废”。单条审核仍支持忽略支架、确认/作废。
 - 列表因新刀推送或重新加载而刷新时，会按刀号保留已勾选行；切换筛选条件或执行批量操作后清空勾选。
 - 审核列表一行是一刀（172 个支架），不是单支架；选中后在详情曲线查看 172 个支架读数。为便于不打开详情也能定位问题，“数据情况”列显示检查文案和命中数量，“已忽略支架”列显示支架号（最多 8 个，悬浮可看全部）。
@@ -541,7 +595,7 @@ train_every_n_cuts = 15
 - 审核“通过”前弹出警告框（确认/取消），确认后才把审核后的数据导入训练集；60 s 无操作自动收起抽屉。
 - 模型管理由顶栏「设置」打开，支持版本列表与指标、上线/回滚、手动增量/全量训练、自动上线开关、告警阈值。
 - 无需登录：审核、改设置、上线模型、触发训练均可直接操作；服务只应部署在内网。
-- 3D 围岩压力是**由支架压力估算的压力场**，不是独立的 3D 实测数据；使用最近 300 刀的实测/预测矩阵，无效读数按邻近有效值补齐，避免曲面空洞。
+- 工作面压力分布（实测）是**由支架压力估算的压力场**，不是独立的 3D 实测数据；使用最近 300 刀的实际支架数矩阵，无效读数按邻近有效值补齐，避免曲面空洞。预测面板绘制 rf_lstm 从当前刀之后连续 N 刀的递推曲面（N 可选 10/20/30），从当前推进位置接续实测，不覆盖已推进距离。
 - 前端开发与组件说明见 [`web/README.md`](web/README.md)。
 
 ### 5.2 HTTP API
@@ -551,23 +605,23 @@ train_every_n_cuts = 15
 | 方法 路径                                        | 说明                                                                                                                                                      |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | `GET /healthz`                                   | 存活检查                                                                                                                                                  |
-| `GET /status`                                    | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、近 30 刀实测 MAE（含基线）、待处理数、`pending_backlog` / `pending_threshold`、数据源 |
-| `POST /predict`                                  | `{supports?, history?:[{values:[172]}...]}`；不传 history 用库中最新数据，固定预测下一刀                                                                  |
-| `GET /predict/latest`                            | 新刀到达时预先算好的下一刀预测                                                                                                                            |
+| `GET /status`                                    | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、`algorithms`（每个算法的版本/陈旧度）、近 30 刀实测 MAE（含基线）、5 分钟数据截止时刻、待处理数、`pending_backlog` / `pending_threshold`、数据源 |
+| `POST /predict?algorithm=rf_lstm\|pb_hgb`        | `{supports?, history?:[{values:[172]}...]}`；不传 history 用库中最新数据，固定预测下一刀。`history` 只支持 `rf_lstm`，`algorithm=pb_hgb` + `history` 返回 400；pb_hgb 额外返回 `lo/hi` |
+| `GET /predict/latest`                            | 新刀到达时预先算好的下一刀预测；`series` 为每个算法的 172 值（pb_hgb 带 `lo/hi`），`missing` 记录未产出曲线的算法及原因，顶层 `values` 取主算法 |
 | `GET /cuts?from_cut=&to_cut=&limit=`             | 历史刀（含审核状态）                                                                                                                                      |
 | `GET /cuts/latest`                               | 最新一刀                                                                                                                                                  |
-| `GET /history/cuts`                              | 历史刀列表（不含 172 个读数；详情复用 `/review/cuts/{cut_no}`）                                                                                           |
-| `GET /history/supports/{support}`                | 单个支架跨刀实测压力序列                                                                                                                                  |
-| `GET /surface?limit=300`                         | 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵（刀号 × 172 支架）                                                                                             |
+| `GET /history/cuts`                              | 历史刀列表（不含各支架读数；默认最多 20000 刀；详情复用 `/review/cuts/{cut_no}`）                                                                                           |
+| `GET /history/supports/{support}`                | 单个支架跨刀实测压力序列（后端兼容保留，大屏已不再使用）                                                                                                  |
+| `GET /surface?limit=300`                         | 工作面压力分布：最近 N 刀实测矩阵（刀号 × 实际支架数）+ `forecast`（rf_lstm 从当前刀之后连续 30 刀预测，前端按 10/20/30 窗口筛选）                                                        |
 | `GET /review/cuts?status=pending`                | 审核列表；`approved` 同时包含已确认与自动放行                                                                                                             |
-| `GET /review/cuts/{cut_no}`                      | 审核详情：本刀/上一刀原始值、问题支架、预测值                                                                                                             |
+| `GET /review/cuts/{cut_no}`                      | 审核详情：本刀/上一刀原始值、问题支架、预测值（`predicted_values` 主算法 + `predicted_algorithms` 按算法字典）                                            |
 | `POST /review/cuts/{cut_no}/approve`             | `{exclude_supports?:[支架号], reason?}`；不传忽略列表则保留数据检查自动忽略结果                                                                           |
 | `POST /review/cuts/{cut_no}/reject`              | `{reason}`                                                                                                                                                |
 | `POST /review/batch-approve`                     | `{cut_nos:[...]}` 或 `{all_pending:true}`                                                                                                                 |
 | `POST /review/batch-reject`                      | `{cut_nos:[...]}` 或 `{all_pending:true, reason?}`；不传 reason 时记为“批量作废”                                                                          |
-| `GET /settings`，`PUT /settings`                 | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`                                                                             |
-| `GET /models`，`POST /models/{version}/activate` | 版本列表；上线/回滚                                                                                                                                       |
-| `GET /train/requests`，`POST /train`             | `{mode: finetune                                                                                                                                          | full}` 手动训练 |
+| `GET /settings`，`PUT /settings`                 | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`、`algorithms`（至少 1 个已注册算法）                                        |
+| `GET /models?algorithm=`，`POST /models/{version}/activate` | 按算法的版本列表；上线/回滚（只归档同一算法的旧 active）                                                                                        |
+| `GET /train/requests`，`POST /train`             | `{mode: finetune\|full, algorithm?: rf_lstm\|pb_hgb}` 手动训练                                                                                            |
 
 ### 5.3 WebSocket `/ws/realtime`
 
@@ -575,13 +629,14 @@ train_every_n_cuts = 15
 
 | type                                | 时机               | data                                                          |
 | ----------------------------------- | ------------------ | ------------------------------------------------------------- |
-| `snapshot`                          | 连接建立           | 最新刀、预测、状态、设置、最近告警                            |
+| `snapshot`                          | 连接建立           | 最新刀、预测（多算法 `series` + `missing`）、状态、`algorithms`、设置、最近告警 |
 | `reading`                           | 每到一刀           | `cut_no, distance_m, cut_time, values[172], status, qc`       |
-| `prediction`                        | 每到一刀           | `model_version, base_cut, target_cut, values[172]`            |
-| `evaluation`                        | 预测对应的实测到达 | `cut_no, mae, baseline_mae, live_mae`                         |
+| `prediction`                        | 每到一刀           | `base_cut, target_cut, target_distance_m, values[172], series[], missing{}, model_version`（顶层取主算法） |
+| `evaluation`                        | 预测对应的实测到达 | `cut_no, algorithm, mae, baseline_mae, live_mae, by_algorithm{算法: {mae, baseline_mae, model_version}}` |
 | `alert`                             | 超阈值/数据异常    | `level(0/1/2), source, msg`                                   |
 | `review_pending` / `review_updated` | 待处理数变化       | `pending_count`，并带 `pending_backlog` / `pending_threshold` |
-| `model_updated`                     | 上线新版本或热加载 | 版本信息                                                      |
+| `model_updated`                     | 上线新版本或热加载 | 主算法版本信息                                                |
+| `algorithms_updated`                | 任一算法版本变化   | `{算法: {title, version, enabled, metrics, age_hours, behind_cuts}}` |
 | `settings_updated`                  | 运行设置变化       | 完整设置                                                      |
 | `train_progress`                    | 训练开始/结束      | `stage, message`                                              |
 | `ping`                              | 每 30 s            | 客户端数                                                      |
@@ -594,9 +649,11 @@ train_every_n_cuts = 15
 
 | 路径                | 内容       | 说明                                                                                                                 |
 | ------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------- |
-| `var/yyzj.db`       | 本地库     | `cuts`（每刀 172 个读数 + 状态 + 质检结果）、`model_versions`、`predictions`、`settings`、`train_requests`、`events` |
-| `var/models/vNNNN/` | 版本包     | `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放、指标）、`cdf.png`                                            |
+| `var/yyzj.db`       | 本地库     | `cuts`（每刀 172 个读数 + 状态 + 质检结果）、`model_versions`（含 `algorithm`）、`predictions`（主键含 `algorithm`）、`p5`（5 分钟双通道）、`settings`、`train_requests`（含 `algorithm`）、`events` |
+| `var/models/vNNNN/` | 版本包     | rf_lstm：`rf.joblib`、`lstm.keras`、`meta.json`、`cdf.png`；pb_hgb：`hgb_final.joblib`、`hgb_quantile.joblib`、`params_hgb.json`、`meta.json`、`cdf.png` |
 | `var/sim_remote.db` | 仿真对方库 | 仅验收期使用；对接现场后 `reset.bat` 一并清除                                                                        |
+
+`model_versions.meta.json` 通过 `algorithm` 区分版本类型（旧版本没有该字段时按 `rf_lstm` 处理，不做迁移脚本）；`predictions` 的主键是 `(face_id, target_cut, algorithm)`，两个算法预测同一刀不会互相覆盖。旧库在首次打开时自动重建 `predictions` 并补齐 `algorithm` 列（历史预测全部归到 `rf_lstm`）。
 
 `cuts.status`：`pending` 待处理 / `approved` 已确认 / `auto_approved` 自动放行 / `rejected` 已作废。
 只有前三种中的通过态参与训练。
@@ -613,7 +670,7 @@ train_every_n_cuts = 15
 - 单次训练约 30 s，推理 3 刀约 0.2 s；训练与预测分离，训练期间预测照常输出。
 - 仿真数据复现了 40109 的均值/标准差、异常比例、单支架滞后 1 刀相关（约 0.39）和约 14 刀的周期来压。
 - 联调覆盖：sim + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
-- 当前测试：`pixi run test` 24 项通过；`npm run build` 与 `npm run typecheck` 通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、仿真统计、HTTP/WS、历史数据接口与 purge-sim。
+- 当前测试：`pixi run test` 48 项通过；`npm run build` 与 `npm run typecheck` 通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、仿真统计、HTTP/WS、历史数据接口与 purge-sim；双算法部分另覆盖算法注册表与版本包、5 分钟导入/网格/缺通道、多算法推送与按算法计分、训练与推理锚点一致、迁移中断恢复、`created_at` 两种格式。
 - 阶段 1–4 已完成；阶段 5“对接现场数据库、按现场环境部署为 Windows 服务”待实施。
 
 > 早期门限为验证 10–20 刀、单轮通过即上线，实测几分钟内连续更替多个版本；因此改为 30 刀触发、30 刀验证、连续两轮通过、至少优于基线 3%。阈值与状态机见 2.6 节。
@@ -623,7 +680,7 @@ train_every_n_cuts = 15
 - **融合系数不稳定**：RF/LSTM/上一刀三路线性融合的系数偶有波动；改进方向（消融实验等）记录在 `TODO.md` 第 1 条，在完成前不要靠放宽 `promote_tolerance` 让新版本通过。
 - **风险升级可能放大噪声**：`escalate_on_regression=true` / `dev_supports>0` 会把模型噪声变成待处理量；若现场审核能力不足或融合稳定性未结论，可临时设 `escalate_on_regression=false`、`dev_supports=0`，仅保留失效支架占比与定期抽检。
 - **多步预测不对外**：只有 horizon=1 有训练目标和验收；h2–h5 仅供离线研究，误差只增不减，不能作为产品承诺。
-- **3D 围岩压力是估算场**：由当前刀支架压力沿工作面长度插值、向两侧煤壁衰减，绘制成 z=压力的 3D 颜色映射曲面，不是独立的 3D 实测数据；现场若有真实 3D 数据源，应替换该估算模型。
+- **工作面压力分布是估算场**：实测曲面由支架压力沿工作面长度插值得到，不是独立的 3D 实测数据；预测曲面用 rf_lstm 从当前刀之后连续递推（默认 30 刀，可切换 10/20 刀），不覆盖已推进距离，且 pb_hgb 只支持下一刀、不参与多步曲面。
 - **无鉴权**：审核、设置、训练、模型上线接口均无登录，服务只能部署在内网。
 - **单 worker**：WebSocket 广播只在单 uvicorn worker 内有效；多机/多 worker 需要 Redis pub/sub。
 - **版本增长**：仿真每 10 s 一刀，按 30 刀触发训练会快速生成多个版本；现场真实数据间隔以小时计，增长会慢得多。旧仿真版本由 `prune_versions` 清理，只保留 `meta.json`。

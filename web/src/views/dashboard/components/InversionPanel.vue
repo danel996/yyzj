@@ -3,6 +3,16 @@
     <template #title>
       {{ titleBase }} - <span class="mode-badge" :class="`mode-${mode}`">{{ modeText }}</span>
     </template>
+    <template #actions>
+      <!-- 预测模式：选择从当前刀之后连续预测多少刀（10/20/30），不是只取第 N 刀 -->
+      <el-segmented
+        v-if="!isActual"
+        v-model="forecastWindow"
+        :options="FORECAST_OPTIONS"
+        size="small"
+        class="window-picker"
+      />
+    </template>
     <template #stats>
       <StatBox :label="statsLabel.max" :value="`${fmt(stats.max, 1)} MPa`" :level="stats.maxLevel" />
       <StatBox :label="statsLabel.avg" :value="`${fmt(stats.avg, 1)} MPa`" />
@@ -24,23 +34,28 @@ import { useECharts } from '@/composables/useECharts';
 import { HYDRAULIC } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
-import type { CutValues, SurfaceCut } from '@/api/types';
+import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
 
 /**
- * 工作面围岩压力 3D 颜色映射图（参照 Origin 的 3d_color_map）。
+ * 工作面压力分布 3D 颜色映射图（参照 Origin 的 3d_color_map）。
  *
- * 坐标：x=工作面距离（最近 N 刀的推进距离）、y=工作面宽度（172 个支架）、z=顶板压力。
- * 实测/预测分别取服务端 /api/v1/surface 返回的 values / predicted，绘制成
- * 连续 surface 曲面；颜色按压力值映射，黑色网格线，右侧色标。
+ * 坐标：x=工作面距离、y=工作面宽度（支架数由数据决定）、z=顶板压力。
+ * 实测取服务端 /api/v1/surface 返回的历史 items.values；预测取 forecast
+ * （rf_lstm 未来 1–30 刀连续递推，覆盖 10/20/30 刀），从当前推进位置接续实测，
+ * 已推进的距离不再可视化预测值。
  */
 const props = defineProps<{ mode: 'actual' | 'prediction' }>();
 
 const FACE_WIDTH = 300;
 const store = useScreenStore();
 const isActual = computed(() => props.mode === 'actual');
-const titleBase = '工作面围岩压力';
+const titleBase = '工作面压力分布';
 const modeText = computed(() => (isActual.value ? '实测' : '预测'));
-const emptyText = computed(() => (isActual.value ? '等待实测曲面…' : '等待预测曲面…'));
+const forecast = computed<SurfaceForecast | null>(() => store.surface?.forecast ?? null);
+const emptyText = computed(() => {
+  if (isActual.value) return '等待实测曲面…';
+  return forecast.value?.reason || '等待预测曲面…';
+});
 const statsLabel = computed(() =>
   isActual.value ? { max: '最大实测压力', avg: '平均实测压力' } : { max: '最大预测压力', avg: '平均预测压力' }
 );
@@ -48,20 +63,46 @@ const statsLabel = computed(() =>
 const chartEl = ref<HTMLDivElement>();
 const chart = useECharts(chartEl);
 
+/** 连续预测窗口：10/20/30 刀，指从当前刀之后连续预测多少刀 */
+const FORECAST_OPTIONS = [
+  { label: '10 刀', value: 10 },
+  { label: '20 刀', value: 20 },
+  { label: '30 刀', value: 30 }
+];
+const forecastWindow = ref(30);
+
 const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
 interface SurfaceRow extends SurfaceCut {
   vals: CutValues;
+  /** 预测模式下为未来第几刀（10/20/30） */
+  horizon?: number;
 }
 
+/** 实测模式取历史刀；预测模式只取 forecast（未来 10/20/30 刀），不画已推进距离的预测值 */
 const rows = computed<SurfaceRow[]>(() => {
-  const items = store.surface?.items ?? [];
-  return items
-    .map((item) => ({ ...item, vals: (isActual.value ? item.values : item.predicted) ?? [] }))
+  if (isActual.value) {
+    return (store.surface?.items ?? [])
+      .map((item) => ({ ...item, vals: item.values ?? [] }))
+      .filter((item) => item.vals.length > 0 && item.vals.some((value) => isValid(value)));
+  }
+  return (forecast.value?.items ?? [])
+    .filter((item) => item.horizon <= forecastWindow.value)
+    .map((item) => ({
+      cut_no: item.cut_no,
+      distance_m: item.distance_m,
+      cut_time: null,
+      values: item.values,
+      predicted: null,
+      vals: item.values ?? [],
+      horizon: item.horizon
+    }))
     .filter((item) => item.vals.length > 0 && item.vals.some((value) => isValid(value)));
 });
 
-const nSupports = computed(() => store.surface?.n_supports || store.nSupports);
+const nSupports = computed(
+  () => store.surface?.n_supports || rows.value[0]?.vals.length || store.nSupports
+);
 
 const model = computed(() => {
   const valid = rows.value.flatMap((row) => row.vals.filter((value): value is number => isValid(value)));
@@ -86,10 +127,15 @@ const stats = computed(() => {
 const hasData = computed(() => rows.value.length > 0 && model.value.max !== null);
 
 const subText = computed(() => {
-  if (!rows.value.length) return `1000m×300m / ${emptyText.value}`;
+  if (!rows.value.length) return `工作面压力分布 / ${emptyText.value}`;
   const first = rows.value[0];
   const last = rows.value[rows.value.length - 1];
-  return `最近 ${rows.value.length} 刀 / ${nSupports.value} 个支架 / ${isActual.value ? '实测' : '模型预测'} / 第 ${first.cut_no}–${last.cut_no} 刀`;
+  if (!isActual.value) {
+    const base = forecast.value?.base_cut;
+    return `连续 ${rows.value.length} 刀 · ${nSupports.value} 支架` +
+      (base ? ` · 基准 #${base}` : '');
+  }
+  return `最近 ${rows.value.length} 刀 / ${nSupports.value} 个支架 / 实测 / 第 ${first.cut_no}–${last.cut_no} 刀`;
 });
 
 /** 同一刀内无效支架用最近有效值补齐，避免曲面出现空洞 */
@@ -105,33 +151,71 @@ function fillValue(values: CutValues, index: number): number {
   return 0;
 }
 
-/** ECharts surface 需要规则网格：dataShape=[刀数, 支架数]，数据按刀号外层、支架内层排列 */
-function surfaceData(): { data: [number, number, number][]; shape: [number, number]; xMax: number } {
+/** ECharts surface 需要规则网格：dataShape=[刀数, 支架数]，数据按刀号外层、支架内层排列。
+ *  实测与预测使用同一坐标原点（最近 300 刀窗口的起点），预测轴从当前推进位置
+ *  延伸到最后一个预测刀（第 10/20/30 刀），与实测轴的右端衔接。 */
+function surfaceData(): {
+  data: [number, number, number][];
+  shape: [number, number];
+  xMin: number;
+  xMax: number;
+  origin: number;
+} {
   const data: [number, number, number][] = [];
   const list = rows.value;
   const n = nSupports.value;
-  const firstX = list[0]?.distance_m ?? list[0]?.cut_no ?? 0;
+  // 统一以实测窗口第一刀为原点，预测轴才能与实测轴落在同一条工作面距离坐标上
+  const origin = store.surface?.items?.[0]?.distance_m
+    ?? store.surface?.items?.[0]?.cut_no
+    ?? list[0]?.distance_m
+    ?? list[0]?.cut_no
+    ?? 0;
   let xMax = 1;
   list.forEach((row) => {
-    const x = Math.max(0, (row.distance_m ?? row.cut_no) - firstX);
+    const x = Math.max(0, (row.distance_m ?? row.cut_no) - origin);
     xMax = Math.max(xMax, x);
     for (let i = 0; i < n; i += 1) {
       const y = ((i + 0.5) / n) * FACE_WIDTH;
       data.push([x, y, fillValue(row.vals, i)]);
     }
   });
-  return { data, shape: [list.length, n], xMax: Math.max(50, xMax) };
+  if (isActual.value) {
+    // 实测保留至少 50 m 视角
+    return { data, shape: [list.length, n], xMin: 0, xMax: Math.max(50, xMax), origin };
+  }
+  // 预测轴左端 = 当前最新一刀（基准刀）所在距离，右端 = 最后一个预测刀；
+  // 随推进距离和预测刀数动态变化，不写死 300。
+  const baseDistance = forecast.value?.base_distance_m ?? list[0]?.distance_m ?? 0;
+  const xMin = Math.max(0, baseDistance - origin);
+  return { data, shape: [list.length, n], xMin, xMax: Math.max(xMin + 1, xMax), origin };
+}
+
+/** 工作推进距离刻度：整数保持整数，带小数时固定保留 3 位（数据精度为 0.001 m）。
+ *  先按 6 位消除浮点误差，避免整数刻度被误判成小数而显示成 100.000。 */
+function formatDistanceTick(value: number): string {
+  if (!Number.isFinite(value)) return String(value);
+  const rounded = Number(value.toFixed(6));
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(3);
 }
 
 function buildOption() {
-  const { data, shape, xMax } = surfaceData();
+  const { data, shape, xMin, xMax, origin } = surfaceData();
   const maxZ = Math.max(60, Math.ceil((model.value.max ?? 60) / 5) * 5);
   return {
     backgroundColor: 'transparent',
     tooltip: {
       formatter: (params: any) => {
         const [x, y, z] = params.value as [number, number, number];
-        return `${params.seriesName}<br>工作面距离：${x.toFixed(0)} m<br>宽度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
+        const row = rows.value.find(
+          (item) => Math.abs(Math.max(0, (item.distance_m ?? item.cut_no) - origin) - x) < 0.01
+        );
+        const cutLabel = row?.horizon
+          ? `未来第 ${row.horizon} 刀（第 ${row.cut_no} 刀）`
+          : row
+            ? `第 ${row.cut_no} 刀`
+            : '';
+        return `${params.seriesName}${cutLabel ? `<br>${cutLabel}` : ''}<br>` +
+          `工作面距离：${x.toFixed(1)} m<br>宽度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
       }
     },
     visualMap: {
@@ -153,11 +237,11 @@ function buildOption() {
     xAxis3D: {
       type: 'value',
       name: '工作面距离(m)',
-      min: 0,
+      min: xMin,
       max: xMax,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: { color: '#90caf9', fontSize: 8 }
+      axisLabel: { color: '#90caf9', fontSize: 8, formatter: formatDistanceTick }
     },
     yAxis3D: {
       type: 'value',
@@ -203,7 +287,7 @@ function buildOption() {
     },
     series: [
       {
-        name: isActual.value ? '实测压力' : '预测压力',
+        name: isActual.value ? '实测压力' : 'RF–LSTM 未来预测',
         type: 'surface',
         coordinateSystem: 'cartesian3D',
         data,
@@ -230,7 +314,7 @@ function render() {
 }
 
 watch(
-  () => [store.surface, store.warnMpa, store.dangerMpa],
+  () => [store.surface, store.warnMpa, store.dangerMpa, forecastWindow.value],
   () => render()
 );
 
@@ -247,5 +331,15 @@ onMounted(() => render());
 
 .chart-wrap .module-chart {
   width: 100%;
+}
+
+.window-picker {
+  flex-shrink: 0;
+  margin-left: 6px;
+}
+
+.window-picker :deep(.el-segmented__item) {
+  padding: 0 7px;
+  font-size: 11px;
 }
 </style>

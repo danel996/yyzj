@@ -10,6 +10,8 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
+rem Run Python in the foreground of THIS console so Ctrl+C reaches it and stops
+rem the simulator. "start /b" would detach it into a new process group instead.
 "%PY%" run.py sim %*
 echo.
 echo Simulator stopped.

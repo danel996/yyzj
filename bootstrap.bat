@@ -10,5 +10,6 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
+rem Foreground run: Ctrl+C reaches Python and stops it, output stays in order.
 "%PY%" run.py bootstrap %*
 if errorlevel 1 pause

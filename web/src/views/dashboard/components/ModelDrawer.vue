@@ -193,8 +193,10 @@ async function handleSaveSettings() {
 }
 
 async function handleTrain(mode: TrainMode) {
+  // 只提交当前启用的算法（config.toml [algorithm] 决定可选集合）
+  const algorithm = store.selectedAlgorithms[0] ?? store.algorithmOptions[0];
   await act(async () => {
-    await requestTrain(mode);
+    await requestTrain(mode, algorithm);
     await loadModels();
   }, '训练请求已提交（需运行训练器 pixi run trainer）');
 }

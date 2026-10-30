@@ -96,3 +96,26 @@ export const HYDRAULIC = {
   minValid: 5,
   maxValid: 60
 };
+
+/** 算法显示名（与 docs/双算法预测接入方案.md §1.1 一致） */
+export const ALGORITHM_TEXT: Record<string, string> = {
+  rf_lstm: '随机森林–长短期记忆网络堆叠集成回归模型',
+  pb_hgb: '物理基线+HGB修正模型'
+};
+
+/** 表格列头等空间有限处使用的短名 */
+export const ALGORITHM_SHORT: Record<string, string> = {
+  rf_lstm: 'RF–LSTM',
+  pb_hgb: '物理+HGB'
+};
+
+/** 多算法曲线的固定色序：rf_lstm 亮紫、pb_hgb 亮青，深色背景下对比更清晰 */
+export const ALGORITHM_COLORS = ['#e040fb', '#26c6da', '#ffd54f', '#a5d6a7'];
+
+export function algorithmColor(name: string, index = 0): string {
+  const fixed: Record<string, string> = { rf_lstm: ALGORITHM_COLORS[0], pb_hgb: ALGORITHM_COLORS[1] };
+  return fixed[name] ?? ALGORITHM_COLORS[index % ALGORITHM_COLORS.length];
+}
+
+export const algorithmText = (name: string) => ALGORITHM_TEXT[name] ?? name;
+export const algorithmShort = (name: string) => ALGORITHM_SHORT[name] ?? name;

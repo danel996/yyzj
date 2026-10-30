@@ -28,6 +28,7 @@ const panelStyle = computed(() => (props.flex ? { flex: String(props.flex) } : u
 
 <style scoped>
 .module-name {
+  flex: 0 0 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

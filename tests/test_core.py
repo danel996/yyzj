@@ -1,7 +1,8 @@
 import numpy as np
 
-from yyzj.core import data, features as fe
+from yyzj.core import data
 from yyzj.core.quality import check_cut
+from rf_lstm import features as fe
 
 
 def _toy(T=60, S=12, seed=0):

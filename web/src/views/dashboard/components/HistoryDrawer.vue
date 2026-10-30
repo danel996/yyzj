@@ -13,7 +13,7 @@
       <div class="history-head">
         <div class="history-title">
           历史数据
-          <span>按刀号 / 按支架 / 按推进距离</span>
+          <span>按刀号 / 按推进距离</span>
         </div>
         <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
       </div>
@@ -60,8 +60,8 @@
         {{ cutStatusText(detail.status) }} · 本刀 {{ detail.values.length }} 个支架
       </div>
 
-      <!-- 按刀 / 按推进距离：172 个支架的实测/预测/偏差 -->
-      <div v-show="tab === 'cut' || tab === 'distance'" class="history-body">
+      <!-- 按刀 / 按推进距离：当前刀各支架的实测/预测/偏差，以及逐刀实测预测曲线 -->
+      <div class="history-body">
         <div class="history-toolbar">
           <el-input v-model="supportQuery" placeholder="筛选支架号，如 12 或 1-20" style="width: 220px" clearable />
           <el-select v-model="sortKey" style="width: 150px">
@@ -70,18 +70,30 @@
             <el-option label="按偏差绝对值降序" value="diff" />
           </el-select>
           <el-checkbox v-model="onlyAbnormal">只看异常 / 已忽略</el-checkbox>
-          <span class="history-count">{{ supportRows.length }} / {{ store.nSupports }} 个支架</span>
+          <span class="history-count">{{ supportRows.length }} / {{ supportCount }} 个支架</span>
         </div>
         <el-table :data="supportRows" height="100%" size="small" class="support-table" empty-text="暂无历史数据：请确认服务端已启动，或点击“刷新”重试">
           <el-table-column prop="support" label="支架" width="70" />
           <el-table-column label="实测压力" min-width="120">
             <template #default="{ row }">{{ fmt(row.actual, 1) }} MPa</template>
           </el-table-column>
-          <el-table-column label="预测压力" min-width="120">
-            <template #default="{ row }">{{ fmt(row.predicted, 1) }} MPa</template>
+          <el-table-column
+            v-for="column in predictionAlgorithms"
+            :key="`p-${column.algorithm}`"
+            :label="predictedLabel(column.algorithm)"
+            min-width="120"
+          >
+            <template #default="{ row }">{{ fmt(row.predicted[column.algorithm], 1) }} MPa</template>
           </el-table-column>
-          <el-table-column label="偏差" min-width="110">
-            <template #default="{ row }">{{ row.diff === null ? '—' : `${row.diff > 0 ? '+' : ''}${fmt(row.diff, 2)} MPa` }}</template>
+          <el-table-column
+            v-for="column in predictionAlgorithms"
+            :key="`d-${column.algorithm}`"
+            :label="diffLabel(column.algorithm)"
+            min-width="110"
+          >
+            <template #default="{ row }">
+              {{ row.diff[column.algorithm] === null ? '—' : `${row.diff[column.algorithm] > 0 ? '+' : ''}${fmt(row.diff[column.algorithm], 2)} MPa` }}
+            </template>
           </el-table-column>
           <el-table-column label="状态" min-width="100">
             <template #default="{ row }">
@@ -90,41 +102,40 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" min-width="100">
+          <el-table-column label="历史数据" width="100" fixed="right">
             <template #default="{ row }">
-              <el-button link type="primary" @click="viewSupportTrend(row.support)">看历史</el-button>
+              <el-button link type="primary" @click="openSupportHistory(row.support)">查看</el-button>
             </template>
           </el-table-column>
         </el-table>
-      </div>
 
-      <!-- 按支架：单支架跨刀历史曲线 -->
-      <div v-show="tab === 'support'" class="history-body">
-        <div class="history-toolbar">
-          <span>支架</span>
-          <el-select v-model="supportNo" filterable style="width: 140px" @change="loadSupportTrend">
-            <el-option v-for="n in supportOptions" :key="n" :label="`#${n}`" :value="n" />
-          </el-select>
-          <span>显示刀号</span>
-          <el-slider
-            v-model="cutRange"
-            range
-            :min="minCut"
-            :max="Math.max(minCut + 1, maxCut)"
-            :disabled="trend.length < 2"
-            style="width: 320px"
-            @change="drawTrend"
-          />
-          <span class="history-count">{{ filteredTrend.length }} 刀</span>
-          <el-button size="small" :disabled="!trend.length" @click="exportSupportCsv">导出支架 CSV</el-button>
+        <!-- 按刀数逐刀浏览：当前刀各支架的实测值与各算法预测曲线 -->
+        <div class="cut-chart-head">
+          <span>第 {{ detail?.cut_no ?? '-' }} 刀 · 实测与预测曲线</span>
+          <el-button size="small" :disabled="!cutNo" @click="stepCut(1)">上一刀</el-button>
+          <el-button size="small" :disabled="!cutNo" @click="stepCut(-1)">下一刀</el-button>
+          <el-checkbox v-model="showPrediction">显示预测曲线</el-checkbox>
         </div>
-        <div ref="trendEl" class="trend-chart"></div>
-        <div class="history-meta">
-          支架 #{{ supportNo }} · 历史实测压力曲线；黄色/红色虚线为当前预警/危险阈值。
-        </div>
+        <div ref="cutChartEl" class="cut-chart"></div>
       </div>
     </div>
   </el-drawer>
+
+  <!-- 单支架跨刀实测历史：独立弹窗，不占用当前刀曲线区域 -->
+  <el-dialog
+    v-model="supportDialog"
+    class="screen-dialog support-history-dialog"
+    :title="`支架 #${supportNo ?? '-'} 实测历史${supportTrend.length ? `（${supportTrend.length} 刀）` : ''}`"
+    width="900px"
+    append-to-body
+    @opened="drawSupportTrend"
+  >
+    <div ref="supportChartEl" class="support-history-chart"></div>
+    <template #footer>
+      <el-button size="small" :disabled="!supportTrend.length" @click="exportSupportCsv">导出曲线数据</el-button>
+      <el-button size="small" @click="supportDialog = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -132,19 +143,18 @@ import { ElMessage } from 'element-plus';
 import { fetchCuts, fetchHistoryCuts, fetchHistorySupport, fetchReviewDetail } from '@/api';
 import type { CutDetail, CutSummary, HistorySupportPoint } from '@/api/types';
 import { useECharts } from '@/composables/useECharts';
-import { CUT_STATUS_TEXT, REVIEW_TAG } from '@/constants/screen';
+import { CUT_STATUS_TEXT, REVIEW_TAG, HYDRAULIC, algorithmColor, algorithmShort } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
-import { fmt } from '@/utils/format';
+import { fmt, isValidPressure } from '@/utils/format';
 
 const store = useScreenStore();
 const TAB_OPTIONS = [
   { label: '按刀查看', value: 'cut' },
-  { label: '按支架查看', value: 'support' },
   { label: '按推进距离查看', value: 'distance' }
 ];
 
 const visible = ref(false);
-const tab = ref<'cut' | 'support' | 'distance'>('cut');
+const tab = ref<'cut' | 'distance'>('cut');
 const loading = ref(false);
 const cuts = ref<CutSummary[]>([]);
 const cutNo = ref<number | null>(null);
@@ -152,13 +162,21 @@ const detail = ref<CutDetail | null>(null);
 const supportQuery = ref('');
 const sortKey = ref<'support' | 'actual' | 'diff'>('support');
 const onlyAbnormal = ref(false);
-const supportNo = ref(1);
-const trend = ref<HistorySupportPoint[]>([]);
-const cutRange = ref<[number, number]>([0, 0]);
-const trendEl = ref<HTMLDivElement>();
-const chart = useECharts(trendEl);
+const showPrediction = ref(true);
+/** 单支架跨刀实测历史：独立弹窗，不占用下方当前刀曲线区域 */
+const supportDialog = ref(false);
+const supportNo = ref<number | null>(null);
+const supportTrend = ref<HistorySupportPoint[]>([]);
+const supportChartEl = ref<HTMLDivElement>();
+const supportChart = useECharts(supportChartEl);
+const cutChartEl = ref<HTMLDivElement>();
+const cutChart = useECharts(cutChartEl);
+const isValid = (value: number | null | undefined) =>
+  isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
-const supportOptions = computed(() => Array.from({ length: store.nSupports }, (_, index) => index + 1));
+/** 当前刀实际支架数（以数据长度为准，不写死 172） */
+const supportCount = computed(() => detail.value?.values.length ?? store.nSupports);
+
 /** 按推进距离查看：从浅到深列出所有刀，value 仍是刀号 */
 const distanceOptions = computed(() =>
   [...cuts.value].sort((a, b) => (a.distance_m ?? 0) - (b.distance_m ?? 0) || a.cut_no - b.cut_no)
@@ -175,12 +193,19 @@ const supportRows = computed(() => {
   const range = parseSupportQuery(query);
   const rows = cut.values.map((value, index) => {
     const support = index + 1;
-    const predicted = cut.predicted_values?.[index] ?? null;
-    const diff = value !== null && predicted !== null && Number.isFinite(value) && Number.isFinite(predicted)
-      ? value - predicted
-      : null;
+    const predicted: Record<string, number | null> = {};
+    const diff: Record<string, number | null> = {};
+    for (const algorithm of predictionAlgorithms.value) {
+      const value2 = algorithm.values[index] ?? null;
+      predicted[algorithm.algorithm] = value2;
+      diff[algorithm.algorithm] = value !== null && value2 !== null
+        && Number.isFinite(value) && Number.isFinite(value2)
+        ? value - value2
+        : null;
+    }
+    const primary = predictionAlgorithms.value[0]?.algorithm;
     const status = excluded.has(support) ? '已忽略' : bad.has(support) ? '异常' : '正常';
-    return { support, actual: value, predicted, diff, status };
+    return { support, actual: value, predicted, diff, primaryDiff: primary ? diff[primary] : null, status };
   });
   const filtered = rows.filter((row) => {
     if (query && !range.has(row.support) && !String(row.support).includes(query)) return false;
@@ -188,16 +213,32 @@ const supportRows = computed(() => {
   });
   return filtered.sort((a, b) => {
     if (sortKey.value === 'actual') return (b.actual ?? -1) - (a.actual ?? -1);
-    if (sortKey.value === 'diff') return Math.abs(b.diff ?? -1) - Math.abs(a.diff ?? -1);
+    if (sortKey.value === 'diff') return Math.abs(b.primaryDiff ?? -1) - Math.abs(a.primaryDiff ?? -1);
     return a.support - b.support;
   });
 });
 
-const minCut = computed(() => (trend.value.length ? trend.value[0].cut_no : 0));
-const maxCut = computed(() => (trend.value.length ? trend.value[trend.value.length - 1].cut_no : 1));
-const filteredTrend = computed(() =>
-  trend.value.filter((point) => point.cut_no >= cutRange.value[0] && point.cut_no <= cutRange.value[1])
-);
+/** 历史抽屉的预测列跟随全局算法选择；旧服务端只有 predicted_values 时按主算法展示 */
+const predictionAlgorithms = computed<{ algorithm: string; values: (number | null)[] }[]>(() => {
+  const cut = detail.value;
+  if (!cut) return [];
+  const map = cut.predicted_algorithms ?? {};
+  const names = Object.keys(map);
+  if (!names.length) {
+    return cut.predicted_values ? [{ algorithm: 'rf_lstm', values: cut.predicted_values }] : [];
+  }
+  const picked = store.selectedAlgorithms.filter((name) => names.includes(name));
+  if (picked.length) return picked.map((name) => ({ algorithm: name, values: map[name] ?? [] }));
+  // 用户明确选择但这一刀没有对应算法的预测时不展示别的算法（与面板口径一致）
+  if (store.selectedAlgorithms.length) return [];
+  return names.slice(0, 1).map((name) => ({ algorithm: name, values: map[name] ?? [] }));
+});
+
+const multipleAlgorithms = computed(() => predictionAlgorithms.value.length > 1);
+const predictedLabel = (algorithm: string) =>
+  multipleAlgorithms.value ? `预测 ${algorithmShort(algorithm)}` : '预测压力';
+const diffLabel = (algorithm: string) =>
+  multipleAlgorithms.value ? `偏差 ${algorithmShort(algorithm)}` : '偏差';
 
 /** 支持 “12” 和 “1-20” 两种输入 */
 function parseSupportQuery(text: string): Set<number> {
@@ -205,7 +246,7 @@ function parseSupportQuery(text: string): Set<number> {
   const match = text.match(/^(\d+)\s*-\s*(\d+)$/);
   if (match) {
     const from = Math.max(1, Number(match[1]));
-    const to = Math.min(store.nSupports, Number(match[2]));
+    const to = Math.min(supportCount.value, Number(match[2]));
     for (let n = from; n <= to; n += 1) out.add(n);
   }
   return out;
@@ -218,7 +259,7 @@ async function loadAll() {
       cuts.value = await fetchHistoryCuts();
     } catch {
       // 旧服务端尚未包含 /history/cuts：退回 /cuts（返回体带 values，但对选择列表无影响）
-      cuts.value = await fetchCuts(2000);
+      cuts.value = await fetchCuts(20000);
     }
     if (!cuts.value.length) {
       cutNo.value = null;
@@ -242,72 +283,162 @@ async function loadCut(value: number | null | undefined = cutNo.value) {
   try {
     detail.value = await fetchReviewDetail(value);
     cutNo.value = value;
+    await nextTick();
+    cutChart.resize();
+    drawCutChart();
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '本刀详情加载失败');
   }
 }
 
-/** delta=1 查看更早一刀，delta=-1 查看更新一刀；cuts 为最新在前 */
-function stepCut(delta: number) {
+/** delta=1 查看更早一刀，delta=-1 查看更新一刀；cuts 为最新在前。
+ *  向后浏览已到列表末尾时重新拉取，确保能追到服务端当前最新的一刀。 */
+async function stepCut(delta: number) {
   const index = cuts.value.findIndex((cut) => cut.cut_no === cutNo.value);
   const next = cuts.value[index + delta];
-  if (next) void loadCut(next.cut_no);
-}
-
-async function loadSupportTrend() {
-  try {
-    const result = await fetchHistorySupport(supportNo.value);
-    trend.value = result.items;
-    if (trend.value.length) {
-      cutRange.value = [trend.value[0].cut_no, trend.value[trend.value.length - 1].cut_no];
-    }
-    tab.value = 'support';
-    await nextTick();
-    chart.resize();
-    drawTrend();
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '支架历史加载失败');
-  }
-}
-
-function viewSupportTrend(support: number) {
-  supportNo.value = support;
-  void loadSupportTrend();
-}
-
-function drawTrend() {
-  if (!trend.value.length) {
-    chart.clear();
+  if (next) {
+    await loadCut(next.cut_no);
     return;
   }
-  const points = filteredTrend.value;
-  chart.setOption(
+  if (delta < 0) {
+    const before = cuts.value[0]?.cut_no ?? 0;
+    await loadAll();
+    if ((cuts.value[0]?.cut_no ?? 0) > before) await loadCut(cuts.value[0].cut_no);
+  }
+}
+
+/** 当前刀 172 架实测 + 各算法预测曲线；随「上一刀 / 下一刀」逐刀刷新 */
+function drawCutChart() {
+  const cut = detail.value;
+  if (!cut?.values?.length) {
+    cutChart.clear();
+    return;
+  }
+  const values = cut.values;
+  const count = values.length;
+  const valid = values.filter((value): value is number => isValid(value));
+  const yMax = Math.max(60, Math.ceil((Math.max(0, ...valid) || 60) / 5) * 5);
+  const series: any[] = [
+    {
+      name: '实测',
+      type: 'line',
+      symbol: 'none',
+      connectNulls: false,
+      data: values.map((value) => (isValid(value) ? value : null)),
+      lineStyle: { width: 1.8, color: '#4fc3f7' },
+      areaStyle: { color: 'rgba(79,195,247,0.12)' },
+      markLine: {
+        silent: true,
+        symbol: 'none',
+        label: { fontSize: 9 },
+        data: [
+          { yAxis: store.warnMpa, lineStyle: { color: '#ff9100', type: 'dashed' }, label: { color: '#ff9100', position: 'insideEndBottom', padding: [1, 3], formatter: `预警 ${store.warnMpa}` } },
+          { yAxis: store.dangerMpa, lineStyle: { color: '#ff1744', type: 'dashed' }, label: { color: '#ff1744', position: 'insideEndTop', padding: [1, 3], formatter: `危险 ${store.dangerMpa}` } }
+        ]
+      }
+    }
+  ];
+  if (showPrediction.value) {
+    predictionAlgorithms.value.forEach((algorithm, index) => {
+      series.push({
+        name: `预测 ${algorithmShort(algorithm.algorithm)}`,
+        type: 'line',
+        symbol: 'none',
+        connectNulls: false,
+        data: Array.from({ length: count }, (_, i) => {
+          const value = algorithm.values[i];
+          return isValid(value) ? value : null;
+        }),
+        lineStyle: { width: 1.6, color: algorithmColor(algorithm.algorithm, index), type: index === 0 ? [10, 4] : [3, 3] }
+      });
+    });
+  }
+  cutChart.setOption(
     {
       backgroundColor: 'transparent',
-      grid: { left: 50, right: 20, top: 30, bottom: 34 },
+      grid: { left: 44, right: 16, top: 28, bottom: 28 },
+      legend: { top: 0, right: 8, itemWidth: 18, itemHeight: 8, textStyle: { color: '#b0bec5', fontSize: 10 } },
       tooltip: {
         trigger: 'axis',
-        formatter: (params: any[]) => {
-          const item = params[0];
-          const raw = item?.data as [number, number] | undefined;
-          if (!raw) return '';
-          return `第 ${raw[0]} 刀<br>支架 #${supportNo.value}: <b>${raw[1].toFixed(1)} MPa</b>`;
+        axisPointer: { type: 'line', lineStyle: { color: '#4fc3f7', type: 'dashed' } },
+        formatter: (params: any | any[]) => {
+          const items = Array.isArray(params) ? params : [params];
+          if (!items.length) return '';
+          const rows = items.map((item) => {
+            const text = item?.value === null || item?.value === undefined ? '无效' : `${Number(item.value).toFixed(1)} MPa`;
+            return `${item?.marker ?? ''}${item?.seriesName ?? ''}: <b>${text}</b>`;
+          });
+          return `第 ${cut.cut_no} 刀<br>支架 ${items[0]?.axisValue ?? ''}<br>${rows.join('<br>')}`;
         }
       },
       xAxis: {
-        type: 'value',
-        name: '刀号',
-        min: cutRange.value[0],
-        max: cutRange.value[1],
+        type: 'category',
+        name: '支架号',
+        data: Array.from({ length: count }, (_, index) => `#${index + 1}`),
         nameTextStyle: { color: '#90caf9', fontSize: 9 },
-        axisLabel: { color: '#90caf9', fontSize: 9 },
+        axisLabel: {
+          color: '#90caf9',
+          fontSize: 9,
+          interval: (index: number) => index % 10 === 0 || index === count - 1,
+          formatter: (value: string) => value.replace('#', '')
+        },
         axisLine: { lineStyle: { color: '#3a6ea5' } }
       },
       yAxis: {
         type: 'value',
         name: 'MPa',
         min: 0,
-        max: Math.max(60, Math.ceil((Math.max(...trend.value.map((point) => point.value ?? 0)) || 60) / 5) * 5),
+        max: yMax,
+        nameTextStyle: { color: '#90caf9', fontSize: 9 },
+        axisLabel: { color: '#90caf9', fontSize: 9 },
+        axisLine: { show: true, lineStyle: { color: '#3a6ea5', width: 1 } },
+        splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } }
+      },
+      series
+    },
+    true
+  );
+}
+
+/** 单支架跨刀实测历史曲线：x=刀号，y=MPa，保留当前预警/危险阈值（弹窗内独立图表） */
+function drawSupportTrend() {
+  const points = supportTrend.value;
+  if (!points.length) {
+    supportChart.clear();
+    return;
+  }
+  const valid = points.map((point) => point.value).filter((value): value is number => isValid(value));
+  const yMax = Math.max(60, Math.ceil((Math.max(0, ...valid) || 60) / 5) * 5);
+  supportChart.setOption(
+    {
+      backgroundColor: 'transparent',
+      grid: { left: 44, right: 16, top: 28, bottom: 30 },
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'line', lineStyle: { color: '#4fc3f7', type: 'dashed' } },
+        formatter: (params: any[]) => {
+          const item = params[0];
+          const point = points[item?.dataIndex ?? -1];
+          if (!point) return '';
+          return `第 ${point.cut_no} 刀<br>${point.cut_time || '时间未知'}<br>` +
+            `推进 ${fmt(point.distance_m, 3)} m<br>实测: <b>${fmt(point.value, 1)} MPa</b>`;
+        }
+      },
+      xAxis: {
+        type: 'value',
+        name: '刀号',
+        min: points[0].cut_no,
+        max: points[points.length - 1].cut_no,
+        nameTextStyle: { color: '#90caf9', fontSize: 9 },
+        axisLabel: { color: '#90caf9', fontSize: 9 },
+        axisLine: { lineStyle: { color: '#3a6ea5' } },
+        splitLine: { show: false }
+      },
+      yAxis: {
+        type: 'value',
+        name: 'MPa',
+        min: 0,
+        max: yMax,
         nameTextStyle: { color: '#90caf9', fontSize: 9 },
         axisLabel: { color: '#90caf9', fontSize: 9 },
         axisLine: { show: true, lineStyle: { color: '#3a6ea5', width: 1 } },
@@ -318,8 +449,9 @@ function drawTrend() {
           name: `支架 #${supportNo.value}`,
           type: 'line',
           symbol: 'none',
+          connectNulls: false,
           data: points.map((point) => [point.cut_no, point.value]),
-          lineStyle: { width: 1.5, color: '#4fc3f7' },
+          lineStyle: { width: 1.6, color: '#4fc3f7' },
           areaStyle: { color: 'rgba(79,195,247,0.12)' },
           markLine: {
             silent: true,
@@ -337,25 +469,48 @@ function drawTrend() {
   );
 }
 
-function handleTabChange() {
-  if (tab.value === 'support') {
-    if (!trend.value.length) void loadSupportTrend();
-    else nextTick(() => {
-      chart.resize();
-      drawTrend();
-    });
-    return;
+/** 查看单个支架的跨刀实测历史：独立弹窗，不占用下方当前刀曲线 */
+async function openSupportHistory(support: number) {
+  supportNo.value = support;
+  supportTrend.value = [];
+  supportDialog.value = true;
+  try {
+    const result = await fetchHistorySupport(support);
+    supportTrend.value = result.items;
+    await nextTick();
+    supportChart.resize();
+    drawSupportTrend();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '支架历史加载失败');
   }
-  // 按推进距离与按刀共用同一张支架表，仅确保当前刀已加载
+}
+
+/** 导出弹窗中当前支架的跨刀实测数据 */
+function exportSupportCsv() {
+  if (!supportTrend.value.length) return;
+  const rows: (string | number)[][] = [['刀号', '推进(m)', '进刀时间', '实测压力(MPa)']];
+  supportTrend.value.forEach((point) => rows.push([
+    String(point.cut_no),
+    point.distance_m === null || point.distance_m === undefined ? '' : String(point.distance_m),
+    point.cut_time ?? '',
+    point.value ?? ''
+  ]));
+  downloadCsv(`40109_support_${supportNo.value}_history.csv`, rows);
+}
+
+function handleTabChange() {
+  // 按推进距离与按刀共用同一张支架表和曲线，仅确保当前刀已加载
   if (tab.value === 'distance' && !detail.value && cutNo.value) void loadCut(cutNo.value);
+  else nextTick(() => {
+    cutChart.resize();
+    drawCutChart();
+  });
 }
 
 async function handleOpened() {
   await nextTick();
-  if (tab.value === 'support') {
-    chart.resize();
-    drawTrend();
-  }
+  cutChart.resize();
+  drawCutChart();
 }
 
 function open() {
@@ -380,20 +535,29 @@ function downloadCsv(name: string, rows: (string | number)[][]) {
 
 function exportCutCsv() {
   if (!detail.value) return;
-  const rows: (string | number)[][] = [['支架', '实测压力(MPa)', '预测压力(MPa)', '偏差(MPa)', '状态']];
-  supportRows.value.forEach((row) => rows.push([
-    String(row.support), row.actual ?? '', row.predicted ?? '', row.diff ?? '', row.status
-  ]));
+  const algorithms = predictionAlgorithms.value;
+  const header = ['支架', '实测压力(MPa)'];
+  algorithms.forEach((a) => header.push(`预测_${a.algorithm}(MPa)`, `偏差_${a.algorithm}(MPa)`));
+  header.push('状态');
+  const rows: (string | number)[][] = [header];
+  supportRows.value.forEach((row) => {
+    const line: (string | number)[] = [String(row.support), row.actual ?? ''];
+    algorithms.forEach((a) => {
+      line.push(row.predicted[a.algorithm] ?? '', row.diff[a.algorithm] ?? '');
+    });
+    line.push(row.status);
+    rows.push(line);
+  });
   downloadCsv(`40109_cut_${detail.value.cut_no}.csv`, rows);
 }
 
-function exportSupportCsv() {
-  const rows: (string | number)[][] = [['刀号', '推进(m)', '进刀时间', '实测压力(MPa)']];
-  filteredTrend.value.forEach((point) => rows.push([
-    String(point.cut_no), String(point.distance_m ?? ''), point.cut_time ?? '', point.value ?? ''
-  ]));
-  downloadCsv(`40109_support_${supportNo.value}.csv`, rows);
-}
+watch(
+  [detail, showPrediction, () => store.selectedAlgorithms.join(',')],
+  () => nextTick(() => {
+    cutChart.resize();
+    drawCutChart();
+  })
+);
 
 defineExpose({ open, close });
 </script>
@@ -458,16 +622,30 @@ defineExpose({ open, close });
 }
 
 .support-table {
-  flex: 1;
+  flex: 2;
   min-height: 0;
   border: 1px solid #1e3a5a;
   border-radius: 3px;
 }
 
-.trend-chart {
+.cut-chart-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: #90caf9;
+}
+
+.cut-chart {
   flex: 1;
-  min-height: 0;
+  min-height: 150px;
   border: 1px solid #1e3a5a;
   border-radius: 3px;
+}
+
+.support-history-chart {
+  width: 100%;
+  height: 380px;
 }
 </style>

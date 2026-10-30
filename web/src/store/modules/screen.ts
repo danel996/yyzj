@@ -2,6 +2,8 @@ import { defineStore } from 'pinia';
 import * as api from '@/api';
 import type {
   AlertItem,
+  AlgorithmSeries,
+  AlgorithmStatus,
   HydraulicCut,
   LiveMae,
   ModelInfo,
@@ -12,6 +14,7 @@ import type {
   SurfaceData
 } from '@/api/types';
 import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, WS_URL } from '@/config';
+import { algorithmText } from '@/constants/screen';
 
 /** 服务端尚未推送设置时的兜底值（与 config.toml 一致，审核默认 hybrid） */
 const DEFAULT_SETTINGS: Settings = {
@@ -19,7 +22,8 @@ const DEFAULT_SETTINGS: Settings = {
   auto_promote: true,
   train_every_n_cuts: 30,
   warn_mpa: 35,
-  danger_mpa: 38
+  danger_mpa: 38,
+  algorithms: []
 };
 
 /**
@@ -36,7 +40,7 @@ export const useScreenStore = defineStore('screen', () => {
   const connected = ref(false);
   /** 用户主动关闭实时连接（区别于网络异常后的自动重连） */
   const connectionPaused = ref(false);
-  const nSupports = ref(172);
+  const nSupports = ref(0);
   const source = ref('-');
   const model = ref<ModelInfo | null>(null);
   const liveMae = ref<LiveMae | null>(null);
@@ -48,6 +52,13 @@ export const useScreenStore = defineStore('screen', () => {
   const reading = ref<HydraulicCut | null>(null);
   const prediction = ref<Prediction | null>(null);
   const alerts = ref<AlertItem[]>([]);
+  /** 每个启用算法的版本/陈旧度（/status.algorithms 与 algorithms_updated） */
+  const algorithms = ref<Record<string, AlgorithmStatus>>({});
+  /** 面板勾选的算法集合：全局共享（预测面板、右侧输出、历史抽屉口径一致）。
+   *  初始为空，由服务端 snapshot.settings.algorithms 初始化；只包含 config.toml 启用的算法。 */
+  const selectedAlgorithms = ref<string[]>([]);
+  /** 5 分钟数据截止时刻（pb_hgb 缺数据时用于提示） */
+  const p5LastTs = ref<string | null>(null);
   /** 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵 */
   const surface = ref<SurfaceData | null>(null);
   let surfaceLoading = false;
@@ -62,15 +73,81 @@ export const useScreenStore = defineStore('screen', () => {
   const warnMpa = computed(() => settings.value.warn_mpa);
   const dangerMpa = computed(() => settings.value.danger_mpa);
 
+  /** 服务端启用/可用的算法顺序（来自 config.toml [algorithm]）；缺 algorithms 状态时回退设置里的勾选集 */
+  const algorithmOptions = computed<string[]>(() => {
+    const keys = Object.keys(algorithms.value || {});
+    if (keys.length) return keys;
+    return settings.value.algorithms ?? [];
+  });
+
+  /** 主算法（rf_lstm）那一条：顶层 values / 输出面板统计都以它为准 */
+  const primarySeries = computed<AlgorithmSeries | null>(() => {
+    const all = prediction.value?.series ?? [];
+    if (!all.length) return null;
+    return all.find((s) => s.algorithm === 'rf_lstm')
+      ?? all.find((s) => s.version === prediction.value?.model_version)
+      ?? all[0];
+  });
+
+  /** 按面板勾选顺序过滤后的预测曲线；勾选的算法都没产出时不画任何曲线 */
+  const predictionSeries = computed<AlgorithmSeries[]>(() => {
+    const p = prediction.value;
+    if (!p) return [];
+    const all = p.series ?? [];
+    if (!all.length) {
+      // 兼容旧服务端：没有 series 时把顶层 values 当作主算法那一条。
+      // 判有效性而不是长度：全 null 的 172 个值不是“有预测”。
+      if (!p.values?.some((value) => value !== null)) return [];
+      // 用户明确只选了其他算法时，不能拿未勾选的 rf_lstm 顶替
+      if (selectedAlgorithms.value.length && !selectedAlgorithms.value.includes('rf_lstm')) return [];
+      return [{ algorithm: 'rf_lstm', title: algorithmText('rf_lstm'),
+                version: p.model_version ?? '-', values: p.values }];
+    }
+    const ordered = selectedAlgorithms.value
+      .map((name) => all.find((s) => s.algorithm === name))
+      .filter((s): s is AlgorithmSeries => Boolean(s));
+    if (ordered.length) return ordered;
+    // 有明确选择但都没命中（例如只勾了 pb_hgb 而它缺 5 分钟数据）→ 空态，
+    // 不能回退到用户已经取消勾选的算法。
+    if (selectedAlgorithms.value.length) return [];
+    return primarySeries.value ? [primarySeries.value] : all.slice(0, 1);
+  });
+
+  function applySettings(next: Settings) {
+    settings.value = { ...DEFAULT_SETTINGS, ...next };
+    // 勾选集只能落在服务端启用的算法内（config.toml [algorithm]）
+    const allowed = new Set(algorithmOptions.value);
+    const picked = (next.algorithms ?? []).filter((name) => !allowed.size || allowed.has(name));
+    if (picked.length) selectedAlgorithms.value = [...picked];
+    else if (allowed.size) selectedAlgorithms.value = [...allowed];
+    else selectedAlgorithms.value = [];
+  }
+
+  /** 写入面板勾选（全局共享）；失败时回滚本地选择 */
+  async function setAlgorithms(list: string[]) {
+    const allowed = new Set(algorithmOptions.value);
+    const requested = list.length
+      ? list
+      : [selectedAlgorithms.value[0] ?? algorithmOptions.value[0] ?? 'rf_lstm'];
+    const picked = requested.filter((name) => !allowed.size || allowed.has(name));
+    const nextList = picked.length ? picked : [...allowed];
+    const prev = [...selectedAlgorithms.value];
+    selectedAlgorithms.value = nextList;
+    try {
+      const next = await api.putSettings({ algorithms: nextList });
+      applySettings(next);
+      return next;
+    } catch (error) {
+      selectedAlgorithms.value = prev;
+      throw error;
+    }
+  }
+
   // ---------- WebSocket ----------
   let socket: WebSocket | null = null;
   let reconnectTimer: number | undefined;
   let reconnectDelay = RECONNECT_MIN_DELAY;
   let manualClose = false;
-
-  function applySettings(next: Settings) {
-    settings.value = { ...next };
-  }
 
   function applyPending(count: number) {
     pendingCount.value = count;
@@ -84,8 +161,14 @@ export const useScreenStore = defineStore('screen', () => {
     if (typeof info.pending_count === 'number') applyPending(info.pending_count);
   }
 
+  /** 支架数一律以服务端/实际读数长度为准，不再假设固定 172 架 */
+  function syncSupportCount(count: number | null | undefined) {
+    if (typeof count === 'number' && count > 0) nSupports.value = count;
+  }
+
   function pushReading(cut: HydraulicCut) {
     reading.value = cut;
+    syncSupportCount(cut.values?.length);
   }
 
   function pushAlert(alert: AlertItem) {
@@ -94,9 +177,13 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   function applySnapshot(snapshot: Snapshot) {
-    nSupports.value = snapshot.n_supports;
+    // 优先用快照声明的支架数；旧服务端没有该字段时从最新一刀读数长度推断
+    syncSupportCount(snapshot.n_supports);
+    syncSupportCount(snapshot.reading?.values?.length);
     source.value = snapshot.source || '-';
     model.value = snapshot.model;
+    if (snapshot.algorithms) algorithms.value = { ...snapshot.algorithms };
+    p5LastTs.value = snapshot.p5_last_ts ?? null;
     liveMae.value = snapshot.live_mae;
     applyBacklog(snapshot);
     applySettings(snapshot.settings || DEFAULT_SETTINGS);
@@ -133,6 +220,9 @@ export const useScreenStore = defineStore('screen', () => {
       case 'model_updated':
         model.value = message.data as ModelInfo;
         modelTick.value += 1;
+        break;
+      case 'algorithms_updated':
+        algorithms.value = { ...(message.data as Record<string, AlgorithmStatus>) };
         break;
       case 'settings_updated':
         applySettings(message.data as Settings);
@@ -218,6 +308,10 @@ export const useScreenStore = defineStore('screen', () => {
     nSupports,
     source,
     model,
+    algorithms,
+    algorithmOptions,
+    selectedAlgorithms,
+    p5LastTs,
     liveMae,
     pendingCount,
     pendingBacklog,
@@ -225,6 +319,8 @@ export const useScreenStore = defineStore('screen', () => {
     settings,
     reading,
     prediction,
+    predictionSeries,
+    primarySeries,
     alerts,
     surface,
     warnMpa,
@@ -237,6 +333,7 @@ export const useScreenStore = defineStore('screen', () => {
     disconnect,
     // 操作
     saveSettings,
+    setAlgorithms,
     loadSurface,
     applyPending,
     applyBacklog

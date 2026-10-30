@@ -49,6 +49,8 @@ export interface CutDetail extends CutSummary {
   qc: QcReport | null;
   prev_values: CutValues | null;
   predicted_values: CutValues | null;
+  /** 按算法的预测值（键为算法名），历史抽屉据此展开预测列 */
+  predicted_algorithms?: Record<string, CutValues | null> | null;
 }
 
 /** 服务端推送的实时一刀（reading / snapshot.reading） */
@@ -63,12 +65,46 @@ export interface HydraulicCut {
 }
 
 export interface Prediction {
-  model_version: string;
+  model_version: string | null;
   base_cut: number;
   target_cut: number;
   target_distance_m?: number;
   values: CutValues;
+  /** 多算法：每个算法一条（顶层 values 仍取主算法，兼容旧代码） */
+  series?: AlgorithmSeries[];
+  /** 未产出曲线的算法 → 原因（如“缺 5 分钟数据（截止 …）”） */
+  missing?: Record<string, string>;
+  /** 主算法（rf_lstm）未产出时为 true；此时顶层 values 为空 */
+  primary_missing?: boolean;
   created_at?: string;
+}
+
+/** 单个算法的一条预测曲线（下一刀 172 个支架；pb_hgb 带 80% 区间） */
+export interface AlgorithmSeries {
+  algorithm: string;
+  title: string;
+  version: string;
+  values: CutValues;
+  lo?: CutValues | null;
+  hi?: CutValues | null;
+}
+
+/** 算法状态（/status.algorithms、WS algorithms_updated） */
+export interface AlgorithmStatus {
+  algorithm?: string;
+  title: string;
+  version: string | null;
+  enabled: boolean;
+  mode?: string | null;
+  metrics?: ModelMetrics | Record<string, number> | null;
+  train_to_cut?: number | null;
+  age_hours?: number | null;
+  behind_cuts?: number | null;
+  /** 未加载的原因（无版本 / 加载失败） */
+  reason?: string | null;
+  /** pb_hgb：5 分钟数据截止时刻与是否已覆盖最新一刀 */
+  p5_last_ts?: string | null;
+  p5_covers_until_cut?: boolean;
 }
 
 export interface ModelMetrics {
@@ -124,6 +160,8 @@ export interface Settings {
   train_every_n_cuts: number;
   warn_mpa: number;
   danger_mpa: number;
+  /** 面板勾选的算法集合（全局共享，写入 settings 表） */
+  algorithms?: string[];
 }
 
 export interface AlertItem {
@@ -171,9 +209,30 @@ export interface SurfaceCut {
   predicted: CutValues | null;
 }
 
+/** 未来某一刀的 rf_lstm 预测剖面（工作面压力分布预测模式） */
+export interface SurfaceForecastCut {
+  horizon: number;
+  cut_no: number;
+  distance_m: number;
+  values: CutValues;
+}
+
+/** 未来多刀预测：只含 horizon（10/20/30），不覆盖已推进距离 */
+export interface SurfaceForecast {
+  algorithm: string;
+  title?: string;
+  version?: string;
+  base_cut?: number;
+  base_distance_m?: number | null;
+  items: SurfaceForecastCut[];
+  /** 无法产出预测时的原因（无模型 / 预测失败） */
+  reason?: string;
+}
+
 export interface SurfaceData {
   n_supports: number;
   items: SurfaceCut[];
+  forecast?: SurfaceForecast | null;
 }
 
 export interface Snapshot {
@@ -181,7 +240,11 @@ export interface Snapshot {
   n_supports: number;
   latest_cut: { cut_no: number; distance_m: number; cut_time: string | null; status: ReviewStatus; source: string } | null;
   model: ModelInfo | null;
+  /** 每个启用算法的版本与陈旧度（仅 /status 与 snapshot 带） */
+  algorithms?: Record<string, AlgorithmStatus>;
   live_mae: LiveMae;
+  /** 5 分钟数据截止时刻（pb_hgb 用），无数据为 null */
+  p5_last_ts?: string | null;
   pending_count: number;
   /** 待审数是否已达到积压阈值（服务端 pending_block_alert） */
   pending_backlog?: boolean;

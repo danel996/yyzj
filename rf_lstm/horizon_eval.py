@@ -7,7 +7,7 @@ horizon 1..N 的预测，与以下两条水平线比较：
 - 支架均值（support mean）：每刀都用训练段各支架均值。
 
 用法：
-    python -m yyzj.core.horizon_eval [--version v0001] [--holdout 30] [--max-horizon 5] [--csv var/horizon_mae.csv]
+    python -m rf_lstm.horizon_eval [--version v0001] [--holdout 30] [--max-horizon 5] [--csv var/horizon_mae.csv]
 
 结论用于判断接口是否保留 `horizon` 参数（见 README 2.3）：h≥2 若不明显优于基线，
 就没有保留的必要——那几步预测用的邻支架/工作面均值都是模型自己编的数。
@@ -21,9 +21,10 @@ from pathlib import Path
 import numpy as np
 
 from yyzj.config import Config, load_config
-from yyzj.core import bundle, data, features as fe
+from yyzj.core import data
 from yyzj.core.evaluate import metrics
 from yyzj.storage.db import APPROVED, Db
+from rf_lstm import bundle, features as fe
 
 
 def evaluate(cfg: Config, db: Db, version: str | None = None, holdout: int | None = None,

@@ -2,10 +2,11 @@
 
 按优先级排列。设计与实现细节已合并到 `README.md`；本文件只保留待办、已知限制与决策记录。
 
-最后更新：2026-10-27
+最后更新：2026-10-28
 
 ## 当前待办（摘要）
 
+- [x] 双算法接入：rf_lstm / pb_hgb 同级命名、5 分钟数据接入、面板多曲线切换（方案见 `docs/双算法预测接入方案.md`）
 - [ ] 三路融合稳定性：先做消融实验，再决定是否保留 LSTM（§1）
 - [ ] 用正式数据跑一次多步误差评估，确认 horizon 只保留 1（§3）
 - [ ] 现场验收后删除 `web/legacy/`（§6）
@@ -62,7 +63,7 @@
 
 **现象：** 内部 `predict_next` 支持 horizon=2..5，但对外接口不再暴露、前端未用，冠军/挑战者评分只覆盖一步预测。
 
-**已实施：** `POST /predict` 不再暴露 `horizon`；新增 `python -m yyzj.core.horizon_eval`（`pixi run eval-horizon`），
+**已实施：** `POST /predict` 不再暴露 `horizon`；新增 `python -m rf_lstm.horizon_eval`（`pixi run eval-horizon`），
 在固定留出段上计算 horizon 1–5 的 MAE，对比沿用上一刀与支架均值两条基线，可导出 CSV。
 
 **待办：** 先执行 `bootstrap.bat` 生成 v0001，再运行：

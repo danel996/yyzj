@@ -1,7 +1,17 @@
 <template>
-  <ModulePanel :sub="subText">
+  <ModulePanel :sub="isActual ? subText : ''">
     <template #title>
       {{ titleBase }} - <span class="mode-badge" :class="`mode-${mode}`">{{ modeText }}</span>
+    </template>
+    <template #actions>
+      <!-- 预测面板只显示算法勾选（算法列表由 config.toml [algorithm] 决定） -->
+      <el-checkbox-group v-if="!isActual && store.algorithmOptions.length" v-model="picked" size="small"
+        class="algo-picker" @change="onPick">
+        <el-checkbox v-for="name in store.algorithmOptions" :key="name" :value="name"
+          :disabled="picked.length <= 1 && picked[0] === name" :title="checkboxTitle(name)">
+          {{ algorithmShort(name) }}
+        </el-checkbox>
+      </el-checkbox-group>
     </template>
     <template #stats>
       <StatBox :label="statsLabel.max" :value="`${fmt(stats.max, 1)} MPa`" />
@@ -18,9 +28,11 @@
 </template>
 
 <script setup lang="ts">
+import { ElMessage } from 'element-plus';
 import ModulePanel from '@/components/ModulePanel.vue';
 import StatBox from '@/components/StatBox.vue';
-import { HYDRAULIC } from '@/constants/screen';
+import { HYDRAULIC, algorithmColor, algorithmShort, algorithmText } from '@/constants/screen';
+import type { AlgorithmSeries } from '@/api/types';
 import { useScreenStore } from '@/store/modules/screen';
 import { useECharts } from '@/composables/useECharts';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
@@ -29,28 +41,73 @@ import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
  * 液压支架工作压力面板。
  *
  * mode='actual'     → 实测曲线（实线）；
- * mode='prediction' → 下一刀预测曲线（虚线）。
- * 两块面板共用同一套坐标轴、刻度和阈值线，便于左右对照。
+ * mode='prediction' → 各算法下一刀预测曲线（实线，颜色按固定色序区分）。
+ * 预测模式下可勾选 1 个或多个算法，选择写入 settings.algorithms，与右侧输出面板、历史抽屉共享。
  */
 const props = defineProps<{ mode: 'actual' | 'prediction' }>();
 
 const store = useScreenStore();
 const isActual = computed(() => props.mode === 'actual');
-const titleBase = computed(() => (isActual.value ? '液压支架工作压力' : '液压支架工作压力'));
+const titleBase = '液压支架立柱压力';
 const modeText = computed(() => (isActual.value ? '实测' : '预测'));
-const emptyText = computed(() => (isActual.value ? '等待实测数据…' : '等待预测数据…'));
+const emptyText = computed(() => {
+  if (isActual.value) return '等待实测数据…';
+  return store.prediction ? '所选算法暂无预测数据' : '等待预测数据…';
+});
+
+/** checkbox 的悬浮提示：缺数据的算法把原因放在 title 里，不在面板上占文本 */
+function checkboxTitle(name: string): string {
+  const reason = store.prediction?.missing?.[name];
+  return reason ? `${algorithmText(name)}（${reason}）` : algorithmText(name);
+}
 
 const chartEl = ref<HTMLDivElement>();
 const chart = useECharts(chartEl);
 
+/** 面板本地勾选：与 store 的全局选择双向同步 */
+const picked = ref<string[]>([...store.selectedAlgorithms]);
+watch(
+  () => store.selectedAlgorithms,
+  (value) => {
+    picked.value = [...value];
+  },
+  { deep: true }
+);
+
+async function onPick(value: Array<string | number | boolean>) {
+  const names = value.filter((item): item is string => typeof item === 'string');
+  if (!names.length) {
+    // 至少保留 1 项选中（禁用最后一格的取消也会走到这里，兜底一次）
+    picked.value = [store.selectedAlgorithms[0] ?? store.algorithmOptions[0] ?? 'rf_lstm'];
+    return;
+  }
+  try {
+    await store.setAlgorithms(names);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '算法选择保存失败');
+  }
+}
+
 const axisStyle = { color: '#90caf9', fontSize: 8 };
 const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
+/** 当前要画的预测曲线（按勾选顺序）；实测模式为空 */
+const seriesList = computed<AlgorithmSeries[]>(() => (isActual.value ? [] : store.predictionSeries));
+/** 算法名 → 完整曲线信息（tooltip 用算法名做键，显示标题与版本） */
+const seriesMeta = computed<Record<string, AlgorithmSeries>>(() =>
+  Object.fromEntries(seriesList.value.map((series) => [series.algorithm, series]))
+);
+/** 统计卡片与最大点只按“主算法”（选中的第一条）计算 */
+const primary = computed<AlgorithmSeries | null>(() => seriesList.value[0] ?? null);
 const values = computed<(number | null)[]>(() =>
-  isActual.value ? (store.reading?.values ?? []) : (store.prediction?.values ?? [])
+  isActual.value ? (store.reading?.values ?? []) : (primary.value?.values ?? [])
 );
 
-const hasData = computed(() => values.value.some((value) => isValid(value)));
+const hasData = computed(() =>
+  isActual.value
+    ? values.value.some((value) => isValid(value))
+    : seriesList.value.some((series) => series.values.some((value) => isValid(value)))
+);
 
 const statsLabel = computed(() =>
   isActual.value ? { max: '最大压力', avg: '平均压力' } : { max: '最大预测', avg: '平均预测' }
@@ -65,18 +122,11 @@ const stats = computed(() => {
   return { max, avg, over, overLevel };
 });
 
+/** 实测面板的副标题；预测面板只保留算法勾选，不再展示文本 */
 const subText = computed(() => {
-  if (isActual.value) {
-    const reading = store.reading;
-    if (!reading) return '等待服务端数据…';
-    return `${store.nSupports} 个支架 / 第 ${reading.cut_no} 刀 ${Number(reading.distance_m).toFixed(1)} m / ${reading.cut_time || ''}`;
-  }
-  const prediction = store.prediction;
-  if (!prediction) return '等待服务端预测…';
-  const distance = prediction.target_distance_m === undefined || prediction.target_distance_m === null
-    ? ''
-    : ` ${Number(prediction.target_distance_m).toFixed(1)} m`;
-  return `${store.nSupports} 个支架 / 预测第 ${prediction.target_cut} 刀${distance} / 基于第 ${prediction.base_cut} 刀`;
+  const reading = store.reading;
+  if (!reading) return '等待服务端数据…';
+  return `${values.value.length} 个支架 / 第 ${reading.cut_no} 刀 ${Number(reading.distance_m).toFixed(1)} m / ${reading.cut_time || ''}`;
 });
 
 /** 每隔 10 个支架显示一个刻度，并强制保留首、尾支架；末段过近时跳过前一个标签 */
@@ -91,28 +141,75 @@ function labelIndexes(count: number): Set<number> {
   return out;
 }
 
-function renderLine() {
-  const source = values.value;
-  if (!source.length || !hasData.value) {
-    chart.clear();
-    return;
-  }
-  const xs = source.map((_, index) => `#${index + 1}`);
-  const data = source.map((value) => (isValid(value) ? value : null));
-  const maxIdx = data.reduce<number>((acc, value, index) => (value !== null && (acc < 0 || value > (data[acc] as number)) ? index : acc), -1);
-  const ticks = labelIndexes(source.length);
+const thresholds = computed(() => ({
+  silent: true,
+  symbol: 'none',
+  lineStyle: { type: 'dashed' as const },
+  label: { fontSize: 9 },
+  data: [
+    {
+      name: '预警',
+      yAxis: store.warnMpa,
+      lineStyle: { color: '#ff9100' },
+      label: {
+        color: '#ff9100',
+        position: 'insideEndBottom',
+        padding: [1, 3],
+        formatter: `预警 ${store.warnMpa}`
+      }
+    },
+    {
+      name: '危险',
+      yAxis: store.dangerMpa,
+      lineStyle: { color: '#ff1744' },
+      label: {
+        color: '#ff1744',
+        position: 'insideEndTop',
+        padding: [1, 3],
+        formatter: `危险 ${store.dangerMpa}`
+      }
+    }
+  ]
+}));
 
-  const baseSeries = {
-    name: isActual.value ? '实测' : '预测',
+interface LineSpec {
+  name: string;
+  data: (number | null)[];
+  color?: string;
+  /** 线型：实线 / 虚线节奏（数组为 dash-gap） */  lineType?: string | number[];
+  width?: number;
+  area?: boolean;
+  /** 最大点只挂在第一条曲线上，避免重复 */
+  primary?: boolean;
+}
+
+/** 预测曲线统一用实线；多算法叠加时靠颜色区分 */
+function algorithmLineType(): string {
+  return 'solid';
+}
+
+function toSeries(spec: LineSpec, index: number) {
+  const maxIdx = spec.data.reduce<number>(
+    (acc, value, i) => (value !== null && (acc < 0 || value > (spec.data[acc] as number)) ? i : acc),
+    -1
+  );
+  return {
+    name: spec.name,
     type: 'line' as const,
     symbol: 'none',
     connectNulls: false,
-    data,
-    lineStyle: isActual.value
-      ? { width: 1.6 }
-      : { width: 1.6, type: 'dashed' as const, color: '#e1bee7' },
-    itemStyle: isActual.value ? undefined : { color: '#e1bee7' },
-    areaStyle: isActual.value
+    data: spec.data,
+    z: 10 - index,
+    lineStyle: {
+      width: spec.width ?? 1.8,
+      type: spec.lineType ?? 'solid',
+      ...(spec.color ? { color: spec.color } : {})
+    },
+    itemStyle: spec.color ? { color: spec.color } : undefined,
+    // 多曲线时鼠标悬浮某条，其他变淡；图例点击可单独隐藏
+    emphasis: { focus: 'series' as const },
+    blur: { lineStyle: { opacity: 0.15 } },
+    areaStyle: spec.area
       ? {
         color: {
           type: 'linear' as const,
@@ -128,54 +225,94 @@ function renderLine() {
       }
       : undefined,
     markPoint:
-      maxIdx < 0
+      !spec.primary || maxIdx < 0
         ? undefined
         : {
           symbolSize: 34,
           label: { fontSize: 9, color: '#fff' },
-          data: [{ coord: [maxIdx, data[maxIdx]], value: (data[maxIdx] as number).toFixed(1), name: '最大' }]
-        },
-    markLine: {
-      silent: true,
-      symbol: 'none',
-      lineStyle: { type: 'dashed' as const },
-      label: { fontSize: 9 },
-      data: [
-        {
-          name: '预警',
-          yAxis: store.warnMpa,
-          lineStyle: { color: '#ff9100' },
-          label: {
-            color: '#ff9100',
-            position: 'insideEndBottom',
-            padding: [1, 3],
-            formatter: `预警 ${store.warnMpa}`
-          }
-        },
-        {
-          name: '危险',
-          yAxis: store.dangerMpa,
-          lineStyle: { color: '#ff1744' },
-          label: {
-            color: '#ff1744',
-            position: 'insideEndTop',
-            padding: [1, 3],
-            formatter: `危险 ${store.dangerMpa}`
-          }
+          data: [{ coord: [maxIdx, spec.data[maxIdx]], value: (spec.data[maxIdx] as number).toFixed(1), name: '最大' }]
         }
-      ]
-    }
   };
+}
+
+/** 阈值线单独一条不可见 series：图例里隐藏某条算法曲线时，预警/危险线仍保留 */
+function thresholdSeries() {
+  return {
+    name: '__threshold',
+    type: 'line' as const,
+    data: [],
+    silent: true,
+    legendHoverLink: false,
+    z: 1,
+    markLine: thresholds.value
+  };
+}
+
+/** 支架数按当前数据长度确定：实测取读数个数，预测取各算法曲线中最长的一条 */
+const supportCount = computed(() =>
+  isActual.value
+    ? values.value.length
+    : Math.max(0, ...seriesList.value.map((series) => series.values.length))
+);
+
+function renderLine() {
+  const count = supportCount.value;
+  if (!count || !hasData.value) {
+    chart.clear();
+    return;
+  }
+  const xs = Array.from({ length: count }, (_, index) => `#${index + 1}`);
+  const ticks = labelIndexes(count);
+  const specs: LineSpec[] = isActual.value
+    ? [{
+      name: '实测',
+      data: values.value.map((value) => (isValid(value) ? value : null)),
+      color: '#4fc3f7',
+      lineType: 'solid',
+      width: 2.0,
+      area: true,
+      primary: true
+    }]
+    : seriesList.value.map((series, index) => ({
+      name: series.algorithm,
+      data: series.values.map((value) => (isValid(value) ? value : null)),
+      color: algorithmColor(series.algorithm, index),
+      lineType: algorithmLineType(),
+      width: series.algorithm === 'rf_lstm' ? 2.2 : 2.0,
+      primary: index === 0
+    }));
 
   chart.setOption({
     backgroundColor: 'transparent',
-    grid: { left: 38, right: 16, top: 30, bottom: 30 },
+    grid: { left: 38, right: 16, top: 36, bottom: 30 },
+    legend: isActual.value
+      ? { show: false }
+      : {
+        top: 0,
+        right: 8,
+        data: seriesList.value.map((series) => series.algorithm),
+        itemWidth: 18,
+        itemHeight: 8,
+        itemGap: 14,
+        textStyle: { color: '#b0bec5', fontSize: 10 },
+        inactiveColor: '#546e7a'
+      },
     tooltip: {
       trigger: 'axis',
-      formatter: (params: any[]) => {
-        const item = params[0];
-        const text = item?.value === null || item?.value === undefined ? '无效' : `${Number(item.value).toFixed(1)} MPa`;
-        return `支架 ${item?.axisValue}<br>${item?.marker ?? ''}${item?.seriesName ?? ''}: <b>${text}</b>`;
+      axisPointer: { type: 'line', lineStyle: { color: '#4fc3f7', type: 'dashed' } },
+      // 多序列：遍历 params，不能只读 params[0]，否则其余算法曲线会被静默丢掉
+      formatter: (params: any | any[]) => {
+        const items = Array.isArray(params) ? params : [params];
+        if (!items.length) return '';
+        const rows = items.map((item) => {
+          const meta = seriesMeta.value[item?.seriesName];
+          const label = meta ? `${meta.algorithm} ${meta.version}` : (item?.seriesName ?? '');
+          const text = item?.value === null || item?.value === undefined
+            ? '无效'
+            : `${Number(item.value).toFixed(1)} MPa`;
+          return `${item?.marker ?? ''}${label}: <b>${text}</b>`;
+        });
+        return `支架 ${items[0]?.axisValue ?? ''}<br>${rows.join('<br>')}`;
       }
     },
     visualMap: isActual.value
@@ -195,7 +332,7 @@ function renderLine() {
       name: '支架号',
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       data: xs,
-      // 每 5 个支架一个刻度，首尾强制显示；避免 172 个标签挤成一团
+      // 每 10 个支架一个刻度，首尾强制显示；避免支架数较多时标签挤成一团
       axisLabel: {
         ...axisStyle,
         fontSize: 9,
@@ -219,7 +356,7 @@ function renderLine() {
       axisLine: { show: true, lineStyle: { color: '#3a6ea5', width: 1 } },
       splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } }
     },
-    series: [baseSeries]
+    series: [...specs.map(toSeries), thresholdSeries()]
   });
 }
 
@@ -232,7 +369,7 @@ function render() {
 }
 
 watch(
-  () => [smoke(), store.warnMpa, store.dangerMpa],
+  () => [smoke(), store.warnMpa, store.dangerMpa, store.selectedAlgorithms.join(',')],
   () => render()
 );
 
@@ -254,5 +391,27 @@ onMounted(() => render());
 
 .chart-wrap .module-chart {
   width: 100%;
+}
+
+.algo-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.algo-picker :deep(.el-checkbox) {
+  margin-right: 6px;
+  height: 20px;
+}
+
+.algo-picker :deep(.el-checkbox__label) {
+  font-size: 11px;
+  padding-left: 4px;
+  color: #90caf9;
+}
+
+.algo-picker :deep(.el-checkbox__input.is-checked + .el-checkbox__label) {
+  color: #4fc3f7;
 }
 </style>

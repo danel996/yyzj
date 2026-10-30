@@ -20,6 +20,7 @@ import sqlalchemy as sa
 from yyzj.config import Config, load_config
 from yyzj.core import data as dt_
 from yyzj.ingest.sources import remote_table
+from yyzj.storage.db import Db
 
 PULSE = np.array([0.3, 0.7, 1.0, 0.9, 0.7, 0.45, 0.25])
 ANOMALIES = ("invalid", "low", "stuck")
@@ -172,9 +173,17 @@ class Generator:
 
 
 class RemoteWriter:
-    """把生成的刀写入仿真库（结构同对方宽表）。"""
+    """把生成的刀写入仿真库（结构同对方宽表）。
 
-    def __init__(self, cfg: Config, url: str | None = None, reset: bool = False):
+    p5=True 时同时把每刀视为 dwell_min=60 分钟的停留，在本地库 p5 表里写入 12 行 5 分钟数据
+    （A=该刀 172 值叠小噪声，B=A 的滞后 + 噪声）。时间戳按仿真压缩时钟生成：12 行覆盖一个
+    “仿真小时”，因此物理基线的 g(tt) 落在合理的分钟尺度上，而不是被 10 秒一刀的墙钟压成 0。
+    """
+
+    P5_STEP_MIN = 5
+    P5_ROWS = 12          # 60 分钟 / 5 分钟
+
+    def __init__(self, cfg: Config, url: str | None = None, reset: bool = False, db=None, p5: bool = True):
         self.cfg = cfg
         self.engine = sa.create_engine(cfg.sqlite_url(url or cfg.simulator.url))
         meta = sa.MetaData()
@@ -182,6 +191,9 @@ class RemoteWriter:
         if reset:
             meta.drop_all(self.engine)
         meta.create_all(self.engine)
+        self.db = db
+        self.p5 = p5 and db is not None
+        self._p5_prev = None      # 上一个时刻的 A 行，供 B 通道做一拍滞后
 
     def last(self) -> dict | None:
         s = self.cfg.source
@@ -192,12 +204,36 @@ class RemoteWriter:
             return None
         return {"cut_no": r[0], "distance_m": r[1], "cut_time": r[2], "values": list(r[3:])}
 
-    def write(self, cut: dict):
+    def write(self, cut: dict, p5: bool | None = None):
         s = self.cfg.source
         row = {s.cut_col: cut["cut_no"], s.distance_col: cut["distance_m"], s.time_col: cut["cut_time"]}
         row.update({s.support_col.format(i=i + 1): v for i, v in enumerate(cut["values"])})
         with self.engine.begin() as c:
             c.execute(self.table.insert().values(**row))
+        if self.p5 if p5 is None else (p5 and self.db is not None):
+            self.write_p5(cut)
+
+    def write_p5(self, cut: dict):
+        """把一个刀的停留写成 12 行 5 分钟数据（时间锚定到 5 分钟网格）。"""
+        n = int(self.cfg.face.n_supports)
+        base = datetime.strptime(cut["cut_time"], "%Y-%m-%d %H:%M:%S")
+        base = base.replace(minute=base.minute - base.minute % self.P5_STEP_MIN, second=0)
+        raw = np.array([np.nan if v is None else float(v) for v in cut["values"][:n]], dtype=float)
+        rng = np.random.default_rng(int(cut["cut_no"]) * 7919 + 17)
+        prev = self._p5_prev
+        rows, a_prev = [], None
+        for k in range(self.P5_ROWS):
+            noise_a = rng.normal(0.0, 0.25, n)
+            a = np.where(np.isfinite(raw) & (raw >= 0), np.maximum(raw + noise_a, 0.0), raw)
+            # B 通道 = A 的滞后一拍 + 噪声（复现“左后压力”的物理滞后）
+            lag = a_prev if a_prev is not None else (prev if prev is not None else a)
+            b = np.where(np.isfinite(lag) & (lag >= 0), np.maximum(lag + rng.normal(0.0, 0.25, n), 0.0), lag)
+            stamp = (base + timedelta(minutes=self.P5_STEP_MIN * k)).strftime("%Y-%m-%d %H:%M:%S")
+            rows.append({"ts": stamp, "channel": "A", "values": np.round(a, 1).tolist()})
+            rows.append({"ts": stamp, "channel": "B", "values": np.round(b, 1).tolist()})
+            a_prev = a
+        self.db.upsert_p5(self.cfg.face.id, rows, source="sim")
+        self._p5_prev = a_prev
 
 
 def main(argv=None):
@@ -207,12 +243,14 @@ def main(argv=None):
     ap.add_argument("--count", type=int, default=0, help="生成 N 刀后退出，0 表示一直运行")
     ap.add_argument("--reset", action="store_true", help="清空仿真库后重新开始")
     ap.add_argument("--seed", type=int)
+    ap.add_argument("--no-p5", action="store_true", help="不写 5 分钟数据（只验证 rf_lstm 时使用）")
     args = ap.parse_args(argv)
 
     cfg = load_config()
     sc = cfg.simulator
     interval = sc.interval_seconds if args.interval is None else args.interval
-    writer = RemoteWriter(cfg, reset=args.reset)
+    db = None if args.no_p5 else Db(cfg.db_path)
+    writer = RemoteWriter(cfg, reset=args.reset, db=db, p5=not args.no_p5)
     params = fit(cfg)
     gen = Generator(params, cfg.face.n_supports, cfg.face.step_m, seed=args.seed or sc.seed,
                     scenario=args.scenario or sc.scenario, start=writer.last())

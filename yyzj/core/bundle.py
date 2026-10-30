@@ -1,6 +1,11 @@
-"""模型版本包读写：var/models/vNNNN/{rf.joblib, lstm.keras, meta.json}。
+"""模型版本包的跨算法工具：可用性判断、清理与算法识别。
 
-先写入临时目录再整体改名，避免服务进程读到半成品。
+一个版本目录 `var/models/vNNNN/` 由哪个算法创建，写在 `meta.json` 的 `algorithm` 字段里；
+旧版本（algorithm 维度上线前）没有该字段，统一按 `rf_lstm` 兜底。
+
+各算法的权重读写在本算法的包里：
+    rf_lstm/bundle.py   save() / load()
+    yyzj/core/bundle_hgb.py   save() / load()
 """
 from __future__ import annotations
 
@@ -8,62 +13,35 @@ import json
 import shutil
 from pathlib import Path
 
-import joblib
-import numpy as np
-
-from yyzj.core.models import Ensemble, _keras
-
-
-def save(ens: Ensemble, models_dir: Path, version: str, info: dict, files: dict | None = None) -> Path:
-    """files: {目标文件名: 源路径}，一并移入版本目录（如 CDF 图）。"""
-    models_dir.mkdir(parents=True, exist_ok=True)
-    final = models_dir / version
-    tmp = models_dir / f".{version}.tmp"
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir()
-    joblib.dump(ens.rf, tmp / "rf.joblib", compress=3)
-    ens.lstm.save(tmp / "lstm.keras")
-    meta = {
-        "version": version,
-        "lags": ens.lags,
-        "means": ens.means.tolist(),
-        "mu": ens.mu,
-        "sigma": ens.sigma,
-        "coef": ens.coef.tolist(),
-        "intercept": ens.intercept,
-        **info,
-    }
-    for name, src in (files or {}).items():
-        shutil.move(str(src), tmp / name)
-    (tmp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    if final.exists():
-        shutil.rmtree(final)
-    tmp.rename(final)
-    return final
+# 每个算法上线所需的文件；strip() 清理时删除的权重与图
+REQUIRED_FILES = {
+    "rf_lstm": ("rf.joblib", "lstm.keras", "meta.json"),
+    "pb_hgb": ("hgb_final.joblib", "hgb_quantile.joblib", "params_hgb.json", "meta.json"),
+}
+STRIP_FILES = {
+    "rf_lstm": ("rf.joblib", "lstm.keras", "cdf.png"),
+    "pb_hgb": ("hgb_final.joblib", "hgb_quantile.joblib", "cdf.png"),
+}
 
 
-def load(models_dir: Path, version: str) -> tuple[Ensemble, dict]:
+def algorithm_of(models_dir: Path, version: str) -> str:
+    """读 meta.json 的 algorithm；已有历史版本没有该字段，统一按 rf_lstm 兜底。"""
     d = models_dir / version
-    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-    ens = Ensemble(
-        rf=joblib.load(d / "rf.joblib"),
-        lstm=_keras().models.load_model(d / "lstm.keras"),
-        lags=int(meta["lags"]),
-        means=np.asarray(meta["means"], dtype=float),
-        mu=float(meta["mu"]),
-        sigma=float(meta["sigma"]),
-        coef=np.asarray(meta["coef"], dtype=float),
-        intercept=float(meta["intercept"]),
-    )
-    ens.rf.n_jobs = 1  # 推理时单刀样本少，避免线程池开销
-    return ens, meta
+    try:
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        return meta.get("algorithm") or "rf_lstm"
+    except (OSError, ValueError):
+        return "rf_lstm"
 
 
 def available(models_dir: Path, version: str) -> bool:
-    """模型文件是否齐全。清理策略只删权重、保留 meta.json，因此不能只看 meta.json 是否存在。"""
+    """模型文件是否齐全。清理策略只删权重、保留 meta.json，因此不能只看 meta.json 是否存在。
+
+    必需文件按 meta.json 的 algorithm 决定（旧版本没有该字段时按 rf_lstm 处理）。
+    """
     d = models_dir / version
-    return all((d / f).exists() for f in ("rf.joblib", "lstm.keras", "meta.json"))
+    required = REQUIRED_FILES.get(algorithm_of(models_dir, version), REQUIRED_FILES["rf_lstm"])
+    return all((d / f).exists() for f in required)
 
 
 def remove(models_dir: Path, version: str) -> None:
@@ -78,7 +56,7 @@ def strip(models_dir: Path, version: str) -> bool:
     if not d.exists():
         return False
     gone = False
-    for name in ("rf.joblib", "lstm.keras", "cdf.png"):
+    for name in STRIP_FILES.get(algorithm_of(models_dir, version), STRIP_FILES["rf_lstm"]):
         f = d / name
         if f.exists():
             f.unlink()

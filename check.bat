@@ -10,5 +10,7 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
+rem Foreground run: output stays in order and the exit code is this batch's.
 "%PY%" run.py check
+echo.
 pause

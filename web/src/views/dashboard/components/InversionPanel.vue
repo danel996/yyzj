@@ -30,6 +30,19 @@
       <div ref="chartEl" class="module-chart"></div>
       <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
     </div>
+    <!-- 各算法的训练留出 MAE：固定显示，便于切换前对比；加粗为最优 -->
+    <div v-if="!isActual && maeRows.length" class="mae-row" title="训练留出集 MAE（MPa）；加粗为最优，当前曲面算法见上方单选">
+      <span class="mae-label">MAE</span>
+      <span
+        v-for="row in maeRows"
+        :key="row.name"
+        class="mae-item"
+        :class="{ best: row.best }"
+      >
+        <span class="mae-dot" :style="{ background: row.color }"></span>
+        {{ row.short }} {{ row.maeText }}
+      </span>
+    </div>
   </ModulePanel>
 </template>
 
@@ -38,7 +51,7 @@ import 'echarts-gl';
 import ModulePanel from '@/components/ModulePanel.vue';
 import StatBox from '@/components/StatBox.vue';
 import { useECharts } from '@/composables/useECharts';
-import { HYDRAULIC, algorithmShort } from '@/constants/screen';
+import { HYDRAULIC, SURFACE_WINDOW_CUTS, algorithmColor, algorithmShort } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
 import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
@@ -58,13 +71,15 @@ const store = useScreenStore();
 const isActual = computed(() => props.mode === 'actual');
 const titleBase = '工作面压力分布';
 const modeText = computed(() => (isActual.value ? '实测' : '预测'));
-const forecast = computed<SurfaceForecast | null>(() => {
-  const f = store.surface?.forecast ?? null;
-  // 切换算法后，旧算法的曲面在响应返回前不显示
-  return f && f.algorithm === store.surfaceAlgorithm ? f : null;
-});
+/** 预测数据：切换算法时保留上一份曲面直到新数据到达，避免整块图先消失再重绘 */
+const forecast = computed<SurfaceForecast | null>(() => store.surface?.forecast ?? null);
+/** 所选算法与当前曲面算法不一致 = 正在切换（本地缓存未命中时会出现） */
+const switching = computed(
+  () => !isActual.value && !!forecast.value && forecast.value.algorithm !== store.surfaceAlgorithm
+);
 const emptyText = computed(() => {
   if (isActual.value) return '等待实测曲面…';
+  if (switching.value) return `切换 ${algorithmShort(store.surfaceAlgorithm)} 中…`;
   if (forecast.value?.reason) return forecast.value.reason;
   return `等待 ${algorithmShort(selectedAlgorithm.value)} 预测曲面…`;
 });
@@ -90,8 +105,34 @@ const algorithmChoices = computed(() =>
 const selectedAlgorithm = computed({
   get: () => store.surfaceAlgorithm || store.algorithmOptions[0] || 'RF_LSTM',
   set: (value: string) => {
-    void store.loadSurface(300, value);
+    void store.loadSurface(SURFACE_WINDOW_CUTS, value);
   }
+});
+
+/** 训练留出集 MAE（/status.algorithms[x].metrics.holdout_mae），与预测面板、设置抽屉同口径 */
+function holdoutMae(name: string): number | null {
+  const metrics = store.algorithms?.[name]?.metrics as Record<string, unknown> | null | undefined;
+  const value = metrics?.holdout_mae;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** 所有已启用算法的 MAE：曲面为单选，但 MAE 全部列出，切换前可直接对比 */
+const maeRows = computed(() => {
+  const rows = store.algorithmOptions.map((name, index) => {
+    const mae = holdoutMae(name);
+    return {
+      name,
+      short: algorithmShort(name),
+      color: algorithmColor(name, index),
+      maeText: mae === null ? '—' : fmt(mae, 2),
+      mae
+    };
+  });
+  const scored = rows.filter((row) => row.mae !== null);
+  const best = scored.length >= 2
+    ? scored.reduce((a, b) => ((b.mae as number) < (a.mae as number) ? b : a)).name
+    : null;
+  return rows.map((row) => ({ ...row, best: row.name === best }));
 });
 
 const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
@@ -149,6 +190,29 @@ const stats = computed(() => {
 
 const hasData = computed(() => rows.value.length > 0 && model.value.max !== null);
 
+/** 色标 / z 轴范围：实测固定 0–60 MPa，便于不同时刻直接对照；
+ *  预测按自身数值范围收紧——预测值通常集中在 30 MPa 附近，
+ *  沿用 0–60 会把整片曲面压成同一档色、也看不出刀与刀之间的起伏。 */
+const zRange = computed(() => {
+  if (isActual.value) return { min: 0, max: HYDRAULIC.maxValid, adaptive: false };
+  const valid = rows.value.flatMap((row) => row.vals.filter((value): value is number => isValid(value)));
+  if (!valid.length) return { min: 0, max: HYDRAULIC.maxValid, adaptive: false };
+  let min = Math.min(...valid);
+  let max = Math.max(...valid);
+  // 至少保留 5 MPa 跨度：范围过窄会把正常的数值抖动放大成虚假的尖峰
+  const MIN_SPAN = 5;
+  if (max - min < MIN_SPAN) {
+    const mid = (min + max) / 2;
+    min = mid - MIN_SPAN / 2;
+    max = mid + MIN_SPAN / 2;
+  }
+  return {
+    min: Math.max(0, Math.floor(min)),
+    max: Math.ceil(max),
+    adaptive: true
+  };
+});
+
 const subText = computed(() => {
   if (!rows.value.length) return `工作面压力分布 / ${emptyText.value}`;
   const first = rows.value[0];
@@ -156,22 +220,39 @@ const subText = computed(() => {
   if (!isActual.value) {
     const base = forecast.value?.base_cut;
     const name = algorithmShort(forecast.value?.algorithm ?? selectedAlgorithm.value);
+    const suffix = switching.value ? ` · 切换至 ${algorithmShort(store.surfaceAlgorithm)} 中…` : '';
     return `连续 ${rows.value.length} 刀 · ${nSupports.value} 支架 · ${name}` +
-      (base ? ` · 基准 #${base}` : '');
+      (base ? ` · 基准 #${base}` : '') + suffix;
   }
   return `最近 ${rows.value.length} 刀 / ${nSupports.value} 个支架 / 实测 / 第 ${first.cut_no}–${last.cut_no} 刀`;
 });
 
-/** 同一刀内无效支架用最近有效值补齐，避免曲面出现空洞 */
+/** 同一刀内无效支架用两侧最近有效值线性插值，避免曲面出现 0 值深坑。
+ *  整刀无效已在 rows 过滤，走到最后回退 0 只是理论兜底。 */
 function fillValue(values: CutValues, index: number): number {
   const raw = values[index];
   if (isValid(raw)) return raw as number;
-  for (let offset = 1; offset < values.length; offset += 1) {
-    const left = values[index - offset];
-    const right = values[index + offset];
-    if (isValid(left)) return left as number;
-    if (isValid(right)) return right as number;
+  let left = -1;
+  let right = -1;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (isValid(values[i])) {
+      left = i;
+      break;
+    }
   }
+  for (let i = index + 1; i < values.length; i += 1) {
+    if (isValid(values[i])) {
+      right = i;
+      break;
+    }
+  }
+  if (left >= 0 && right >= 0) {
+    const a = values[left] as number;
+    const b = values[right] as number;
+    return a + ((b - a) * (index - left)) / (right - left);
+  }
+  if (left >= 0) return values[left] as number;
+  if (right >= 0) return values[right] as number;
   return 0;
 }
 
@@ -205,13 +286,13 @@ function surfaceData(): {
   });
   if (isActual.value) {
     // 实测保留至少 50 m 视角
-    return { data, shape: [list.length, n], xMin: 0, xMax: Math.max(50, xMax), origin };
+    return { data, shape: [list.length, n], xMin: 0, xMax: Math.max(50, Math.ceil(xMax)), origin };
   }
   // 预测轴左端 = 当前最新一刀（基准刀）所在距离，右端 = 最后一个预测刀；
-  // 随推进距离和预测刀数动态变化，不写死 300。
+  // 随推进距离和预测刀数动态变化，不写死窗口刀数。取整以避免 3 位小数刻度挤在原点。
   const baseDistance = forecast.value?.base_distance_m ?? list[0]?.distance_m ?? 0;
-  const xMin = Math.max(0, baseDistance - origin);
-  return { data, shape: [list.length, n], xMin, xMax: Math.max(xMin + 1, xMax), origin };
+  const xMin = Math.max(0, Math.floor(baseDistance - origin));
+  return { data, shape: [list.length, n], xMin, xMax: Math.max(xMin + 1, Math.ceil(xMax)), origin };
 }
 
 /** 工作推进距离刻度：整数保持整数，带小数时固定保留 3 位（数据精度为 0.001 m）。
@@ -224,9 +305,19 @@ function formatDistanceTick(value: number): string {
 
 function buildOption() {
   const { data, shape, xMin, xMax, origin } = surfaceData();
-  const maxZ = Math.max(60, Math.ceil((model.value.max ?? 60) / 5) * 5);
+  // 实测固定 0–60 MPa，预测用自适应色标范围（见 zRange）
+  const { min: zMin, max: zMax } = zRange.value;
   return {
     backgroundColor: 'transparent',
+    graphic: [
+      {
+        type: 'text',
+        right: 4,
+        top: 2,
+        silent: true,
+        style: { text: '顶板压力/MPa', fill: '#90caf9', fontSize: 9 }
+      }
+    ],
     tooltip: {
       formatter: (params: any) => {
         const [x, y, z] = params.value as [number, number, number];
@@ -239,63 +330,81 @@ function buildOption() {
             ? `第 ${row.cut_no} 刀`
             : '';
         return `${params.seriesName}${cutLabel ? `<br>${cutLabel}` : ''}<br>` +
-          `工作面距离：${x.toFixed(1)} m<br>宽度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
+          `工作面距离：${x.toFixed(1)} m<br>工作面长度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
       }
     },
     visualMap: {
       show: true,
-      min: 0,
-      max: maxZ,
+      min: zMin,
+      max: zMax,
       dimension: 2,
       seriesIndex: 0,
       right: 10,
-      top: 'middle',
+      top: 22,
       itemWidth: 14,
-      itemHeight: 92,
-      text: [String(maxZ), '0'],
+      itemHeight: 78,
+      text: [String(zMax), String(zMin)],
       textStyle: { color: '#90caf9', fontSize: 9 },
+      // 参考图（3d_color_map.jpg）的 jet 色序：深紫→蓝→青→绿→黄→红→深红
+      // 深色大屏下保留深蓝起点，但避免低值完全融入背景
       inRange: {
-        color: ['#2b0a6b', '#3b0f8f', '#2f37c8', '#1e88e5', '#00bcd4', '#43a047', '#c6e600', '#ffeb3b', '#ff9800', '#e53935', '#b71c1c']
+        color: [
+          '#2a0a5e',
+          '#1b2fd6',
+          '#0b6df0',
+          '#00b8ff',
+          '#00e5c0',
+          '#00c853',
+          '#a8e000',
+          '#ffe600',
+          '#ffa000',
+          '#ff3d00',
+          '#e53935',
+          '#b71c1c'
+        ]
       }
     },
     xAxis3D: {
       type: 'value',
       name: '工作面距离(m)',
+      nameGap: 30,
       min: xMin,
       max: xMax,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: { color: '#90caf9', fontSize: 8, formatter: formatDistanceTick }
+      axisLabel: { color: '#90caf9', fontSize: 8, margin: 6, formatter: formatDistanceTick }
     },
     yAxis3D: {
       type: 'value',
-      name: '工作面宽度(m)',
+      name: '工作面长度(m)',
+      nameGap: 28,
+      nameTextStyle: { color: '#90caf9', fontSize: 9 },
       min: 0,
       max: FACE_WIDTH,
-      nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: { color: '#90caf9', fontSize: 8 }
+      axisLabel: { color: '#90caf9', fontSize: 8, margin: 6 }
     },
     zAxis3D: {
       type: 'value',
       name: '顶板压力(MPa)',
-      min: 0,
-      max: maxZ,
+      nameGap: 14,
+      min: zMin,
+      max: zMax,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       axisLine: { lineStyle: { color: '#90caf9' } },
-      axisLabel: { color: '#90caf9', fontSize: 8 }
+      axisLabel: { color: '#90caf9', fontSize: 8, margin: 6 }
     },
     grid3D: {
       boxWidth: 300,
       boxHeight: 100,
       boxDepth: 90,
       // 留出四周安全边距：轴名称、刻度不被面板边缘裁掉
-      left: '3%',
-      top: '2%',
-      width: '94%',
-      height: '94%',
+      left: '5%',
+      top: '3%',
+      width: '82%',
+      height: '84%',
       viewControl: {
-        distance: 290,
+        distance: 305,
         alpha: 30,
         beta: 40,
         autoRotate: false,
@@ -307,6 +416,8 @@ function buildOption() {
       light: { main: { intensity: 1.2, shadow: true, shadowQuality: 'high' }, ambient: { intensity: 0.3 } },
       axisPointer: { lineStyle: { color: '#ff9100' } },
       axisLine: { lineStyle: { color: '#1e3a5a' } },
+      // 参考图的网格：浅色坐标网格 + 低透明度曲面线框（0.22）；不用默认的黑色 0.5 逐点线框，否则会糊成黑面
+      splitLine: { show: true, lineStyle: { color: 'rgba(144,202,249,0.16)', width: 1 } },
       postEffect: { enable: false }
     },
     series: [
@@ -317,11 +428,12 @@ function buildOption() {
         data,
         dataShape: shape,
         shading: 'color',
+        // 保留细网格以便看出“每刀 × 每支架”的数据结构，但透明度很低，不会把颜色压成黑面
         wireframe: {
           show: true,
-          lineStyle: { color: 'rgba(0,0,0,0.32)', width: 0.4 }
+          lineStyle: { color: 'rgba(6, 18, 38, 0.22)', width: 0.4 }
         },
-        itemStyle: { opacity: 0.96 },
+        itemStyle: { opacity: 1 },
         emphasis: { itemStyle: { opacity: 1 } }
       }
     ]
@@ -365,5 +477,41 @@ onMounted(() => render());
 .window-picker :deep(.el-segmented__item) {
   padding: 0 7px;
   font-size: 11px;
+}
+
+/* 各算法 MAE：色点与曲线算法配色一致，固定展示；最优项加粗 */
+.mae-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 2px 4px 0;
+  font-size: 10px;
+  color: #90caf9;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mae-label {
+  color: #78909c;
+  letter-spacing: 0.5px;
+}
+
+.mae-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mae-item.best {
+  color: #fff;
+  font-weight: 600;
+}
+
+.mae-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 </style>

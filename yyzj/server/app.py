@@ -236,13 +236,13 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         rows.reverse()
         items = []
         for c in rows:
-            pred = await run(db.get_prediction, face, c["cut_no"])
             items.append({
                 "cut_no": c["cut_no"],
                 "distance_m": c["distance_m"],
                 "cut_time": c["cut_time"],
                 "values": c["values"],
-                "predicted": pred["values"] if pred else None,
+                # 预测面板只取 forecast；这里不再逐刀查预测表（100 次查询是切换算法的主要固定开销）
+                "predicted": None,
             })
         # 支架数以实际数据长度为准，不依赖配置里的 172
         n_supports = len(rows[-1]["values"]) if rows else int(cfg.face.n_supports)

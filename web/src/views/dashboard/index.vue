@@ -10,7 +10,7 @@
         <InversionPanel mode="actual" class="panel-cell" />
         <InversionPanel mode="prediction" class="panel-cell" />
       </div>
-      <!-- 右侧输出：每个支架的上一刀实测 / 下一刀预测 -->
+      <!-- 右侧支架立柱压力数据表：每个支架的上一刀实测 / 下一刀预测 -->
       <OutputPanel class="output-cell" />
     </div>
 
@@ -32,15 +32,16 @@ import { useRealtime } from '@/composables/useRealtime';
 import { useScreenStore } from '@/store/modules/screen';
 
 /**
- * 大屏主页：左侧 2×2 实时视图 + 右侧逐支架输出，另有审核/模型/历史抽屉。
- * 左右宽度比例为 4:1；输出面板可切换实测/预测/全部。
+ * 大屏主页：左侧 2×2 实时视图 + 右侧支架立柱压力数据表，另有审核/模型/历史抽屉。
+ * 左右宽度比例为 4:1；压力表可切换实测/预测/全部。
  */
 useRealtime();
 
 const store = useScreenStore();
 let surfaceTimer: number | undefined;
 onMounted(() => {
-  void store.loadSurface();
+  // 首屏曲面出来后再预取其他算法：切换算法时直接命中本地缓存，不必等后端递推
+  void store.loadSurface().then(() => store.prefetchSurfaces());
   // 历史曲面每 30 秒刷新一次；实时曲线仍由 WebSocket 驱动
   surfaceTimer = window.setInterval(() => void store.loadSurface(), 30000);
 });

@@ -12,6 +12,16 @@
           {{ algorithmShort(name) }}
         </el-checkbox>
       </el-checkbox-group>
+      <!-- 默认三条曲线同等显示；勾选后在已选算法中高亮留出 MAE 最优，其余变暗 -->
+      <el-checkbox
+        v-if="!isActual && seriesList.length > 1"
+        v-model="highlightBest"
+        size="small"
+        class="best-toggle"
+        title="在已勾选算法中高亮训练留出 MAE 最优的曲线，其余曲线变暗"
+      >
+        高亮最优
+      </el-checkbox>
     </template>
     <template #stats>
       <StatBox :label="statsLabel.max" :value="`${fmt(stats.max, 1)} MPa`" />
@@ -23,6 +33,19 @@
     <div class="chart-wrap">
       <div ref="chartEl" class="module-chart"></div>
       <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
+    </div>
+    <!-- 各已勾选算法的训练留出 MAE：固定显示；“高亮最优”只影响曲线高亮 -->
+    <div v-if="maeRows.length" class="mae-row" title="训练留出集 MAE（MPa）；加粗为最优，与“高亮最优”开关无关">
+      <span class="mae-label">MAE</span>
+      <span
+        v-for="row in maeRows"
+        :key="row.name"
+        class="mae-item"
+        :class="{ best: row.best }"
+      >
+        <span class="mae-dot" :style="{ background: row.color }"></span>
+        {{ row.short }} {{ row.maeText }}
+      </span>
     </div>
   </ModulePanel>
 </template>
@@ -66,6 +89,9 @@ const chart = useECharts(chartEl);
 
 /** 面板本地勾选：与 store 的全局选择双向同步 */
 const picked = ref<string[]>([...store.selectedAlgorithms]);
+/** 是否高亮最优：默认关闭，已勾选曲线同等显示；勾选后高亮留出 MAE 最优、其余变暗。
+ *  各算法 MAE 文本固定显示，本开关只控制曲线高亮。 */
+const highlightBest = ref(false);
 watch(
   () => store.selectedAlgorithms,
   (value) => {
@@ -93,12 +119,60 @@ const isValid = (value: number | null | undefined) => isValidPressure(value, HYD
 
 /** 当前要画的预测曲线（按勾选顺序）；实测模式为空 */
 const seriesList = computed<AlgorithmSeries[]>(() => (isActual.value ? [] : store.predictionSeries));
+
+/** 训练留出集 MAE（/status.algorithms[x].metrics.holdout_mae），“最优”的唯一判定依据 */
+function holdoutMae(name: string): number | null {
+  const metrics = store.algorithms?.[name]?.metrics as Record<string, unknown> | null | undefined;
+  const value = metrics?.holdout_mae;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** 留出 MAE 最优：MAE 文本行始终按此标注，与“高亮最优”开关无关 */
+const maeBestAlgorithm = computed<string | null>(() => {
+  if (isActual.value) return null;
+  const scored = seriesList.value
+    .map((series) => ({ name: series.algorithm, mae: holdoutMae(series.algorithm) }))
+    .filter((item): item is { name: string; mae: number } => item.mae !== null);
+  if (scored.length < 2) return null;
+  return scored.reduce((a, b) => (b.mae < a.mae ? b : a)).name;
+});
+
+/** 曲线高亮算法：仅在开启“高亮最优”时返回 MAE 最优；
+ *  未开启时不造“最优”，所有曲线按普通样式显示（MAE 文本行照常显示）。 */
+const bestAlgorithm = computed<string | null>(() =>
+  isActual.value || !highlightBest.value ? null : maeBestAlgorithm.value
+);
+
+/** 各已勾选算法的留出 MAE 文本行：预测面板固定显示 */
+const maeRows = computed(() => {
+  if (isActual.value) return [];
+  return seriesList.value.map((series, index) => {
+    const mae = holdoutMae(series.algorithm);
+    return {
+      name: series.algorithm,
+      short: algorithmShort(series.algorithm),
+      color: algorithmColor(series.algorithm, index),
+      maeText: mae === null ? '—' : fmt(mae, 2),
+      best: series.algorithm === maeBestAlgorithm.value
+    };
+  });
+});
+
+/** 绘制顺序：最优置顶（最后绘制、层级最高），其余保持勾选顺序 */
+const orderedSeries = computed<AlgorithmSeries[]>(() => {
+  const best = bestAlgorithm.value;
+  if (!best) return seriesList.value;
+  const bestSeries = seriesList.value.find((series) => series.algorithm === best);
+  if (!bestSeries) return seriesList.value;
+  return [bestSeries, ...seriesList.value.filter((series) => series.algorithm !== best)];
+});
+
 /** 算法名 → 完整曲线信息（tooltip 用算法名做键，显示标题与版本） */
 const seriesMeta = computed<Record<string, AlgorithmSeries>>(() =>
   Object.fromEntries(seriesList.value.map((series) => [series.algorithm, series]))
 );
-/** 统计卡片与最大点只按“主算法”（选中的第一条）计算 */
-const primary = computed<AlgorithmSeries | null>(() => seriesList.value[0] ?? null);
+/** 统计卡片与最大点只按“最优算法”（没有最优时取第一条）计算 */
+const primary = computed<AlgorithmSeries | null>(() => orderedSeries.value[0] ?? null);
 const values = computed<(number | null)[]>(() =>
   isActual.value ? (store.reading?.values ?? []) : (primary.value?.values ?? [])
 );
@@ -109,9 +183,13 @@ const hasData = computed(() =>
     : seriesList.value.some((series) => series.values.some((value) => isValid(value)))
 );
 
-const statsLabel = computed(() =>
-  isActual.value ? { max: '最大压力', avg: '平均压力' } : { max: '最大预测', avg: '平均预测' }
-);
+const statsLabel = computed(() => {
+  if (isActual.value) return { max: '最大压力', avg: '平均压力' };
+  const name = primary.value?.algorithm;
+  if (!name) return { max: '最大预测', avg: '平均预测' };
+  const short = algorithmShort(name);
+  return { max: `最大预测 · ${short}`, avg: `平均预测 · ${short}` };
+});
 
 const stats = computed(() => {
   const valid = values.value.filter((value): value is number => isValid(value));
@@ -178,8 +256,10 @@ interface LineSpec {
   color?: string;
   /** 线型：实线 / 虚线节奏（数组为 dash-gap） */  lineType?: string | number[];
   width?: number;
+  /** 对比曲线降低不透明度，高亮最优曲线 */
+  opacity?: number;
   area?: boolean;
-  /** 最大点只挂在第一条曲线上，避免重复 */
+  /** 最大点只挂在最优曲线上，避免重复 */
   primary?: boolean;
 }
 
@@ -203,7 +283,8 @@ function toSeries(spec: LineSpec, index: number) {
     lineStyle: {
       width: spec.width ?? 1.8,
       type: spec.lineType ?? 'solid',
-      ...(spec.color ? { color: spec.color } : {})
+      ...(spec.color ? { color: spec.color } : {}),
+      ...(spec.opacity === undefined ? {} : { opacity: spec.opacity })
     },
     itemStyle: spec.color ? { color: spec.color } : undefined,
     // 多曲线时鼠标悬浮某条，其他变淡；图例点击可单独隐藏
@@ -273,14 +354,19 @@ function renderLine() {
       area: true,
       primary: true
     }]
-    : seriesList.value.map((series, index) => ({
-      name: series.algorithm,
-      data: series.values.map((value) => (isValid(value) ? value : null)),
-      color: algorithmColor(series.algorithm, index),
-      lineType: algorithmLineType(),
-      width: series.algorithm === 'RF_LSTM' ? 2.2 : 2.0,
-      primary: index === 0
-    }));
+    : orderedSeries.value.map((series, index) => {
+      const isBest = series.algorithm === bestAlgorithm.value;
+      return {
+        name: series.algorithm,
+        data: series.values.map((value) => (isValid(value) ? value : null)),
+        color: algorithmColor(series.algorithm, index),
+        lineType: algorithmLineType(),
+        // 最优曲线加粗、不透明；其余作对比，降低不透明度但仍可读
+        width: bestAlgorithm.value ? (isBest ? 3 : 1.6) : (series.algorithm === 'RF_LSTM' ? 2.2 : 2.0),
+        opacity: bestAlgorithm.value && !isBest ? 0.45 : 1,
+        primary: index === 0
+      };
+    });
 
   chart.setOption({
     backgroundColor: 'transparent',
@@ -290,12 +376,30 @@ function renderLine() {
       : {
         top: 0,
         right: 8,
-        data: seriesList.value.map((series) => series.algorithm),
+        data: orderedSeries.value.map((series) => series.algorithm),
         itemWidth: 18,
         itemHeight: 8,
         itemGap: 14,
         textStyle: { color: '#b0bec5', fontSize: 10 },
-        inactiveColor: '#546e7a'
+        inactiveColor: '#546e7a',
+        // 最优项单独标记为 ★（最优），其余只显示短名，节省宽度
+        formatter: (name: string) => {
+          if (name === bestAlgorithm.value) return `★ ${algorithmShort(name)}（最优）`;
+          return algorithmShort(name);
+        },
+        // 图例悬浮：完整名称 + 版本 + 留出 MAE，说明“最优”的判定依据
+        tooltip: {
+          show: true,
+          formatter: (params: { name?: string }) => {
+            const name = params?.name ?? '';
+            const meta = seriesMeta.value[name];
+            const mae = holdoutMae(name);
+            const title = `${algorithmText(name)}${meta?.version ? ` ${meta.version}` : ''}`;
+            const metric = mae === null ? '留出集 MAE 未知' : `留出集 MAE ${fmt(mae, 2)} MPa`;
+            const badge = name === bestAlgorithm.value ? '<br>★ 最优：所选算法中留出集 MAE 最低' : '';
+            return `${title}<br>${metric}${badge}`;
+          }
+        }
       },
     tooltip: {
       trigger: 'axis',
@@ -306,7 +410,7 @@ function renderLine() {
         if (!items.length) return '';
         const rows = items.map((item) => {
           const meta = seriesMeta.value[item?.seriesName];
-          const label = meta ? `${meta.algorithm} ${meta.version}` : (item?.seriesName ?? '');
+          const label = meta ? `${meta.algorithm} ${meta.version}${item?.seriesName === bestAlgorithm.value ? ' ★最优' : ''}` : (item?.seriesName ?? '');
           const text = item?.value === null || item?.value === undefined
             ? '无效'
             : `${Number(item.value).toFixed(1)} MPa`;
@@ -369,7 +473,7 @@ function render() {
 }
 
 watch(
-  () => [smoke(), store.warnMpa, store.dangerMpa, store.selectedAlgorithms.join(',')],
+  () => [smoke(), store.warnMpa, store.dangerMpa, store.selectedAlgorithms.join(','), store.algorithms, highlightBest.value],
   () => render()
 );
 
@@ -413,5 +517,87 @@ onMounted(() => render());
 
 .algo-picker :deep(.el-checkbox__input.is-checked + .el-checkbox__label) {
   color: #4fc3f7;
+}
+
+/* “高亮最优”开关：黄色描边 + 黄字，勾选后整块填充黄底、深色字，和算法勾选明显区分 */
+.best-toggle {
+  height: 20px;
+  margin-right: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid #ffb300;
+  border-radius: 10px;
+  background: rgba(255, 179, 0, 0.16);
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s, color 0.2s;
+}
+
+.best-toggle:hover,
+.best-toggle:focus-within {
+  border-color: #ffd54f;
+  background: rgba(255, 213, 79, 0.28);
+}
+
+.best-toggle.is-checked {
+  border-color: #ffd54f;
+  background: #ffd54f;
+  box-shadow: 0 0 8px rgba(255, 213, 79, 0.55);
+}
+
+/* 勾选框在黄色胶囊内保持深色，避免 Element 默认蓝色方块 */
+.best-toggle :deep(.el-checkbox__inner) {
+  background-color: rgba(7, 15, 26, 0.72);
+  border-color: #ffb300;
+}
+
+.best-toggle.is-checked :deep(.el-checkbox__inner) {
+  background-color: #1a2634;
+  border-color: #1a2634;
+}
+
+.best-toggle :deep(.el-checkbox__label) {
+  font-size: 11px;
+  padding-left: 4px;
+  color: #ffd54f;
+  font-weight: 600;
+}
+
+.best-toggle.is-checked :deep(.el-checkbox__input.is-checked + .el-checkbox__label) {
+  color: #1a2634;
+}
+
+/* 各算法 MAE：色点与曲线颜色一致；最优项提亮并加 ★ */
+.mae-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 2px 4px 0;
+  font-size: 10px;
+  color: #90caf9;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mae-label {
+  color: #78909c;
+  letter-spacing: 0.5px;
+}
+
+.mae-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mae-item.best {
+  color: #fff;
+  font-weight: 600;
+}
+
+.mae-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 </style>

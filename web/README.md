@@ -47,7 +47,7 @@ src/
     index.vue               顶栏 + 左侧 2×2 面板 + 右侧输出（4:1） + 数据审核/预警抽屉 + 模型管理 + 历史抽屉
     components/
       ScreenHeader.vue      标题、连接/数据源/模型与实测 MAE、设置/历史/待处理入口、时钟
-      InversionPanel.vue    围岩压力 3D 颜色映射曲面（实测/预测，echarts-gl surface）
+      InversionPanel.vue    工作面压力分布 3D 颜色映射曲面（实测/预测，echarts-gl surface）
       HydraulicPanel.vue    液压支架实测/预测曲线（mode=actual/prediction）
       OutputPanel.vue       右侧逐支架输出：上一刀实测 / 下一刀预测 / 差值，可切换显示
       ReviewDrawer.vue      数据审核 / 预警信息抽屉
@@ -69,13 +69,13 @@ legacy/                     改造前的单文件大屏（回退用，现场验�
 大屏只展示有真实数据源的内容，**不拼接任何前端模拟数据**：
 
 - 液压支架：全部来自服务端（WebSocket 快照 + 每刀读数 + 预测 + `/cuts` 历史），阈值取 `settings.warn_mpa/danger_mpa`。实测用实线、预测用虚线，分两个面板显示。
-- 围岩压力 3D 颜色映射：取 `/surface` 最近 300 刀的实测/预测矩阵，x=工作面距离、y=工作面宽度、z=顶板压力，绘制连续曲面并按压力着色；右侧色标、黑色网格，参照 `3d_color_map.jpg`。无效读数用邻近有效值补齐。
+- 工作面压力分布 3D 颜色映射：取 `/surface` 最近 100 刀（`SURFACE_WINDOW_CUTS`）的实测矩阵或未来 10/20/30 刀预测矩阵，x=工作面距离、y=工作面长度、z=顶板压力，绘制连续曲面并按压力着色；jet 色板、固定 0–60 MPa 色标、浅色坐标网格，参照 `3d_color_map.jpg`。无效读数按两侧最近有效值线性插值。
 - 预警：只显示服务端告警（快照里的最近 20 条 + 后续实时消息），已合并到审核抽屉的“预警信息”页签。
 - 历史数据：`/history/cuts` 提供刀列表，`/history/supports/{n}` 提供单支架跨刀序列，详情复用 `/review/cuts/{cut_no}`；旧服务端无 `/history/*` 时自动退回 `/cuts`。
 - 审核抽屉：`/review/cuts`、`/settings`、`/train/*`（审核模式、忽略/确认/作废），全部为服务端数据。
 - 模型管理：顶栏「设置」打开，使用 `/models`、`/settings`、`/train/*`。
 
 改造前的 InSAR / 光纤应力 / 光纤振动 / FBG 面板与 `SIM_ALERTS` 演示告警已删除
-（对应 `constants/insar.ts`、`telemetry.ts` 一并移除）。3D 围岩压力反演已按真实支架压力恢复，
+（对应 `constants/insar.ts`、`telemetry.ts` 一并移除）。工作面压力分布已按真实支架压力恢复，
 使用 `echarts-gl` 渲染；不再保留振动频率/速率/加速度等无数据源的 3D 模式。
 若现场将来确有这些数据源，再按后端接口新增面板。

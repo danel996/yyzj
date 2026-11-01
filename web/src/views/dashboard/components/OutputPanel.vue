@@ -1,5 +1,5 @@
 <template>
-  <ModulePanel title="输出">
+  <ModulePanel title="支架立柱压力数据表">
     <template #actions>
       <el-segmented v-model="viewMode" :options="VIEW_OPTIONS" size="small" />
     </template>
@@ -53,7 +53,7 @@ import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure, levelByThreshold, levelClass } from '@/utils/format';
 
 /**
- * 输出面板：实时列出每个支架的上一刀实测压力和下一刀预测压力。
+ * 支架立柱压力数据表：实时列出每个支架的上一刀实测压力和下一刀预测压力。
  * 通过标题右侧的分段按钮切换「实测 / 预测 / 全部」，不重新请求数据。
  * 勾选多个算法时按算法追加预测列与差值列；单算法时外观与改造前一致。
  */

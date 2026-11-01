@@ -123,5 +123,8 @@ export function algorithmColor(name: string, index = 0): string {
   return fixed[name] ?? ALGORITHM_COLORS[index % ALGORITHM_COLORS.length];
 }
 
+/** 工作面压力分布默认窗口：300 刀压在半个屏宽内会糊成色带，100 刀能保留尖峰形态 */
+export const SURFACE_WINDOW_CUTS = 100;
+
 export const algorithmText = (name: string) => ALGORITHM_TEXT[name] ?? name;
 export const algorithmShort = (name: string) => ALGORITHM_SHORT[name] ?? name;

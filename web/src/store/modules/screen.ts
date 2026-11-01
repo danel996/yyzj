@@ -14,7 +14,7 @@ import type {
   SurfaceData
 } from '@/api/types';
 import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, WS_URL } from '@/config';
-import { algorithmText } from '@/constants/screen';
+import { SURFACE_WINDOW_CUTS, algorithmText } from '@/constants/screen';
 
 /** 服务端尚未推送设置时的兜底值（与 config.toml 一致，审核默认 hybrid） */
 const DEFAULT_SETTINGS: Settings = {
@@ -61,6 +61,10 @@ export const useScreenStore = defineStore('screen', () => {
   const surface = ref<SurfaceData | null>(null);
   /** 3D 工作面压力分布预测当前选择的算法 */
   const surfaceAlgorithm = ref('RF_LSTM');
+  /** 各算法最近一次曲面数据：切换算法时先显示缓存，不必等后端重新递推 30 刀 */
+  const surfaceCache = new Map<string, SurfaceData>();
+  /** 当前算法首次加载中（有缓存时切换不进入 loading，避免曲面闪白） */
+  const surfaceLoading = ref(false);
   let surfaceSeq = 0;
 
   // ---------- 抽屉刷新信号 ----------
@@ -219,9 +223,11 @@ export const useScreenStore = defineStore('screen', () => {
       case 'model_updated':
         model.value = message.data as ModelInfo;
         modelTick.value += 1;
+        clearSurfaceCache();
         break;
       case 'algorithms_updated':
         algorithms.value = { ...(message.data as Record<string, AlgorithmStatus>) };
+        clearSurfaceCache();
         break;
       case 'settings_updated':
         applySettings(message.data as Settings);
@@ -282,16 +288,46 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   // ---------- HTTP ----------
-  async function loadSurface(limit = 300, algorithm = surfaceAlgorithm.value) {
+  async function loadSurface(limit = SURFACE_WINDOW_CUTS, algorithm = surfaceAlgorithm.value) {
     surfaceAlgorithm.value = algorithm;
     const seq = ++surfaceSeq;
+    const cached = surfaceCache.get(algorithm);
+    if (cached) {
+      // 该算法已加载过：立即切换曲面，再在后台刷新，用户不用盯着“等待预测曲面…”
+      surface.value = cached;
+      surfaceLoading.value = false;
+    } else {
+      surfaceLoading.value = true;
+    }
     try {
       const data = await api.fetchSurface(limit, algorithm);
-      // 只接受最后一次请求，快速切换算法时避免旧响应覆盖新曲面
-      if (seq === surfaceSeq) surface.value = data;
+      surfaceCache.set(algorithm, data);
+      // 只接受最后一次请求且算法仍是当前选择，快速切换算法时避免旧响应覆盖新曲面
+      if (seq === surfaceSeq && surfaceAlgorithm.value === algorithm) surface.value = data;
     } catch {
       // 保留上一次曲面；服务端不可用时不要清空大屏
+    } finally {
+      if (seq === surfaceSeq) surfaceLoading.value = false;
     }
+  }
+
+  /** 后台预取其他算法的曲面：首屏渲染完成后调用，切换算法可直接出图。
+   *  预取失败不影响主流程，切换时仍会按需请求。 */
+  async function prefetchSurfaces(limit = SURFACE_WINDOW_CUTS) {
+    const names = algorithmOptions.value.filter((name) => !surfaceCache.has(name));
+    for (const name of names) {
+      try {
+        const data = await api.fetchSurface(limit, name);
+        surfaceCache.set(name, data);
+      } catch {
+        // 忽略：页面仍可用，切换时重新请求
+      }
+    }
+  }
+
+  /** 模型/算法更新后旧曲面已失效，清空缓存避免切换时闪出旧版本的预测 */
+  function clearSurfaceCache() {
+    surfaceCache.clear();
   }
 
   async function saveSettings(patch: Partial<Settings>) {
@@ -322,6 +358,7 @@ export const useScreenStore = defineStore('screen', () => {
     alerts,
     surface,
     surfaceAlgorithm,
+    surfaceLoading,
     warnMpa,
     dangerMpa,
     reviewTick,
@@ -334,6 +371,7 @@ export const useScreenStore = defineStore('screen', () => {
     saveSettings,
     setAlgorithms,
     loadSurface,
+    prefetchSurfaces,
     applyPending,
     applyBacklog
   };

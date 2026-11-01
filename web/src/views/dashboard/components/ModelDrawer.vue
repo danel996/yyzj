@@ -14,6 +14,23 @@
         <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
       </div>
 
+      <!-- 数据源 / 在线版本与实测 MAE / 训练陈旧度：原顶栏状态，迁入设置抽屉 -->
+      <div class="drawer-status">
+        <span class="srv-chip" title="数据来源：仿真 / 现场">数据源 <b>{{ sourceText }}</b></span>
+        <span class="srv-chip" title="当前在线版本与最近 30 刀实测误差">
+          <b>{{ modelText }}</b>
+          <template v-if="maeText"> · 实测MAE <b>{{ maeText }}</b></template>
+        </span>
+        <span
+          v-if="staleness"
+          class="srv-chip stale-chip"
+          :class="staleness.className"
+          :title="staleness.title"
+        >
+          训练陈旧度 <b>{{ staleness.text }}</b>
+        </span>
+      </div>
+
       <div class="drawer-row">
         <span>审核模式</span>
         <el-select v-model="form.review_mode" style="width: 260px" @change="handleReviewModeChange">
@@ -124,6 +141,76 @@ const visible = ref(false);
 const models = ref<ModelVersion[]>([]);
 const lastRequest = ref<TrainRequest | null>(null);
 const form = reactive<Settings>({ ...store.settings });
+
+const sourceText = computed(() => {
+  const source = store.source;
+  if (source === 'sim') return '仿真';
+  if (source === 'remote') return '现场';
+  if (source === 'real') return '历史';
+  return source || '-';
+});
+
+const maeText = computed(() => {
+  const mae = store.liveMae?.mae;
+  return mae === null || mae === undefined ? '' : `${fmt(mae)} / 基线 ${fmt(store.liveMae?.baseline_mae)}`;
+});
+
+/** 在线版本：算法名 + 版本（RF_LSTM v0008） */
+const modelText = computed(() => {
+  const entries = Object.entries(store.algorithms || {});
+  if (entries.length) {
+    return entries.map(([name, status]) => `${name} ${status?.version ?? '未加载'}`).join(' · ');
+  }
+  return store.model?.version ?? '未加载';
+});
+
+function formatAge(hours: number): string {
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} 分钟`;
+  if (hours < 48) return `${hours.toFixed(1)} 小时`;
+  return `${(hours / 24).toFixed(1)} 天`;
+}
+
+function describeStaleness(age: number | null, behind: number | null) {
+  const level =
+    (age !== null && age > 168) || (behind !== null && behind > 150)
+      ? 2
+      : (age !== null && age > 48) || (behind !== null && behind > 60)
+        ? 1
+        : 0;
+  // 胶囊本身已写“训练陈旧度”，这里不再重复“训练”二字
+  const ageText = age === null ? '训练时间未知' : `${formatAge(age)}前`;
+  const behindText = behind === null ? '落后刀数未知' : `落后 ${behind} 刀`;
+  return {
+    level,
+    short: `${ageText} · ${behindText}`,
+    title:
+      `距上次训练：${age === null ? '未知' : formatAge(age)}；落后最新刀：${behind ?? '未知'} 刀。` +
+      '超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。'
+  };
+}
+
+/** 训练陈旧度：训练静默停摆时，版本号和预测曲线都可能看起来正常，必须有独立指示。
+ *  多个算法时取最陈旧的一条作为提示，悬停可看各自明细。 */
+const staleness = computed(() => {
+  const entries = Object.entries(store.algorithms || {}).filter(([, status]) => status?.version);
+  if (!entries.length) {
+    const m = store.model;
+    if (!m) return null;
+    const d = describeStaleness(m.age_hours ?? null, m.behind_cuts ?? null);
+    return { text: d.short, level: d.level, className: d.level === 2 ? 'danger' : d.level === 1 ? 'warn' : '', title: d.title };
+  }
+  const items = entries.map(([name, status]) => ({
+    name,
+    ...describeStaleness(status.age_hours ?? null, status.behind_cuts ?? null)
+  }));
+  const worst = items.reduce((a, b) => (b.level > a.level ? b : a), items[0]);
+  return {
+    text: worst.short,
+    level: worst.level,
+    className: worst.level === 2 ? 'danger' : worst.level === 1 ? 'warn' : '',
+    title: items.map((item) => `${item.name}：${item.title}`).join('\n')
+  };
+});
 
 const modelTagType = (status: string) => MODEL_TAG[status as ModelStatus] ?? 'info';
 const modelStatusText = (status: string) => MODEL_STATUS_TEXT[status as ModelStatus] ?? status;
@@ -269,6 +356,27 @@ defineExpose({ open, close, toggle });
   font-size: 15px;
   color: #4fc3f7;
   letter-spacing: 1px;
+}
+
+.drawer-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+/* 训练陈旧度：黄色提醒，红色表示训练很可能已静默停摆 */
+.stale-chip.warn {
+  color: var(--screen-warn);
+  border-color: var(--screen-warn);
+  background: rgba(255, 145, 0, 0.12);
+}
+
+.stale-chip.danger {
+  color: var(--screen-danger);
+  border-color: var(--screen-danger);
+  background: rgba(255, 23, 68, 0.15);
 }
 
 .drawer-row {

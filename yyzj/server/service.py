@@ -77,9 +77,11 @@ class Service:
         self.unavailable: dict[str, str] = {}
         # 加载失败的 (算法 → (版本, 原因))：同一版本不重复读权重、不重复告警
         self.failed: dict[str, tuple[str, str]] = {}
-        # 未来多刀预测曲面缓存：键为 (base_cut, 版本, horizons)，避免每 30 秒重复递推
-        self._forecast_key: tuple | None = None
-        self._forecast_cache: dict | None = None
+        # 未来多刀预测曲面缓存：键为 (算法, base_cut, 版本, horizons)，避免每 30 秒重复递推；
+        # 每个算法各留一条，用户来回切换算法时无需重新推理
+        self._forecast_cache: dict[tuple, dict] = {}
+        self._forecast_locks: dict[str, threading.Lock] = {}
+        self._forecast_lock_guard = threading.Lock()
 
     # ---------- 设置 ----------
     def settings(self) -> dict:
@@ -483,33 +485,49 @@ class Service:
             return {"algorithm": algorithm, "items": [], "reason": reason}
         version = rec["version"]
         key = (algorithm, int(base["cut_no"]), version, tuple(horizons))
-        if self._forecast_key == key and self._forecast_cache is not None:
-            return self._forecast_cache
-        try:
-            ys = rec["predictor"].predict_horizons(base["cut_no"], max(horizons))
-        except Exception as e:          # 多步预测失败只影响预测曲面，不影响下一刀预测
-            return {"algorithm": algorithm, "version": version, "items": [],
-                    "reason": f"预测失败：{e}"}
-        step = float(self.cfg.face.step_m)
-        base_distance = float(base["distance_m"] or 0)
-        items = []
-        for h in horizons:
-            items.append({
-                "horizon": int(h),
-                "cut_no": int(base["cut_no"]) + int(h),
-                "distance_m": round(base_distance + step * int(h), 3),
-                "values": to_json_values(ys[int(h) - 1]),
-            })
-        out = {
-            "algorithm": algorithm,
-            "title": title(algorithm),
-            "version": version,
-            "base_cut": base["cut_no"],
-            "base_distance_m": base["distance_m"],
-            "items": items,
-        }
-        self._forecast_key, self._forecast_cache = key, out
-        return out
+        cached = self._forecast_cache.get(key)
+        if cached is not None:
+            return cached
+        # 同一算法的并发请求（定时刷新 + 前端预取/切换）只递推一次；不同算法互不阻塞
+        with self._forecast_lock(algorithm):
+            cached = self._forecast_cache.get(key)
+            if cached is not None:
+                return cached
+            try:
+                ys = rec["predictor"].predict_horizons(base["cut_no"], max(horizons))
+            except Exception as e:          # 多步预测失败只影响预测曲面，不影响下一刀预测
+                return {"algorithm": algorithm, "version": version, "items": [],
+                        "reason": f"预测失败：{e}"}
+            step = float(self.cfg.face.step_m)
+            base_distance = float(base["distance_m"] or 0)
+            items = []
+            for h in horizons:
+                items.append({
+                    "horizon": int(h),
+                    "cut_no": int(base["cut_no"]) + int(h),
+                    "distance_m": round(base_distance + step * int(h), 3),
+                    "values": to_json_values(ys[int(h) - 1]),
+                })
+            out = {
+                "algorithm": algorithm,
+                "title": title(algorithm),
+                "version": version,
+                "base_cut": base["cut_no"],
+                "base_distance_m": base["distance_m"],
+                "items": items,
+            }
+            # 新刀 / 新版本后旧基准刀的预测已无意义，只保留当前基准刀的缓存
+            self._forecast_cache = {
+                k: v for k, v in self._forecast_cache.items()
+                if k[1] == key[1] and k[2] == key[2]
+            }
+            self._forecast_cache[key] = out
+            return out
+
+    def _forecast_lock(self, algorithm: str) -> threading.Lock:
+        """每个算法一把锁：预取与用户切换撞车时只算一次，不重复占用模型推理。"""
+        with self._forecast_lock_guard:
+            return self._forecast_locks.setdefault(algorithm, threading.Lock())
 
     def status(self) -> dict:
         latest = self.db.recent_cuts(self.face, 1)

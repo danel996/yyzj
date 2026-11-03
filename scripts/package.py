@@ -6,7 +6,7 @@
 dev    : source package, excludes .pixi/, var/, web/node_modules/, *.pyc
 deploy : field package, keeps .pixi/ (bundled runtime), excludes var/, web/node_modules/
 
-Both modes keep pb_hgb/ source only: pb_hgb/shuju/ and pb_hgb/models/*.joblib
+Both modes keep PB_HGB/ source only: PB_HGB/shuju/ and PB_HGB/models/*.joblib
 (field exports and pretrained weights) are never packaged.
 
 Output: packages/yyzj-{mode}-YYYYMMDD-HHMMSS.zip
@@ -35,9 +35,9 @@ def _ignore_factory(mode: str):
                 ignored.add(name)
             elif name == "node_modules" and base == ROOT / "web":
                 ignored.add(name)
-            elif name == "shuju" and base == ROOT / "pb_hgb":
+            elif name == "shuju" and base == ROOT / "PB_HGB":
                 ignored.add(name)
-            elif name.endswith(".joblib") and base == ROOT / "pb_hgb" / "models":
+            elif name.endswith(".joblib") and base == ROOT / "PB_HGB" / "models":
                 ignored.add(name)
             elif mode == "dev" and name == ".pixi" and base == ROOT:
                 ignored.add(name)

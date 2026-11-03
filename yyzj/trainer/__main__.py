@@ -16,6 +16,7 @@ import time
 import traceback
 
 from yyzj.config import load_config
+from yyzj.core import bundle
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.storage.db import APPROVED, Db
 from yyzj.trainer import core
@@ -70,12 +71,18 @@ def bootstrap_enabled(cfg, db, log=log):
     started: list[str] = []
     skipped: list[tuple[str, str]] = []
     for alg in enabled_algorithms(cfg):
-        if db.active_version(cfg.face.id, alg) is not None:
+        active = db.active_version(cfg.face.id, alg)
+        # 版本记录存在不等于权重还在：打包/清理/换机后可能出现“active 指向空目录”，
+        # 只看 active 会永远跳过，服务端于是长期加载失败。文件不全时强制重建。
+        if active is not None and bundle.available(cfg.models_dir, active["version"]):
             started.append(alg)
             continue
-        log(f"{title(alg)} 没有 active 模型，尝试 bootstrap")
+        if active is not None:
+            log(f"{title(alg)} 的 active 版本 {active['version']} 模型文件缺失，重新 bootstrap")
+        else:
+            log(f"{title(alg)} 没有 active 模型，尝试 bootstrap")
         try:
-            version = core.bootstrap(cfg, db, log=log, algorithm=alg)
+            version = core.bootstrap(cfg, db, log=log, force=active is not None, algorithm=alg)
         except Exception as e:      # 一个算法缺数据/训练失败不影响其他算法
             skipped.append((alg, str(e) or e.__class__.__name__))
             log(f"跳过 {title(alg)} 自举：{e}")

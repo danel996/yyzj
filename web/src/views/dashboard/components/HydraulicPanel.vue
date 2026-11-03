@@ -12,7 +12,7 @@
           {{ algorithmShort(name) }}
         </el-checkbox>
       </el-checkbox-group>
-      <!-- 默认三条曲线同等显示；勾选后在已选算法中高亮留出 MAE 最优，其余变暗 -->
+      <!-- 默认所有已勾选曲线同等显示；勾选后在已选算法中高亮留出 MAE 最优，其余变暗 -->
       <el-checkbox
         v-if="!isActual && seriesList.length > 1"
         v-model="highlightBest"
@@ -34,8 +34,8 @@
       <div ref="chartEl" class="module-chart"></div>
       <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
     </div>
-    <!-- 各已勾选算法的训练留出 MAE：固定显示；“高亮最优”只影响曲线高亮 -->
-    <div v-if="maeRows.length" class="mae-row" title="训练留出集 MAE（MPa）；加粗为最优，与“高亮最优”开关无关">
+    <!-- 全部已启用算法的训练留出 MAE：未勾选也显示，便于切换前对比；“高亮最优”只影响曲线高亮 -->
+    <div v-if="maeRows.length" class="mae-row" title="训练留出集 MAE（MPa）；列出全部算法，加粗为最优，与是否勾选/“高亮最优”无关">
       <span class="mae-label">MAE</span>
       <span
         v-for="row in maeRows"
@@ -127,8 +127,18 @@ function holdoutMae(name: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-/** 留出 MAE 最优：MAE 文本行始终按此标注，与“高亮最优”开关无关 */
-const maeBestAlgorithm = computed<string | null>(() => {
+/** 全部已启用算法中留出 MAE 最低（至少 2 个有指标才标最优），与是否勾选无关 */
+const allMaeBestAlgorithm = computed<string | null>(() => {
+  if (isActual.value) return null;
+  const scored = store.algorithmOptions
+    .map((name) => ({ name, mae: holdoutMae(name) }))
+    .filter((item): item is { name: string; mae: number } => item.mae !== null);
+  if (scored.length < 2) return null;
+  return scored.reduce((a, b) => (b.mae < a.mae ? b : a)).name;
+});
+
+/** 已勾选算法中留出 MAE 最优：只用于“高亮最优”曲线，MAE 文本行按全部算法单独判定 */
+const selectedBestAlgorithm = computed<string | null>(() => {
   if (isActual.value) return null;
   const scored = seriesList.value
     .map((series) => ({ name: series.algorithm, mae: holdoutMae(series.algorithm) }))
@@ -137,23 +147,23 @@ const maeBestAlgorithm = computed<string | null>(() => {
   return scored.reduce((a, b) => (b.mae < a.mae ? b : a)).name;
 });
 
-/** 曲线高亮算法：仅在开启“高亮最优”时返回 MAE 最优；
+/** 曲线高亮算法：仅在开启“高亮最优”时返回已勾选算法中的 MAE 最优；
  *  未开启时不造“最优”，所有曲线按普通样式显示（MAE 文本行照常显示）。 */
 const bestAlgorithm = computed<string | null>(() =>
-  isActual.value || !highlightBest.value ? null : maeBestAlgorithm.value
+  isActual.value || !highlightBest.value ? null : selectedBestAlgorithm.value
 );
 
-/** 各已勾选算法的留出 MAE 文本行：预测面板固定显示 */
+/** 全部已启用算法的留出 MAE 文本行：预测面板固定显示，未勾选也列出 */
 const maeRows = computed(() => {
   if (isActual.value) return [];
-  return seriesList.value.map((series, index) => {
-    const mae = holdoutMae(series.algorithm);
+  return store.algorithmOptions.map((name, index) => {
+    const mae = holdoutMae(name);
     return {
-      name: series.algorithm,
-      short: algorithmShort(series.algorithm),
-      color: algorithmColor(series.algorithm, index),
+      name,
+      short: algorithmShort(name),
+      color: algorithmColor(name, index),
       maeText: mae === null ? '—' : fmt(mae, 2),
-      best: series.algorithm === maeBestAlgorithm.value
+      best: name === allMaeBestAlgorithm.value
     };
   });
 });
@@ -507,6 +517,25 @@ onMounted(() => render());
 .algo-picker :deep(.el-checkbox) {
   margin-right: 6px;
   height: 20px;
+}
+
+/* 深色背景下未勾选复选框的边框加亮，避免和面板底色混在一起 */
+.algo-picker :deep(.el-checkbox__inner) {
+  background-color: rgba(7, 15, 26, 0.72);
+  border-color: #78909c;
+}
+
+.algo-picker :deep(.el-checkbox__inner:hover) {
+  border-color: #4fc3f7;
+}
+
+.algo-picker :deep(.el-checkbox__input.is-checked .el-checkbox__inner) {
+  background-color: #1976d2;
+  border-color: #64b5f6;
+}
+
+.algo-picker :deep(.el-checkbox__input.is-disabled .el-checkbox__inner) {
+  border-color: #546e7a;
 }
 
 .algo-picker :deep(.el-checkbox__label) {

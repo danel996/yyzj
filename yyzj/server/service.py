@@ -12,7 +12,7 @@ from datetime import datetime
 import numpy as np
 
 from yyzj.config import Config
-from yyzj.core import data
+from yyzj.core import bundle as core_bundle, data
 from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
                                  load_predictor, title)
 from yyzj.core.evaluate import metrics
@@ -114,6 +114,17 @@ class Service:
                 new[alg] = rec
                 self.unavailable.pop(alg, None)
                 continue
+            # 版本记录存在但权重被清理/没随项目复制过来：直接给出可操作的提示，
+            # 避免每轮加载都抛出 meta.json 的原始文件路径。
+            if not core_bundle.available(self.cfg.models_dir, active["version"]):
+                changed = True
+                reason = f"模型文件缺失：{active['version']}（需重新训练该算法）"
+                self.failed[alg] = (active["version"], reason)
+                self.unavailable[alg] = reason
+                self._pending_msgs.append(("alert", self._push_alert(
+                    1, "model", f"【模型文件缺失】{title(alg)} {active['version']}，该算法已禁用；"
+                                f"请重新执行 trainer bootstrap --algorithm {alg}")))
+                continue
             # 同一版本的加载失败只重试一次，不每 2 秒重读权重、不重复告警
             failed = self.failed.get(alg)
             if not force and failed and failed[0] == active["version"]:
@@ -212,9 +223,10 @@ class Service:
 
     def predict_from_history(self, history: list[dict], algorithm: str = DEFAULT_MAIN,
                              horizon: int = 1) -> tuple[np.ndarray, str]:
-        if algorithm != "RF_LSTM":
-            raise ValueError(f"{title(algorithm)} 不支持 history 入参，请使用库中历史数据")
+        """history 入参推理；只有实现了 predict_history 的算法可用（当前 RF_LSTM、PB_HGB）。"""
         predictor, ver = self._require_model(algorithm)
+        if not hasattr(predictor, "predict_history"):
+            raise ValueError(f"{title(algorithm)} 不支持 history 入参，请使用库中历史数据")
         return predictor.predict_history(history, horizon), ver
 
     def refresh_prediction(self) -> list:

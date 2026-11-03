@@ -5,6 +5,7 @@ from pathlib import Path
 
 from yyzj.config import ROOT, load_config
 from yyzj.storage.db import Db
+from yyzj.trainer import __main__ as trainer_main
 from yyzj.trainer import core
 
 
@@ -102,3 +103,26 @@ def test_due_mode_accepts_isoformat_and_space(tmp_path):
         c.execute("UPDATE model_versions SET created_at=? WHERE version=?",
                   (recent, "v9001"))
     assert core.due_mode(cfg, db, {"train_every_n_cuts": 1}, algorithm="RF_LSTM") == "finetune"
+
+
+def test_bootstrap_enabled_rebuilds_missing_model_files(tmp_path, monkeypatch):
+    """active 版本记录还在、权重目录被清理时，训练器启动应强制重建而不是跳过。"""
+    cfg = load_config(ROOT / "config.toml", overrides={
+        "paths": {"var_dir": str(tmp_path)},
+        "algorithm": {"RF_LSTM": True, "LightGBM": False, "PINN": False, "PB_HGB": False},
+    })
+    db = Db(cfg.db_path)
+    face = cfg.face.id
+    db.add_version("v0001", face, "active", "full", 1, 422, False, {})
+    db.activate_version(face, "v0001")
+
+    calls = []
+
+    def fake_bootstrap(cfg, db, log=print, force=False, algorithm="RF_LSTM"):
+        calls.append((algorithm, force))
+        return "v0002"
+
+    monkeypatch.setattr(core, "bootstrap", fake_bootstrap)
+    started, skipped = trainer_main.bootstrap_enabled(cfg, db, log=lambda *_: None)
+    assert calls == [("RF_LSTM", True)]
+    assert started == ["RF_LSTM"] and skipped == []

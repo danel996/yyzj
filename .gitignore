@@ -40,9 +40,9 @@ PINN/outputs/
 Thumbs.db
 desktop.ini
 
-# ===== pb_hgb 独立代码（源码入库，数据与预训练权重不入库）=====
-pb_hgb/shuju/
-pb_hgb/models/*.joblib
+# ===== PB_HGB 独立代码（源码入库，数据与预训练权重不入库）=====
+PB_HGB/shuju/
+PB_HGB/models/*.joblib
 
-# pb_hgb 演示/导出的中间输出
-pb_hgb/*.csv
+# PB_HGB 演示/导出的中间输出
+PB_HGB/*.csv

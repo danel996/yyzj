@@ -56,6 +56,19 @@ tag = "sim"
 RF_LSTM = true
 LightGBM = true
 PINN = true
+PB_HGB = true
+
+[pb_hgb]
+# 物理基线（EWMA）+ HGB 残差修正模型。改这些值后需要重新训练 PB_HGB 版本。
+half_life = 22.0            # 物理基线 EWMA 半衰期（刀），约一个来压周期
+hgb_learning_rate = 0.08    # HGB 学习率
+hgb_max_iter = 200          # HGB 最大迭代轮数
+hgb_max_leaf_nodes = 31     # 单棵树最大叶子数
+hgb_min_samples_leaf = 40   # 叶子最少样本数
+hgb_l2 = 1.0                # L2 正则强度
+low_quantile = 0.1          # 区间下分位
+high_quantile = 0.9         # 区间上分位
+# conformal_q = 1.0         # 共形校准常数（MPa）；不写则按验证段自动计算
 
 [server]
 host = "127.0.0.1"              # 大屏/接口监听地址，内网部署可改 0.0.0.0

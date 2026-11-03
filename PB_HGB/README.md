@@ -1,14 +1,19 @@
-# pb_hgb 算法说明（物理基线+HGB修正模型）
+# PB_HGB 算法说明（物理基线+HGB修正模型）
 
-> 本文件只保留 `pb_hgb/` 独立算法代码的说明，不参与 40109 系统运行。
+> 已接入 40109 平台：训练器与服务通过 `PB_HGB/plugin.py` 调用，大屏预测面板和
+> 曲面面板的算法名称为 `PB_HGB`，版本包为 `hgb.joblib / low.joblib / high.joblib / meta.json`。
+> 下面的独立脚本与 5 分钟实验仍可单独运行。
 
 ## 1. 内容
 
 | 文件 | 内容 |
 |---|---|
-| `pb_hgb/zhijia_forecast.py` | 实验二（报告第6章）：每台支架前方约100 m的压力水平、80%范围、下一刀压力 |
-| `pb_hgb/zhijia_5min.py` | 实验一（报告第5章）：每台支架5分钟后的压力、80%预测区间、下一步移架预警 |
-| `pb_hgb/models/` | 实验一的预训练模型和参数：`hgb_final.joblib`、`hgb_quantile.joblib`、`params_5min.json`（`*.joblib` 未纳入 git） |
+| `PB_HGB/features.py` | 平台训练/推理共用：物理基线（EWMA）+ HGB 修正特征 |
+| `PB_HGB/models.py` | 平台模型：残差 HGB 点回归 + 0.1/0.9 分位回归 + 共形校准 |
+| `PB_HGB/plugin.py` / `predictor.py` / `bundle.py` | 平台统一算法接口、下一刀/多曲面推理、版本包读写 |
+| `PB_HGB/zhijia_forecast.py` | 实验二（报告第6章）：每台支架前方约100 m的压力水平、80%范围、下一刀压力 |
+| `PB_HGB/zhijia_5min.py` | 实验一（报告第5章）：每台支架5分钟后的压力、80%预测区间、下一步移架预警 |
+| `PB_HGB/models/` | 实验一的预训练模型和参数：`hgb_final.joblib`、`hgb_quantile.joblib`、`params_5min.json`（`*.joblib` 未纳入 git） |
 
 ## 2. 运行环境
 
@@ -29,7 +34,7 @@ pip install numpy pandas joblib openpyxl scikit-learn
 数据来自监测系统导出的 Excel 时，可以用 `load_excel` 读成上面的 `times`、`A`、`B`：
 
 ```python
-from pb_hgb import zhijia_forecast as zf
+from PB_HGB import zhijia_forecast as zf
 times, A, B = zf.load_excel(['压力数据2025-11-01到2025-11-10.xlsx', ...],
                             ['左后压力数据2025-11-01到2025-11-10.xlsx', ...])
 ```
@@ -51,7 +56,7 @@ info：当前推进位置、参与统计的刀数、时效修正系数。参数 
 ## 5. 实验一：5分钟后的压力和移架预警
 
 ```python
-from pb_hgb import zhijia_5min as z5
+from PB_HGB import zhijia_5min as z5
 table5, info5 = z5.predict_next(A, B, times)
 ```
 
@@ -94,3 +99,11 @@ info5：数据最后时刻、预测时刻、移架预警的支架、最近2小�
 - 实验一的模型用40109工作面（172架）2025年11—12月的数据训练，特征里含支架号，只适用于这个工作面和这套监测数据；支架数不同会报错，用于其他工作面需要重新训练。
 - 实验二的参数从传入的数据自动计算；支架数不同时按比例取中部支架，截深用 `jie_m` 参数（默认 0.865 m）。
 - 输出的压力单位都是MPa。
+
+## 9. 平台接入（40109 系统）
+
+- 首次训练：`python run.py trainer bootstrap --algorithm PB_HGB`；训练器守护进程发现该算法没有 active 版本时也会自动补训。
+- 版本包：`var/models/vNNNN/` 下的 `hgb.joblib`、`low.joblib`、`high.joblib`、`meta.json`；`meta.json` 的 `algorithm` 为 `PB_HGB`。
+- 预测：服务通过 `PB_HGB/plugin.py` 的 `make_predictor` 构造 `PbHgbPredictor`，支持下一刀、多步曲面（`predict_horizons`）和 `/predict` 的 `history` 入参。
+- 参数：`config.toml [pb_hgb]`（EWMA 半衰期、HGB 超参、分位与共形常数）；改后需重新训练 PB_HGB 版本。
+- 大屏：预测面板可勾选 `PB_HGB`（短名 `PB–HGB`，绿色曲线），曲面面板可单选切换；各算法 MAE 与「高亮最优」按训练留出集 MAE 统一判定。

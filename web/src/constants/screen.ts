@@ -101,14 +101,16 @@ export const HYDRAULIC = {
 export const ALGORITHM_TEXT: Record<string, string> = {
   RF_LSTM: '随机森林–长短期记忆网络堆叠集成回归模型',
   LightGBM: '轻量级梯度提升树',
-  PINN: '物理信息神经网络'
+  PINN: '物理信息神经网络',
+  PB_HGB: '物理基线+HGB修正模型'
 };
 
 /** 表格列头等空间有限处使用的短名 */
 export const ALGORITHM_SHORT: Record<string, string> = {
   RF_LSTM: 'RF–LSTM',
   LightGBM: 'LightGBM',
-  PINN: 'PINN'
+  PINN: 'PINN',
+  PB_HGB: 'PB–HGB'
 };
 
 /** 算法曲线的固定色序，深色背景下对比更清晰 */
@@ -118,7 +120,8 @@ export function algorithmColor(name: string, index = 0): string {
   const fixed: Record<string, string> = {
     RF_LSTM: ALGORITHM_COLORS[0],
     LightGBM: ALGORITHM_COLORS[2],
-    PINN: ALGORITHM_COLORS[1]
+    PINN: ALGORITHM_COLORS[1],
+    PB_HGB: ALGORITHM_COLORS[3]
   };
   return fixed[name] ?? ALGORITHM_COLORS[index % ALGORITHM_COLORS.length];
 }

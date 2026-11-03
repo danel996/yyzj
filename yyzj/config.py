@@ -99,10 +99,37 @@ class AlgorithmCfg:
     LightGBM: bool = True
     # 物理信息神经网络
     PINN: bool = True
+    # 物理基线（EWMA）+ HGB 残差修正模型
+    PB_HGB: bool = True
 
     def resolved(self) -> list[str]:
         """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
-        return [name for name in ("RF_LSTM", "LightGBM", "PINN") if getattr(self, name, False)]
+        return [name for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB")
+                if getattr(self, name, False)]
+
+
+@dataclass
+class PbHgbCfg:
+    """物理基线（EWMA）+ HGB 残差修正模型（PB_HGB）的参数。"""
+
+    # 物理基线 EWMA 半衰期（刀）；22 刀约一个来压周期
+    half_life: float = 22.0
+    # HGB 学习率
+    hgb_learning_rate: float = 0.08
+    # HGB 最大迭代轮数
+    hgb_max_iter: int = 200
+    # HGB 单棵树最大叶子数
+    hgb_max_leaf_nodes: int = 31
+    # HGB 叶子最少样本数
+    hgb_min_samples_leaf: int = 40
+    # HGB L2 正则强度
+    hgb_l2: float = 1.0
+    # 区间下分位
+    low_quantile: float = 0.1
+    # 区间上分位
+    high_quantile: float = 0.9
+    # 共形校准常数（MPa）；None 表示按验证段自动计算
+    conformal_q: float | None = None
 
 
 @dataclass
@@ -209,7 +236,7 @@ class Config:
     """完整配置对象；各分组与 config.toml 中的同名 section 一一对应。"""
 
     # 以下分组分别对应 config.toml 的 [face] / [paths] / [clean] / [alerts] / [source] /
-    # [algorithm] / [simulator] / [review] / [train] / [server]；
+    # [algorithm] / [pb_hgb] / [simulator] / [review] / [train] / [server]；
     # config.toml 未写出的字段取这里各字段的默认值。
     face: FaceCfg = field(default_factory=FaceCfg)
     paths: PathsCfg = field(default_factory=PathsCfg)
@@ -217,6 +244,7 @@ class Config:
     alerts: AlertsCfg = field(default_factory=AlertsCfg)
     source: SourceCfg = field(default_factory=SourceCfg)
     algorithm: AlgorithmCfg = field(default_factory=AlgorithmCfg)
+    pb_hgb: PbHgbCfg = field(default_factory=PbHgbCfg)
     simulator: SimulatorCfg = field(default_factory=SimulatorCfg)
     review: ReviewCfg = field(default_factory=ReviewCfg)
     train: TrainCfg = field(default_factory=TrainCfg)

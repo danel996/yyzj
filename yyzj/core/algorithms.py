@@ -4,6 +4,7 @@
     RF_LSTM/plugin.py
     LightGBM/plugin.py
     PINN/plugin.py
+    PB_HGB/plugin.py
 
 统一协议按“目标刀”定义，服务层只按 base_cut 调用 `predict_for_cut`，
 多步曲面调用 `predict_horizons`。新增算法步骤见 `docs/算法接入指南.md`。

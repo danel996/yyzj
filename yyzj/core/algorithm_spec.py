@@ -37,6 +37,9 @@ ALGORITHM_SPECS: dict[str, AlgorithmSpec] = {
         package="RF_LSTM",
         required_files=("rf.joblib", "lstm.keras", "meta.json"),
         strip_files=("rf.joblib", "lstm.keras", "cdf.png"),
+        # 训练上下文用 matrix_from_cuts(training=True)，非审核通过的刀本来就会被置空；
+        # 显式只取审核通过的刀，避免 bootstrap 的验证窗口落在整段待审数据上（0 样本）。
+        approved_only=True,
     ),
     "LightGBM": AlgorithmSpec(
         name="LightGBM",
@@ -54,6 +57,14 @@ ALGORITHM_SPECS: dict[str, AlgorithmSpec] = {
         strip_files=("member_0.pt", "member_1.pt", "member_2.pt", "scaler.joblib", "cdf.png"),
         approved_only=True,
         auto_train=False,
+    ),
+    "PB_HGB": AlgorithmSpec(
+        name="PB_HGB",
+        title="物理基线+HGB修正模型",
+        package="PB_HGB",
+        required_files=("hgb.joblib", "low.joblib", "high.joblib", "meta.json"),
+        strip_files=("hgb.joblib", "low.joblib", "high.joblib", "cdf.png"),
+        approved_only=True,
     ),
 }
 

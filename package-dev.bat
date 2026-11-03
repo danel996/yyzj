@@ -7,7 +7,7 @@ cd /d "%~dp0"
 title yyzj - package dev
 set "PY=.pixi\envs\default\python.exe"
 if not exist "%PY%" set "PY=python"
-rem Foreground run: progress lines stay in order and Ctrl+C stops the packaging.
-"%PY%" scripts\package.py dev
+rem Run through scripts\launch.py so Ctrl+C also terminates the Python process tree.
+"%PY%" scripts\launch.py scripts\package.py dev
 echo.
 pause

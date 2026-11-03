@@ -10,7 +10,7 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-rem Foreground run: output stays in order and the exit code is this batch's.
-"%PY%" run.py check
+rem Run through scripts\launch.py so Ctrl+C also terminates the Python process tree.
+"%PY%" scripts\launch.py run.py check
 echo.
 pause

@@ -1,0 +1,207 @@
+"""Run a command in a Windows Job Object so Ctrl+C / closing the console kills the whole tree.
+
+The .bat launchers call:
+
+    .pixi\envs\default\python.exe scripts\launch.py run.py serve %*
+
+Why: cmd.exe's "Terminate batch job (Y/N)?" only stops the batch. If the Python
+process is inside a long native call (TensorFlow/torch training) it can survive
+and keep running with no console. A Job Object with KILL_ON_JOB_CLOSE makes the
+OS terminate the whole tree when this launcher exits for any reason: the child
+exits normally, this launcher is terminated by cmd, or the console window closes.
+
+This file only uses the standard library, so it also works with a system Python.
+On non-Windows platforms it just forwards to the command.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+POLL_SECONDS = 0.2
+GRACE_SECONDS = 5.0          # let serve/uvicorn shut down cleanly before killing it
+KILL_EXIT_CODE = 130
+
+if os.name == "nt":
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+    PROCESS_TERMINATE = 0x0001
+    PROCESS_SET_QUOTA = 0x0100
+    SYNCHRONIZE = 0x00100000
+    WAIT_OBJECT_0 = 0
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_ulonglong),
+            ("WriteOperationCount", ctypes.c_ulonglong),
+            ("OtherOperationCount", ctypes.c_ulonglong),
+            ("ReadTransferCount", ctypes.c_ulonglong),
+            ("WriteTransferCount", ctypes.c_ulonglong),
+            ("OtherTransferCount", ctypes.c_ulonglong),
+        ]
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_longlong),
+            ("PerJobUserTimeLimit", ctypes.c_longlong),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+    ]
+    kernel32.SetInformationJobObject.restype = wintypes.BOOL
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel32.TerminateJobObject.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wintypes.BOOL]
+    kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
+
+
+def _enable_ctrl_c() -> None:
+    """Clear the 'ignore Ctrl+C' flag inherited from CREATE_NEW_PROCESS_GROUP.
+
+    `start` and some terminals create the console process group with Ctrl+C
+    disabled. run.py clears this for itself; the launcher must do the same or it
+    would not notice Ctrl+C and could not kill the job.
+    """
+    if os.name == "nt":
+        kernel32.SetConsoleCtrlHandler(None, False)
+
+
+def _create_job():
+    if os.name != "nt":
+        return None
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ok = kernel32.SetInformationJobObject(
+        job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(info), ctypes.sizeof(info)
+    )
+    if not ok:
+        kernel32.CloseHandle(job)
+        return None
+    return job
+
+
+def _assign(job, pid: int) -> bool:
+    handle = kernel32.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, pid)
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.AssignProcessToJobObject(job, handle))
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _open_parent():
+    """Handle used to notice that cmd.exe exited before us (Ctrl+C + Y)."""
+    if os.name != "nt":
+        return None
+    try:
+        parent_pid = os.getppid()
+    except (AttributeError, OSError):
+        return None
+    if not parent_pid:
+        return None
+    return kernel32.OpenProcess(SYNCHRONIZE, False, parent_pid)
+
+
+def _parent_gone(handle) -> bool:
+    return bool(handle) and kernel32.WaitForSingleObject(handle, 0) == WAIT_OBJECT_0
+
+
+def _terminate(job, child) -> None:
+    if job:
+        kernel32.TerminateJobObject(job, KILL_EXIT_CODE)
+    else:
+        child.terminate()
+
+
+def _wait_windows(child, job, parent) -> int:
+    interrupted = False
+    kill_at = 0.0
+    while True:
+        rc = child.poll()
+        if rc is not None:
+            return rc
+        if _parent_gone(parent):
+            _terminate(job, child)
+            return child.wait()
+        if interrupted and time.time() >= kill_at:
+            _terminate(job, child)
+            return child.wait()
+        try:
+            time.sleep(POLL_SECONDS)
+        except KeyboardInterrupt:
+            # Ctrl+C reaches the child too; give uvicorn/trainer a short grace
+            # period, then kill whatever is still alive in the job.
+            if not interrupted:
+                interrupted = True
+                kill_at = time.time() + GRACE_SECONDS
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        print("用法：python scripts/launch.py <命令> [参数...]", file=sys.stderr)
+        return 2
+    if os.name != "nt":
+        return subprocess.call([sys.executable, *args], cwd=ROOT)
+
+    _enable_ctrl_c()
+    job = _create_job()
+    parent = _open_parent()
+    child = subprocess.Popen([sys.executable, *args], cwd=ROOT)
+    if job and not _assign(job, child.pid):
+        # Job restrictions can prevent nesting on very old Windows; the normal
+        # Ctrl+C path still works, so keep running instead of failing hard.
+        kernel32.CloseHandle(job)
+        job = None
+    try:
+        return _wait_windows(child, job, parent)
+    finally:
+        if job:
+            # KILL_ON_JOB_CLOSE also catches anything the command left behind.
+            kernel32.CloseHandle(job)
+        if parent:
+            kernel32.CloseHandle(parent)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

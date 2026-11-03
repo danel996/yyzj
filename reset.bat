@@ -12,7 +12,8 @@ if not exist "%PY%" (
 )
 echo Close serve.bat and trainer.bat first, otherwise the database file is locked.
 echo.
-rem Foreground run: the interactive confirmation and its output stay in order.
-"%PY%" run.py reset %*
+rem Run through scripts\launch.py: the confirmation prompt stays interactive and
+rem Ctrl+C also terminates the Python process tree.
+"%PY%" scripts\launch.py run.py reset %*
 echo.
 pause

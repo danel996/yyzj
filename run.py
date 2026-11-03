@@ -125,7 +125,7 @@ def cmd_check() -> int:
         if (cfg.path("web") / "dist" / "index.html").exists():
             print("√ 前端产物 web/dist 已就绪")
         else:
-            print("· 未找到 web/dist，serve 将回退到旧版静态页 web/legacy")
+            print("· 未找到 web/dist，serve 只提供 API；请先执行 web-build 构建大屏")
     except Exception:
         print("× 读取配置失败：")
         traceback.print_exc()

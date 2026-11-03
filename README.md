@@ -59,6 +59,10 @@
 
 所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`。
 
+所有 `.bat` 都通过 `scripts/launch.py` 启动：它在 Windows Job Object 中运行 `run.py`，
+按 Ctrl+C 或关闭控制台时会结束整棵 Python 进程树，不会留下后台 `python.exe`。
+直接执行 `python run.py ...` 时不经过这层保护，由 Python 自身处理 Ctrl+C。
+
 不启动 `sim.bat` 时 `serve` 会一直轮询空的仿真库，大屏无新数据——这是预期行为，不是故障。
 
 ### 1.4 没有 `.pixi` 目录时
@@ -84,7 +88,7 @@
 | `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
 | `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |
 
-`web/dist` 不存在时 `serve` 回退到改造前的单文件大屏 `web/legacy/` 并打印提示。
+`web/dist` 不存在时 `serve` 只提供 API，并在启动日志中提示先执行 `web-build`（或 `cd web && npm install && npm run build`）。
 
 ### 1.6 开发环境搭建（pixi / pip）
 
@@ -380,7 +384,7 @@ package-deploy.bat
 - **评估**：MAE、RMSE、相对误差 <10%/<20% 占比，并与“沿用上一刀”基线对比；离线 CDF 图存入版本目录。
 - **版本包**：`var/models/vNNNN/` 包含 `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放参数、特征配置、指标）与 `cdf.png`。
 - **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 172 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m RF_LSTM.horizon_eval`（或 `pixi run eval-horizon`）。
-- **与旧研究脚本的区别**：`legacy/yyzj_predict.py` 保留作参考，它使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力；当前实现只使用过去信息，RF_LSTM 的训练/推理共用 `RF_LSTM/features.py`。
+- **与旧研究脚本的区别**：当前实现只使用过去信息；旧研究脚本使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力，已从仓库移除。RF_LSTM 的训练/推理共用 `RF_LSTM/features.py`。
 
 **LightGBM（轻量级梯度提升树）**
 
@@ -460,9 +464,9 @@ package-deploy.bat
 config.toml                部署配置（见第 4 节）
 datas/                     40109 历史宽表
 TODO.md                    已知问题与待办
-docs/                      方案与术语文档
-legacy/yyzj_predict.py     改造前的研究版预测脚本（仅供参考，不参与运行）
+docs/                      术语文档与算法接入指南
 packages/                  打包输出（package-dev.bat / package-deploy.bat 生成）
+scripts/                   .bat 启动器（launch.py）与打包脚本（package.py）
 RF_LSTM/                   算法：随机森林–长短期记忆网络堆叠集成回归模型
   features.py              特征工程（训练与推理共用）
   models.py                RF + LSTM + 线性融合，训练/微调/推理
@@ -510,7 +514,6 @@ yyzj/
 web/                        Vite + Vue3 + Element Plus 大屏，构建产物 dist/ 由 serve 托管
   src/store/modules/screen.ts   实时状态中心
   src/views/dashboard/          顶栏、液压支架立柱压力实测/预测、工作面压力分布 3D 颜色映射、数据审核/预警抽屉、模型管理、历史数据抽屉
-  legacy/                       改造前单文件大屏（回退对照，现场验收后删除）
 tests/                     pytest：配置、核心算法、端到端流水线
 var/                       运行期数据（不入库）：yyzj.db、sim_remote.db、models/vNNNN/
 ```
@@ -718,7 +721,6 @@ train_every_n_cuts = 15
 - **无鉴权**：审核、设置、训练、模型上线接口均无登录，服务只能部署在内网。
 - **单 worker**：WebSocket 广播只在单 uvicorn worker 内有效；多机/多 worker 需要 Redis pub/sub。
 - **版本增长**：仿真每 10 s 一刀，按 30 刀触发训练会快速生成多个版本；现场真实数据间隔以小时计，增长会慢得多。旧仿真版本由 `prune_versions` 清理，只保留 `meta.json`。
-- **legacy 页面**：`web/legacy/` 是回退对照，现场验收通过后应删除，避免长期维护两套界面。
 
 ### 7.3 待现场确认
 

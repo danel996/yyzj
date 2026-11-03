@@ -428,15 +428,13 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             hub.remove(ws)
 
     # ---------- 大屏 ----------
-    # 前端工程在 web/（Vite + Vue3 + Element Plus），构建产物为 web/dist；
-    # 未构建时回退到改造前的静态页 web/legacy（自带 vendor/echarts），避免服务启动后白屏。
+    # 前端工程在 web/（Vite + Vue3 + Element Plus），构建产物为 web/dist。
+    # 仓库已不再保留旧版静态页；未构建时只提供 API，启动日志给出构建命令。
     web = cfg.base_dir / "web"
     dist = web / "dist"
-    legacy = web / "legacy"
     if (dist / "index.html").exists():
         # 最后挂载，避免覆盖 /api 与 /ws
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")
-    elif (legacy / "index.html").exists():
-        log.warning("未找到 web/dist，暂时回退到旧版静态大屏；请先执行：cd web && npm install && npm run build")
-        app.mount("/", StaticFiles(directory=legacy, html=True), name="web")
+    else:
+        log.warning("未找到 web/dist，大屏不可用；请先执行：cd web && npm install && npm run build")
     return app

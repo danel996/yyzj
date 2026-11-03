@@ -20,8 +20,6 @@ web/node_modules/
 var/
 # package-dev.bat / package-deploy.bat 输出
 packages/
-# legacy 研究脚本生成的 CDF 图
-cdf_plot.png
 # 日志
 *.log
 

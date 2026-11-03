@@ -10,6 +10,7 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-rem Foreground run: Ctrl+C reaches Python and stops it, output stays in order.
-"%PY%" run.py bootstrap %*
+rem Run in the foreground through scripts\launch.py: Ctrl+C stops the batch and the
+rem job object also kills the whole Python process tree, including any native call.
+"%PY%" scripts\launch.py run.py bootstrap %*
 if errorlevel 1 pause

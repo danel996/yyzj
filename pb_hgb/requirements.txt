@@ -1,0 +1,8 @@
+# PB_HGB 独立开发依赖（pip install -r requirements.txt）
+# 平台侧再额外需要 yyzj 的核心依赖（tomli、numpy、pandas）与 pytest。
+numpy==2.2.6
+pandas==2.3.3
+scikit-learn==1.7.2
+joblib==1.6.0
+tomli==2.5.0
+openpyxl==3.1.5

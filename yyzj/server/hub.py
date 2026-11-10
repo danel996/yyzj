@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
+import time
 from datetime import datetime
 
 from fastapi import WebSocket
 
+log = logging.getLogger("yyzj.hub")
 QUEUE_SIZE = 100
 
 
@@ -30,6 +33,9 @@ def message(type_: str, data) -> str:
 class Hub:
     def __init__(self):
         self.clients: dict[WebSocket, asyncio.Queue] = {}
+        # 丢弃计数用于判断“卡顿后集中推送”是否由慢客户端/发送阻塞造成
+        self.dropped = 0
+        self._last_drop_log = 0.0
 
     def add(self, ws: WebSocket) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(QUEUE_SIZE)
@@ -45,8 +51,15 @@ class Hub:
             if q.full():
                 try:
                     q.get_nowait()
+                    self.dropped += 1
                 except asyncio.QueueEmpty:
                     pass
+                # 每个客户端队列只在 10 秒内提示一次，避免慢客户端把日志刷满
+                now = time.monotonic()
+                if now - self._last_drop_log >= 10:
+                    self._last_drop_log = now
+                    log.warning("WebSocket 队列已满，已丢弃最旧消息（累计丢弃 %d 条，在线客户端 %d）",
+                                self.dropped, self.count)
             q.put_nowait(msg)
 
     @property

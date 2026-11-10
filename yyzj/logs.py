@@ -1,0 +1,57 @@
+"""统一日志配置：控制台 + ``var/logs/<进程名>.log`` 轮转文件。
+
+现场排查“偶尔卡顿一段时间、随后集中推送”一类问题时，控制台内容很容易被刷掉，
+必须同时落盘。服务进程与训练器分别写 ``serve.log`` / ``trainer.log``，便于按时间对照：
+训练器的重训练与服务的推理卡顿往往发生在同一时间点。
+"""
+from __future__ import annotations
+
+import logging
+import os
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+# 毫秒时间戳是排查“卡了多久”的关键，不要省
+_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)-7s [%(threadName)s] %(name)s: %(message)s"
+_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+_MAX_BYTES = 8 * 1024 * 1024
+_BACKUP_COUNT = 5
+_HANDLER_MARK = "_yyzj_log_handler"
+
+# TensorFlow / matplotlib 等首次导入会打大量 INFO，现场不需要
+_NOISY_LOGGERS = ("tensorflow", "absl", "matplotlib", "PIL", "urllib3", "asyncio", "sqlalchemy.engine")
+
+
+def setup_logging(var_dir, name: str = "serve", level: str | int | None = None) -> logging.Logger:
+    """配置根日志：控制台 + ``var/logs/<name>.log``。
+
+    重复调用不会重复添加 handler（uvicorn 启动、测试里的 TestClient 都可能触发）。
+    ``level`` 为空时读取环境变量 ``YYZJ_LOG_LEVEL``，默认 INFO；排查时可用 DEBUG。
+    """
+    level = level or os.environ.get("YYZJ_LOG_LEVEL", "INFO")
+    if isinstance(level, str):
+        # 环境变量写错时退回 INFO，不让日志配置本身把服务启动搞崩
+        level = getattr(logging, level.upper(), logging.INFO)
+    root = logging.getLogger()
+    root.setLevel(level)
+    if any(getattr(h, _HANDLER_MARK, False) for h in root.handlers):
+        return root
+
+    formatter = logging.Formatter(_FORMAT, _DATE_FORMAT)
+    logs_dir = Path(var_dir) / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+
+    file_handler = RotatingFileHandler(logs_dir / f"{name}.log", maxBytes=_MAX_BYTES,
+                                       backupCount=_BACKUP_COUNT, encoding="utf-8")
+    file_handler.setFormatter(formatter)
+    setattr(file_handler, _HANDLER_MARK, True)
+    root.addHandler(file_handler)
+
+    console = logging.StreamHandler()
+    console.setFormatter(formatter)
+    setattr(console, _HANDLER_MARK, True)
+    root.addHandler(console)
+
+    for noisy in _NOISY_LOGGERS:
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    return root

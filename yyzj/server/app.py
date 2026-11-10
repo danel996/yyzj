@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -22,6 +23,12 @@ from yyzj.storage.db import Db, to_json_values
 log = logging.getLogger("yyzj")
 PING_SECONDS = 30
 EVENTS_SECONDS = 2
+
+# 卡顿排查阈值：后台任务/HTTP 请求超过该毫秒数就留一条 WARNING；
+# 事件循环延迟超过该秒数说明有同步代码（或 GIL 被推理长期占用）堵住了推送。
+SLOW_MS = 1000.0
+LOOP_MONITOR_SECONDS = 1.0
+LOOP_LAG_WARN_SECONDS = 1.0
 
 
 # ---------- 请求体 ----------
@@ -90,35 +97,69 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
     svc = Service(cfg, db, source)
     hub = Hub()
 
-    def publish(msgs):
+    def publish(msgs, origin=""):
         for t, d in msgs:
             hub.publish(t, d)
+        if msgs:
+            log.debug("推送 %d 条消息%s：%s", len(msgs),
+                      f"（来自 {origin}）" if origin else "", "、".join(t for t, _ in msgs))
 
     async def run(fn, *a):
         return await asyncio.to_thread(fn, *a)
 
     async def loop(fn, seconds):
+        name = getattr(fn, "__name__", str(fn))
         while True:
+            t0 = time.perf_counter()
             try:
-                publish(await run(fn))
+                # 耗时含线程池排队：推理线程被占满时，任务会在 to_thread 队列里等待
+                msgs = await run(fn)
+                elapsed = (time.perf_counter() - t0) * 1000
+                if elapsed >= SLOW_MS:
+                    log.warning("后台任务 %s 耗时 %.0f ms，产出 %d 条消息", name, elapsed, len(msgs))
+                publish(msgs, origin=name)
             except Exception:
-                log.exception("后台任务出错：%s", getattr(fn, "__name__", fn))
+                elapsed = (time.perf_counter() - t0) * 1000
+                log.exception("后台任务出错：%s（运行 %.0f ms）", name, elapsed)
             await asyncio.sleep(seconds)
 
     async def pinger():
         while True:
             await asyncio.sleep(PING_SECONDS)
+            log.debug("心跳推送：在线客户端 %d", hub.count)
             hub.publish("ping", {"clients": hub.count})
+
+    async def monitor_loop():
+        """事件循环延迟监控。
+
+        WebSocket 推送、HTTP 响应都在事件循环里排队；一旦有同步代码长时间占住
+        事件循环（或推理长期占住 GIL），大屏会先整体卡住，恢复后消息集中到达。
+        这里每秒测一次真实等待时间，超过阈值就记录，便于把“卡顿”量化到时间点。
+        """
+        while True:
+            t0 = time.perf_counter()
+            await asyncio.sleep(LOOP_MONITOR_SECONDS)
+            lag = (time.perf_counter() - t0) - LOOP_MONITOR_SECONDS
+            if lag >= LOOP_LAG_WARN_SECONDS:
+                log.warning("事件循环被阻塞 %.0f ms：期间 WebSocket 推送与 HTTP 响应都会延迟，"
+                            "请对照同一时刻的推理/拉取日志", lag * 1000)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
+        t_start = time.perf_counter()
+        log.info("服务启动：工作面 %s，%d 台支架；启用算法 %s；数据源 %s；本地库 %s",
+                 cfg.face.id, cfg.face.n_supports, "、".join(enabled_algorithms(cfg)) or "无",
+                 getattr(source, "tag", None) or "未接入", cfg.db_path)
         await run(svc.reload_model)
         if svc.model is not None and svc.latest_prediction is None:
             with contextlib.suppress(Exception):
                 await run(svc.refresh_prediction)
+        log.info("服务初始化完成，用时 %.0f ms", (time.perf_counter() - t_start) * 1000)
         tasks = []
         if background:
-            tasks = [asyncio.create_task(loop(svc.poll_events, EVENTS_SECONDS)), asyncio.create_task(pinger())]
+            tasks = [asyncio.create_task(loop(svc.poll_events, EVENTS_SECONDS)),
+                     asyncio.create_task(pinger()),
+                     asyncio.create_task(monitor_loop())]
             if source is not None:
                 tasks.append(asyncio.create_task(loop(svc.poll_source, cfg.source.poll_seconds)))
         yield
@@ -129,6 +170,22 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
 
     app = FastAPI(title="40109 工作面矿压预测服务", version="1.0", lifespan=lifespan)
     app.state.svc, app.state.hub = svc, hub
+
+    @app.middleware("http")
+    async def _http_timing(request, call_next):
+        """慢请求留痕：/surface 会触发多步递推，卡顿时应能直接定位到接口。"""
+        t0 = time.perf_counter()
+        response = await call_next(request)
+        elapsed = (time.perf_counter() - t0) * 1000
+        if request.url.path.startswith("/api/"):
+            if elapsed >= SLOW_MS:
+                log.warning("慢请求 %.0f ms：%s %s%s", elapsed, request.method, request.url.path,
+                            f"?{request.url.query}" if request.url.query else "")
+            else:
+                log.debug("请求完成 %.0f ms：%s %s", elapsed, request.method, request.url.path)
+        response.headers["X-Process-Time-Ms"] = f"{elapsed:.0f}"
+        return response
+
     if cfg.server.allowed_origins:
         app.add_middleware(CORSMiddleware, allow_origins=cfg.server.allowed_origins, allow_methods=["*"],
                            allow_headers=["*"])
@@ -400,12 +457,18 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             return
         await ws.accept()
         q = hub.add(ws)
+        client = f"{ws.client.host}:{ws.client.port}" if ws.client else "未知"
+        log.info("WebSocket 客户端连接：%s（在线 %d）", client, hub.count)
         try:
+            t0 = time.perf_counter()
             snap = await run(svc.status)
             latest = await run(db.recent_cuts, face, 1)
             snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"]} if latest else None),
                          "prediction": svc.latest_prediction, "alerts": list(svc.alerts)[:20]})
             await ws.send_text(message("snapshot", snap))
+            if (time.perf_counter() - t0) * 1000 >= SLOW_MS:
+                log.warning("WebSocket 快照发送耗时 %.0f ms（客户端 %s）",
+                            (time.perf_counter() - t0) * 1000, client)
 
             async def drain():   # 读取客户端消息以便及时发现断线
                 while True:
@@ -419,13 +482,20 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
                     if reader in done:
                         get.cancel()
                         break
+                    t0 = time.perf_counter()
                     await ws.send_text(get.result())
+                    send_ms = (time.perf_counter() - t0) * 1000
+                    if send_ms >= SLOW_MS:
+                        log.warning("WebSocket 推送耗时 %.0f ms（客户端 %s，可能是慢客户端）", send_ms, client)
             finally:
                 reader.cancel()
-        except (WebSocketDisconnect, RuntimeError):
-            pass
+        except WebSocketDisconnect as e:
+            log.info("WebSocket 客户端断开：%s（code=%s）", client, e.code)
+        except RuntimeError:
+            log.info("WebSocket 连接已结束：%s", client)
         finally:
             hub.remove(ws)
+            log.info("WebSocket 在线客户端 %d", hub.count)
 
     # ---------- 大屏 ----------
     # 前端工程在 web/（Vite + Vue3 + Element Plus），构建产物为 web/dist。

@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import threading
+import time
 from collections import deque
 from datetime import datetime
 
@@ -21,8 +23,18 @@ from yyzj.storage.db import Db, now, to_json_values
 from yyzj.trainer.core import REVIEW_MODES, load_settings
 from RF_LSTM import features as fe
 
+log = logging.getLogger("yyzj.service")
+
 # 连续多少刀实测 MAE 高于基线就告警（不自动回滚，见 README 2.6）
 REGRESS_RUN = 2
+
+# 单步操作超过该毫秒数就按“慢操作”告警。现场反馈的偶发卡顿通常表现为
+# 某一步（拉取/推理/写库）突然从几十毫秒涨到数秒甚至更长，先留痕再定位。
+SLOW_MS = 1000.0
+
+
+def _elapsed_ms(start: float) -> float:
+    return (time.perf_counter() - start) * 1000.0
 
 
 def _sampled_cut(cut_no, sample_rate) -> bool:
@@ -101,6 +113,7 @@ class Service:
         没有 active 版本的算法不加载任何兜底权重：必须先在目标环境训练出版本
         （trainer bootstrap/once）。
         """
+        t_all = time.perf_counter()
         new: dict[str, dict] = {}
         changed = False
         for alg in enabled_algorithms(self.cfg):
@@ -119,6 +132,9 @@ class Service:
             if not core_bundle.available(self.cfg.models_dir, active["version"]):
                 changed = True
                 reason = f"模型文件缺失：{active['version']}（需重新训练该算法）"
+                # 该分支每轮都会走到，只在状态首次变化时写日志，避免每 2 秒刷一遍
+                if self.failed.get(alg) != (active["version"], reason):
+                    log.warning("%s 的 active 版本 %s 模型文件缺失（%s）", title(alg), active["version"], reason)
                 self.failed[alg] = (active["version"], reason)
                 self.unavailable[alg] = reason
                 self._pending_msgs.append(("alert", self._push_alert(
@@ -130,6 +146,7 @@ class Service:
             if not force and failed and failed[0] == active["version"]:
                 self.unavailable[alg] = failed[1]
                 continue
+            t0 = time.perf_counter()
             try:
                 predictor, meta = load_predictor(alg, self.cfg.models_dir, active["version"], self.db, self.cfg)
             except Exception as e:      # 单个算法坏掉不影响另一个
@@ -137,9 +154,12 @@ class Service:
                 reason = f"加载失败：{e}"
                 self.failed[alg] = (active["version"], reason)
                 self.unavailable[alg] = reason
+                log.warning("加载算法 %s %s 失败（%.0f ms）：%s", title(alg), active["version"],
+                            _elapsed_ms(t0), e)
                 self._pending_msgs.append(("alert", self._push_alert(
                     1, "model", f"【模型加载失败】{title(alg)} {active['version']}：{e}，该算法已禁用")))
                 continue
+            log.info("加载算法 %s %s 完成，用时 %.0f ms", title(alg), active["version"], _elapsed_ms(t0))
             new[alg] = {"predictor": predictor, "meta": {**meta, "status": active["status"]},
                         "version": active["version"], "title": title(alg)}
             self.failed.pop(alg, None)
@@ -154,6 +174,11 @@ class Service:
             main = new.get(DEFAULT_MAIN) or next(iter(new.values()), None)
             self.model = main["predictor"] if main else None
             self.model_meta = main["meta"] if main else None
+        loaded = "，".join(f"{a} {r['version']}" for a, r in new.items()) or "无"
+        if new:
+            log.info("模型热加载完成（%.0f ms）：%s", _elapsed_ms(t_all), loaded)
+        else:
+            log.warning("模型热加载后没有可用算法（%.0f ms）", _elapsed_ms(t_all))
         return changed
 
     def _info(self, alg: str, rec: dict) -> dict:
@@ -215,7 +240,13 @@ class Service:
         if not cuts:
             raise RuntimeError("历史数据不足")
         base_cut = cuts[-1]["cut_no"]
+        t0 = time.perf_counter()
         values, lo, hi = predictor.predict_for_cut(base_cut)
+        elapsed = _elapsed_ms(t0)
+        if elapsed >= SLOW_MS:
+            log.warning("接口预测 %s 基准 %s 刀耗时 %.0f ms", title(algorithm), base_cut, elapsed)
+        else:
+            log.info("接口预测 %s 基准 %s 刀完成，用时 %.0f ms", title(algorithm), base_cut, elapsed)
         y = np.asarray(values, dtype=float)[None, :]
         if y.shape[1] != int(self.cfg.face.n_supports):
             raise RuntimeError(f"{title(algorithm)} 返回 {y.shape[1]} 个支架，与配置不一致")
@@ -227,7 +258,14 @@ class Service:
         predictor, ver = self._require_model(algorithm)
         if not hasattr(predictor, "predict_history"):
             raise ValueError(f"{title(algorithm)} 不支持 history 入参，请使用库中历史数据")
-        return predictor.predict_history(history, horizon), ver
+        t0 = time.perf_counter()
+        out = predictor.predict_history(history, horizon), ver
+        elapsed = _elapsed_ms(t0)
+        if elapsed >= SLOW_MS:
+            log.warning("接口预测 %s（history %d 刀）耗时 %.0f ms", title(algorithm), len(history), elapsed)
+        else:
+            log.info("接口预测 %s（history %d 刀）完成，用时 %.0f ms", title(algorithm), len(history), elapsed)
+        return out
 
     def refresh_prediction(self) -> list:
         """对每个已加载算法各预测一次下一刀，缓存并返回推送消息。
@@ -235,6 +273,7 @@ class Service:
         顶层 model_version / values 取 DEFAULT_MAIN 那一条（不是 series[0]，避免遍历顺序变化时静默改口径）。
         某个算法预测失败时只把该曲线置空，不阻塞其他算法。
         """
+        t_all = time.perf_counter()
         last_cuts = self.db.recent_cuts(self.face, 1)
         if not last_cuts:
             return []
@@ -244,17 +283,30 @@ class Service:
         missing = {alg: self.unavailable[alg] for alg in enabled_algorithms(self.cfg)
                    if alg not in self.models and alg in self.unavailable}
         series = []
+        timings: list[str] = []
         for alg, rec in self.models.items():
+            t0 = time.perf_counter()
             try:
                 values, lo, hi = rec["predictor"].predict_for_cut(last["cut_no"])
             except Exception as e:          # 单个算法出错不影响另一个
                 missing[alg] = f"预测失败：{e}"
+                log.warning("算法 %s %s 预测第 %s 刀失败（%.0f ms）：%s", rec["title"], rec["version"],
+                            target, _elapsed_ms(t0), e)
                 continue
+            predict_ms = _elapsed_ms(t0)
             values = np.asarray(values, dtype=float)
             if values.shape[0] != int(self.cfg.face.n_supports):
                 missing[alg] = f"返回 {values.shape[0]} 个支架，与配置不一致"
+                log.warning("算法 %s %s 预测第 %s 刀返回 %d 个支架，与配置 %d 不一致",
+                            rec["title"], rec["version"], target, values.shape[0], int(self.cfg.face.n_supports))
                 continue
+            t1 = time.perf_counter()
             self.db.save_prediction(self.face, target, last["cut_no"], rec["version"], values, algorithm=alg)
+            save_ms = _elapsed_ms(t1)
+            timings.append(f"{alg} {predict_ms:.0f}ms" + (f"/存 {save_ms:.0f}ms" if save_ms >= 100 else ""))
+            if predict_ms >= SLOW_MS or save_ms >= SLOW_MS:
+                log.warning("算法 %s %s 预测第 %s 刀耗时 %.0f ms，写库 %.0f ms",
+                            rec["title"], rec["version"], target, predict_ms, save_ms)
             series.append({
                 "algorithm": alg, "title": rec["title"], "version": rec["version"],
                 "values": to_json_values(values),
@@ -272,11 +324,22 @@ class Service:
             "primary_missing": primary is None,
             "created_at": now(),
         }
+        def _log_done():
+            total_ms = _elapsed_ms(t_all)
+            if series:
+                log.info("第 %s 刀预测完成（%d 个算法：%s），合计 %.0f ms",
+                         target, len(series), "，".join(timings), total_ms)
+            elif missing:
+                log.warning("第 %s 刀预测无产出（%.0f ms）：%s", target, total_ms,
+                            "；".join(f"{a}: {r}" for a, r in missing.items()))
+
         if not series:
+            _log_done()
             # 没有曲线也推一次：前端据此清空面板并展示 missing 原因
             return [("prediction", self.latest_prediction)] if missing else []
         msgs = [("prediction", self.latest_prediction)]
         if primary is None:
+            _log_done()
             # 主算法没产出：series 里只有其他算法，顶层留空，也不产生超阈值告警
             return msgs
         s = self.settings()
@@ -285,6 +348,7 @@ class Service:
         if hi:      # 超阈值告警只按主算法产生，文案带算法名
             msgs += self._alert(1, "prediction", f"【压力预测·{primary['title']}】第 {target} 刀预计 "
                                 f"{len(hi)} 个支架超过危险阈值 {s['danger_mpa']} MPa（{self._fmt(hi)}）")
+        _log_done()
         return msgs
 
     # ---------- 告警 ----------
@@ -313,19 +377,28 @@ class Service:
 
     def ingest_cut(self, cut: dict, source_tag: str) -> list:
         """处理新到的一刀，返回推送消息。重复刀号忽略。"""
+        t_all = time.perf_counter()
+        cut_no = cut["cut_no"]
+        t0 = time.perf_counter()
         s = self.settings()
-        prev = self.db.prev_cuts(self.face, cut["cut_no"], 5)
+        prev = self.db.prev_cuts(self.face, cut_no, 5)
         qc = check_cut(cut["values"], prev, cut, self.cfg)
-        status, review_reason = self._status_for(qc, s["review_mode"], cut["cut_no"])
+        status, review_reason = self._status_for(qc, s["review_mode"], cut_no)
         qc["review_reason"] = review_reason
         excluded = qc["excluded"] if status != "rejected" else []
-        if not self.db.insert_cut(self.face, cut["cut_no"], cut["distance_m"], cut["cut_time"], cut["values"],
-                                  source_tag, status, qc, excluded):
+        qc_ms = _elapsed_ms(t0)
+        t0 = time.perf_counter()
+        inserted = self.db.insert_cut(self.face, cut_no, cut["distance_m"], cut["cut_time"], cut["values"],
+                                      source_tag, status, qc, excluded)
+        insert_ms = _elapsed_ms(t0)
+        if not inserted:
+            log.info("第 %s 刀已存在，忽略重复接入（来源 %s，判定 %.0f ms）", cut_no, source_tag, qc_ms)
             return []
         msgs = [("reading", {**cut, "status": status, "source": source_tag, "qc": qc, "excluded": excluded})]
 
         # 评分：本刀实测 vs 之前对本刀的各算法预测，以及沿用上一刀基线
-        preds = self.db.get_predictions(self.face, cut["cut_no"])
+        t0 = time.perf_counter()
+        preds = self.db.get_predictions(self.face, cut_no)
         escalate_reason = None
         dev_hit = 0
         if preds and prev:
@@ -376,6 +449,7 @@ class Service:
                 msgs += self._alert(1, "review", f"【审核升级】第 {cut['cut_no']} 刀预测偏差过大"
                                     f"（{dev_hit} 个支架 ≥ {self.cfg.review.dev_mpa} MPa），已转入待处理")
 
+        score_ms = _elapsed_ms(t0)
         vals = data.clean(np.array([np.nan if v is None else v for v in cut["values"]]), self.cfg)
         danger = [(i + 1, v) for i, v in enumerate(vals) if v >= s["danger_mpa"]]
         warn = [(i + 1, v) for i, v in enumerate(vals) if s["warn_mpa"] <= v < s["danger_mpa"]]
@@ -394,9 +468,19 @@ class Service:
                                 f"已自动忽略（#{' #'.join(str(x) for x in excluded[:8])}"
                                 f"{' 等' if len(excluded) > 8 else ''}）")
         if status == "pending":
-            msgs.append(("review_pending", self.pending_info(cut["cut_no"])))
+            msgs.append(("review_pending", self.pending_info(cut_no)))
             msgs += self._check_backlog()
-        return msgs + self.refresh_prediction()
+        t0 = time.perf_counter()
+        msgs += self.refresh_prediction()
+        predict_ms = _elapsed_ms(t0)
+        total_ms = _elapsed_ms(t_all)
+        log.info("第 %s 刀处理完成（%s / %s）：质检 %.0f ms，入库 %.0f ms，评分 %.0f ms，"
+                 "预测 %.0f ms，合计 %.0f ms，推送 %d 条",
+                 cut_no, source_tag, status, qc_ms, insert_ms, score_ms, predict_ms, total_ms, len(msgs))
+        if total_ms >= SLOW_MS:
+            log.warning("第 %s 刀处理偏慢（%.0f ms）：质检 %.0f ms，入库 %.0f ms，评分 %.0f ms，预测 %.0f ms",
+                        cut_no, total_ms, qc_ms, insert_ms, score_ms, predict_ms)
+        return msgs
 
     def _check_regression(self, mae, baseline_mae, cut_no) -> list:
         """连续 REGRESS_RUN 刀实测 MAE 高于“沿用上一刀”基线 → 告警，不自动回滚。"""
@@ -414,9 +498,37 @@ class Service:
         if self.source is None:
             return []
         with self.ingest_lock:
+            t_all = time.perf_counter()
+            after = self.db.max_cut(self.face)
+            t0 = time.perf_counter()
+            cuts = self.source.fetch(after)
+            fetch_ms = _elapsed_ms(t0)
+            if not cuts:
+                # 正常情况下一次拉取只有几毫秒；突然出现秒级耗时才值得记录
+                if fetch_ms >= SLOW_MS:
+                    log.warning("数据源拉取耗时 %.0f ms，本轮无新数据（本地最大刀号 %s）", fetch_ms, after)
+                else:
+                    log.debug("数据源拉取 %.0f ms，无新数据（本地最大刀号 %s）", fetch_ms, after)
+                return []
+            nums = [c["cut_no"] for c in cuts]
+            log.info("数据源拉取到 %d 刀（%s..%s，本地水位线 %s），拉取用时 %.0f ms%s",
+                     len(cuts), nums[0], nums[-1], after, fetch_ms,
+                     "（明显偏慢，检查对方库连接/网络）" if fetch_ms >= SLOW_MS else "")
             msgs = []
-            for cut in self.source.fetch(self.db.max_cut(self.face)):
-                msgs += self.ingest_cut(cut, self.source.tag)
+            for i, cut in enumerate(cuts, 1):
+                t0 = time.perf_counter()
+                got = self.ingest_cut(cut, self.source.tag)
+                msgs += got
+                if len(cuts) > 1:
+                    # 积压补数时逐刀记录，便于确认“先卡住、再连续推送”是否由批量补数引起
+                    log.info("本轮第 %d/%d 刀（第 %s 刀）处理完成，用时 %.0f ms，产出 %d 条推送",
+                             i, len(cuts), cut["cut_no"], _elapsed_ms(t0), len(got))
+            total_ms = _elapsed_ms(t_all)
+            log.info("本轮接入完成：%d 刀，共 %d 条推送，总用时 %.0f ms（拉取 %.0f ms）",
+                     len(cuts), len(msgs), total_ms, fetch_ms)
+            if total_ms >= SLOW_MS:
+                log.warning("本轮接入偏慢：%d 刀共 %.0f ms，平均 %.0f ms/刀",
+                            len(cuts), total_ms, total_ms / max(1, len(cuts)))
             return msgs
 
     # ---------- 审核 ----------
@@ -463,6 +575,7 @@ class Service:
 
     # ---------- 训练器事件 ----------
     def poll_events(self) -> list:
+        t_all = time.perf_counter()
         msgs, self._pending_msgs = self._pending_msgs, []
         for e in self.db.events_after(self.last_event_id):
             self.last_event_id = e["id"]
@@ -470,10 +583,19 @@ class Service:
                 continue
             msgs.append((e["type"], e["data"]))
         # 以 active 版本为准热加载（训练器上线、大屏回滚、purge-sim 都会改变它）
+        reload_ms = 0.0
         if self.reload_model():
+            t0 = time.perf_counter()
             msgs.append(("model_updated", self.model_info()))
             msgs.append(("algorithms_updated", self.algorithms_info()))
             msgs += self.refresh_prediction()
+            reload_ms = _elapsed_ms(t0)
+        total_ms = _elapsed_ms(t_all)
+        if total_ms >= SLOW_MS:
+            log.warning("事件轮询偏慢：合计 %.0f ms（热加载 %s，事件 %d 条）",
+                        total_ms, "已触发" if reload_ms else "未触发", len(msgs))
+        elif reload_ms:
+            log.info("训练器事件处理完成：热加载与重预测 %.0f ms，合计 %.0f ms", reload_ms, total_ms)
         return msgs
 
     # ---------- 状态 ----------
@@ -499,17 +621,33 @@ class Service:
         key = (algorithm, int(base["cut_no"]), version, tuple(horizons))
         cached = self._forecast_cache.get(key)
         if cached is not None:
+            log.debug("曲面预测命中缓存：%s 第 %s 刀 %d 个 horizon", algorithm, base["cut_no"], len(horizons))
             return cached
         # 同一算法的并发请求（定时刷新 + 前端预取/切换）只递推一次；不同算法互不阻塞
+        t_wait = time.perf_counter()
         with self._forecast_lock(algorithm):
             cached = self._forecast_cache.get(key)
             if cached is not None:
+                log.debug("曲面预测等待同算法递推后命中缓存：%s 第 %s 刀（等待 %.0f ms）",
+                          algorithm, base["cut_no"], _elapsed_ms(t_wait))
                 return cached
+            if _elapsed_ms(t_wait) >= SLOW_MS:
+                log.warning("曲面预测 %s 等待同算法锁 %.0f ms", algorithm, _elapsed_ms(t_wait))
+            t0 = time.perf_counter()
             try:
                 ys = rec["predictor"].predict_horizons(base["cut_no"], max(horizons))
             except Exception as e:          # 多步预测失败只影响预测曲面，不影响下一刀预测
+                log.warning("曲面预测 %s 第 %s 刀失败（%.0f ms）：%s", algorithm, base["cut_no"],
+                            _elapsed_ms(t0), e)
                 return {"algorithm": algorithm, "version": version, "items": [],
                         "reason": f"预测失败：{e}"}
+            predict_ms = _elapsed_ms(t0)
+            if predict_ms >= SLOW_MS:
+                log.warning("曲面预测 %s 递推 %d 刀耗时 %.0f ms（期间占用推理线程）",
+                            algorithm, max(horizons), predict_ms)
+            else:
+                log.info("曲面预测 %s：基准 %s 刀，递推 %d 刀，用时 %.0f ms",
+                         algorithm, base["cut_no"], max(horizons), predict_ms)
             step = float(self.cfg.face.step_m)
             base_distance = float(base["distance_m"] or 0)
             items = []

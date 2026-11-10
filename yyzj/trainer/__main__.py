@@ -11,6 +11,7 @@ python -m yyzj.trainer once [--mode full] [--algorithm RF_LSTM]
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 import time
 import traceback
@@ -18,6 +19,7 @@ import traceback
 from yyzj.config import load_config
 from yyzj.core import bundle
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
+from yyzj.logs import setup_logging
 from yyzj.storage.db import APPROVED, Db
 from yyzj.trainer import core
 
@@ -28,7 +30,11 @@ WAIT_COOLDOWN_SECONDS = 60
 
 
 def log(msg):
-    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+    """训练器日志统一走 logging：控制台与 var/logs/trainer.log 同时可见。
+
+    现场卡顿可能发生在训练器开始重训练之后，日志文件的时间戳便于和服务日志对照。
+    """
+    logging.getLogger("yyzj.trainer").info(msg)
 
 
 def run_request(cfg, db, mode, settings, rid=None, algorithm: str = DEFAULT_MAIN) -> str:
@@ -160,6 +166,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     cfg = load_config()
+    setup_logging(cfg.var_dir, "trainer")
     db = Db(cfg.db_path)
     if args.cmd == "bootstrap":
         core.bootstrap(cfg, db, log=log, force=args.force, algorithm=args.algorithm)

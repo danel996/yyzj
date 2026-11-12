@@ -20,6 +20,9 @@ python main.py
 `main.py` 是独立脚本：默认统一读取 `../datas/40109总推进距离矿压数据集.xlsx`；
 `python main.py --fast` 小轮数快速跑通，`python main.py --demo` 只用合成数据检查特征链路。
 
+> 平台运行时不依赖这份固定文件：`serve`/`trainer` 按工作面 profile 的 `history_xlsx`
+> 导入历史，再从该面数据库训练和推理；独立脚本的 40109 路径只作示例。
+
 ## 目录
 
 | 文件 | 作用 |

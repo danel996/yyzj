@@ -1,8 +1,9 @@
 # PB_HGB 算法说明（物理基线+HGB修正模型）
 
-> 已接入 40109 平台：训练器与服务通过 `PB_HGB/plugin.py` 调用，大屏预测面板和
+> 已接入主平台（多工作面）：训练器与服务通过 `PB_HGB/plugin.py` 调用，大屏预测面板和
 > 曲面面板的算法名称为 `PB_HGB`，版本包为 `hgb.joblib / low.joblib / high.joblib / meta.json`。
-> 下面的独立脚本与 5 分钟实验仍可单独运行。
+> 平台按每个工作面 profile 和该面数据库训练；下面的独立脚本与 5 分钟实验仍可单独运行，
+> 其中的 40109 路径只作示例。
 
 ## 1. 内容
 
@@ -100,10 +101,11 @@ info5：数据最后时刻、预测时刻、移架预警的支架、最近2小�
 - 实验二的参数从传入的数据自动计算；支架数不同时按比例取中部支架，截深用 `jie_m` 参数（默认 0.865 m）。
 - 输出的压力单位都是MPa。
 
-## 9. 平台接入（40109 系统）
+## 9. 平台接入（多工作面）
 
-- 首次训练：`python run.py trainer bootstrap --algorithm PB_HGB`；训练器守护进程发现该算法没有 active 版本时也会自动补训。
-- 版本包：`var/models/vNNNN/` 下的 `hgb.joblib`、`low.joblib`、`high.joblib`、`meta.json`；`meta.json` 的 `algorithm` 为 `PB_HGB`。
+- 首次训练：`python run.py trainer bootstrap --face <id> --algorithm PB_HGB`；训练器守护进程发现该算法没有 active 版本时也会自动补训。
+- 版本包：`var/faces/<id>/models/vNNNN/` 下的 `hgb.joblib`、`low.joblib`、`high.joblib`、`meta.json`；`meta.json` 的 `algorithm` 为 `PB_HGB`。
+- 工作面参数（支架数、推进距离、历史表、OPC 源）由 `configs/faces/<id>.toml` 提供；旧单面模式才使用 `config.toml [face]/[source]`。
 - 预测：服务通过 `PB_HGB/plugin.py` 的 `make_predictor` 构造 `PbHgbPredictor`，支持下一刀、多步曲面（`predict_horizons`）和 `/predict` 的 `history` 入参。
 - 参数：`config.toml [pb_hgb]`（EWMA 半衰期、HGB 超参、分位与共形常数）；改后需重新训练 PB_HGB 版本。
 - 大屏：预测面板可勾选 `PB_HGB`（短名 `PB–HGB`，绿色曲线），曲面面板可单选切换；各算法 MAE 与「高亮最优」按训练留出集 MAE 统一判定。

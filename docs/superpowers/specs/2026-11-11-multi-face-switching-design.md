@@ -1,7 +1,8 @@
 # 主项目多工作面切换设计
 
 日期：2026-11-11  
-状态：待确认  
+状态：已实施（2026-11-12）。本文保留设计决策记录；与当前代码不一致时，以
+`README.md` 1.12 节和代码为准。
 范围：`yyzj/` 服务端、训练器、模拟器、`web/` 前端  
 不涉及：算法模型结构、预测公式、外部转换程序
 
@@ -57,8 +58,8 @@
 var/faces/<face_id>/
   yyzj.db
   models/
-  logs/
-  sim_remote.db
+  recognizer_state.json
+var/logs/                    # serve.log / trainer.log，行内带 face=<id>
 ```
 
 - 每个工作面使用独立的 `Config` 副本、`Db`、`Service`、模型目录、日志；
@@ -282,10 +283,9 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 新增：
 
 - `FaceProfile`：保存 `face: FaceCfg`（含 `id`、`name`、`n_supports`）、`source: SourceCfg`、`recognizer: RecognizerCfg | None`、`algorithms: list[str] | None`、可选的工作面级覆盖；
-- `RecognizerCfg`：切刀识别内核配置（模型、state、判断周期、预热、起始刀号/距离、检修窗口）；仅 `source.type = "opcua"` 时需要；
+- `RecognizerCfg`：切刀识别内核配置（模型、state、判断周期、起始刀号/距离、检修窗口、预处理口径）；仅 `source.type = "opcua"` 时需要；预热窗口是内核内部参数，不暴露到 profile；
 - `Config.faces: dict[str, FaceProfile]`：由 profile 目录扫描结果动态填充；
-- `Config.default_face: str`；
-- `Config.faces_dir`：工作面 profile 目录（默认 `configs/faces`）；
+- `Config.app.default_face` / `Config.app.faces_dir`：默认工作面与 profile 目录（默认 `configs/faces`）；
 - `Config.workspaces_dir`：运行数据目录（默认 `var/faces`）；
 - `Config.face_ids`：动态列表；
 - `Config.for_face(face_id) -> Config`：返回该工作面的 `Config` 副本，替换 `face`、`source`、`recognizer`，按 `algorithms` 覆盖算法开关，并把 `paths.var_dir` 指向 `workspaces_dir/<face_id>`；
@@ -383,23 +383,23 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
   - 心跳日志带工作面前缀。
 - `trainer bootstrap --face <id>`、`trainer once --face <id>` 指定工作面；
 - 不指定 `--face` 时使用 `default_face`；`--all` 可用于 bootstrap/once 遍历所有面；
-- bootstrap 按该面 `algorithms` 逐个处理；PINN 缺少匹配交付包时记录“跳过 PINN”，其他算法继续；
+- `bootstrap` 每次只训练一个算法，需配合 `--algorithm` 对多算法 profile 逐个执行；PINN 缺少匹配交付包时记录“跳过 PINN”，其他算法继续；
 - 训练仍是一个进程串行处理，某个面训练时间长会延后其他面的训练；这是首版可接受的限制，后续可拆成每面一个 trainer 进程。
 
 ### 6.6 OPC UA mock 服务器（替代 SQL 模拟器）
 
-`source.type = "sql"` 删除后，演示/开发不再写 `var/sim_remote.db`，改用 OPC UA mock 服务器：
+新 profile 不再使用 `source.type = "sql"`，演示/开发不再写 `var/sim_remote.db`，改用 OPC UA mock 服务器：
 
 - 新模块 `yyzj/ingest/mock_opcua.py`，基于 `asyncua.Server`；
 - 暴露与现场一致的字符串 NodeId：`ns=2;s=shields/{index}/sensor/{point_id}`；
-- 复用现有 `simulator.Generator`/`fit` 的压力生成逻辑，但不写 SQLite；
+- 使用内置 `MockGenerator` 生成合成压力；`--scenario replay` 读取 profile 的 `history_xlsx` 逐刀快照回放；
 - 按 profile 的支架数 `n_supports`、点位、刷新周期生成数据；支持 221、172 或任意正数；
-- 每个周期把新值写入 OPC UA 节点，主项目 `OpcUaCutSource` 像连现场一样采集；
+- 每个周期把新值写入 OPC UA 节点，主项目 `OpcUaReader` 像连现场一样采集；
 - `run.py sim --face <id>` / `sim.bat --face <id>` 启动该面的 mock 服务器；默认监听 `opc.tcp://127.0.0.1:<port>`；
 - 演示用 profile 的 `source.url` 指向 mock 地址；现场 profile 指向真实 OPC UA；
 - 支持 `--interval` 覆盖刷新周期（测试可设 1–5 秒），生产默认 60 秒；
-- 不再保留 `SqlPollingSource`、`RemoteWriter`、`sim_remote.db` 和 SQLAlchemy 依赖；
-- mock 数据在 `cuts.source` 中标记为 `mock`，`purge_mock`/`reset --face` 可清理；现场数据标记为 `opcua`。
+- 新 profile 不再走 SQL；旧单面兼容仍保留 `SqlPollingSource`、`sim_remote.db` 和 SQLAlchemy 依赖；
+- mock 数据在 `cuts.source` 中标记为 `mock`，`purge_sim`/`reset --face` 可清理；现场数据标记为 `opcua`。
 
 ### 6.7 前端 (`web/src/`)
 
@@ -425,7 +425,8 @@ var/models/
 var/logs/            # serve.log / trainer.log
 ```
 
-多工作面下：`serve` 仍写全局 `var/logs/serve.log`（每行带 face 前缀）；每个面工作区里的 `logs/` 供独立 `trainer`/`sim` 进程写该面的日志。
+多工作面下：`serve` 和 `trainer` 当前都写全局 `var/logs/`（每行带 `face=<id>`）；
+每个面工作区里的 `logs/` 目录预留给后续按面拆分进程时使用，目前不作为主日志路径。
 
 迁移到旧 `[face].id` 对应的工作区（不是 `default_face`）：
 
@@ -589,7 +590,7 @@ poll_source 按该面 source.type：
 
 `serve` 仍然只写一份 `var/logs/serve.log`，每行带 `face=<id>` 前缀；训练器和模拟器是独立进程，可分别写各自工作面工作区的日志。迁移时把旧 `var/logs` 复制到旧 `[face].id` 的工作区。
 
-`sim --face` 启动该面的 OPC UA mock 服务器，不再写 SQLite/远程数据库；现场 `serve` 与 mock 演示使用同一套 `source.type = "opcua"` 采集链路。mock 数据标记为 `mock`，可用 `purge_mock`/`reset --face` 清理。
+`sim --face` 启动该面的 OPC UA mock 服务器，不再写 SQLite/远程数据库；现场 `serve` 与 mock 演示使用同一套 `source.type = "opcua"` 采集链路。mock 数据标记为 `mock`，可用 `purge_sim`（同时清理 `sim`/`mock`）/`reset --face` 清理。
 
 现场接入面为 **221 台支架**；OPC UA 采集与 Excel 识别内核提取进主项目，作为 `source.type = "opcua"` 的一等数据源，直接更新前端、数据库和训练数据。标准 xlsx 仍可作为审计/回放输出，但不是实时链路的必经路径。
 
@@ -597,7 +598,7 @@ poll_source 按该面 source.type：
 
 ## 13. 已确认的数据与算法口径
 
-1. **数据来源**：每个工作面提供一份标准逐刀历史 `.xlsx`；现场实时数据来自 OPC UA，主项目内置 `OpcUaCutSource` 直接采集并调用内置切刀识别内核，实时更新前端、数据库和训练数据。`source.type = "sql"` 已删除；本地演示由 `sim --face` 启动 OPC UA mock 服务器，走同一条 `source.type = "opcua"` 链路。  
+1. **数据来源**：每个工作面提供一份标准逐刀历史 `.xlsx`；现场实时数据来自 OPC UA，主项目内置 `OpcUaCutSource` 直接采集并调用内置切刀识别内核，实时更新前端、数据库和训练数据。新 profile 不再支持 `source.type = "sql"`（旧单面配置仅兼容）；本地演示由 `sim --face` 启动 OPC UA mock 服务器，走同一条 `source.type = "opcua"` 链路。
    `.xlsx` 源仅用于回放、人工核对和过渡；仓库里的 `datas/40201...` 原始 10 分钟采样文件用于反推转换规则，不属于主项目运行时输入。
 
 2. **算法启用**：工作面级 `algorithms` 覆盖全局 `[algorithm]`。新工作面默认 `RF_LSTM`、`LightGBM`、`PB_HGB`；`PINN` 只有提供该面匹配的预训练包时才启用。缺少 PINN 包时 bootstrap 跳过该算法，其他算法继续，不阻塞该面上线。

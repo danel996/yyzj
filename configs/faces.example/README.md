@@ -1,10 +1,16 @@
 # 工作面 profile 使用说明
 
-1. 复制需要的示例到 `configs/faces/`：
+1. 按本次要用的工作面复制示例到 `configs/faces/`，**不要一次全放**，否则未接通的
+   现场面会反复刷 OPC 重连日志：
 
    ```bat
+   rem 现场 221 台工作面
    copy configs\faces.example\alz.toml configs\faces\alz.toml
+
+   rem 本地 OPC UA mock 演示
    copy configs\faces.example\alz_mock.toml configs\faces\alz_mock.toml
+
+   rem 40109 历史 172 台回放
    copy configs\faces.example\40109_mock.toml configs\faces\40109_mock.toml
    ```
 

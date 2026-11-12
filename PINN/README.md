@@ -12,6 +12,9 @@ MiningPressurePINN_singlefile_package/
 └─ outputs/                  # 运行后生成预测结果与指标
 ````
 数据统一读取仓库根目录的 `../datas/40109总推进距离矿压数据集.xlsx`，本目录不再复制数据文件。
+
+> 平台运行时按工作面 profile 的 `history_xlsx` 和该面数据库训练/导入；固定 40109 路径只用于
+> 独立脚本示例。PINN 需要与工作面匹配的预训练包，缺少时应在 profile 的 `algorithms` 中禁用。
 ## 独立开发/测试
 
 在 `PINN/` 目录下任选一种方式；`main.py` 是带 `if __name__ == "__main__"`

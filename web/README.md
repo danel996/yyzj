@@ -1,4 +1,4 @@
-# 40109 大屏前端（Vite + Vue3 + Element Plus）
+# 大屏前端（Vite + Vue3 + Element Plus）
 
 大屏页面原先是单个 `web/index.html`（约 1500 行，内联 CSS/JS + `vendor/` 里的 echarts）。
 现在改造成 Vite 工程：组件拆分、Element Plus 接管交互控件、echarts 走 npm 依赖，打包产物由 FastAPI 托管。
@@ -18,10 +18,13 @@ npm run typecheck    # vue-tsc 类型检查
 
 ```bash
 pixi run serve       # FastAPI + WebSocket，接口文档 /docs
-pixi run sim         # 可选：仿真数据源，每 10s 一刀
+pixi run sim         # 可选：OPC UA mock；默认合成压力，也支持 --scenario replay
 ```
 
 开发态由 Vite 代理转发，WebSocket 代理保留原始 Host（服务端会校验 Origin 与 Host 同源）。
+
+多工作面：顶栏工作面选择器切换后，会清空当前面的实时/曲面/审核/模型缓存，并按新
+`face` 重连 WebSocket；页面布局与四个面板形式不变。
 
 ## 目录
 
@@ -35,7 +38,7 @@ src/
   api/                      axios 实例与 /api/v1 接口（类型定义集中在 types.ts）
   composables/
     useECharts.ts           ECharts 生命周期 + ResizeObserver
-    useRealtime.ts          页面挂载即连接 /ws/realtime
+    useRealtime.ts          页面挂载即加载工作面并连接 /ws/realtime?face=
     useClock.ts             顶栏时钟
   store/modules/screen.ts   实时状态中心：快照/读数/预测/告警/审核与模型变更
   constants/screen.ts       状态文案、标签配色、液压支架有效区间
@@ -45,19 +48,20 @@ src/
   views/dashboard/
     index.vue               顶栏 + 左侧 2×2 面板 + 右侧输出（4:1） + 数据审核/预警抽屉 + 模型管理 + 历史抽屉
     components/
-      ScreenHeader.vue      标题、连接/数据源/模型与实测 MAE、设置/历史/待处理入口、时钟
+      ScreenHeader.vue      标题、工作面选择器、连接/数据源/模型与实测 MAE、设置/历史/待处理入口、时钟
       InversionPanel.vue    工作面压力分布 3D 颜色映射曲面（实测/预测，echarts-gl surface）
       HydraulicPanel.vue    液压支架实测/预测曲线（mode=actual/prediction）
       OutputPanel.vue       右侧逐支架输出：上一刀实测 / 下一刀预测 / 差值，可切换显示
       ReviewDrawer.vue      数据审核 / 预警信息抽屉
       ModelDrawer.vue       模型管理：自动上线、训练阈值、版本列表与上线
-      HistoryDrawer.vue     历史数据：按刀 / 按推进距离（172 支架实测/预测/偏差）或按支架（跨刀曲线），支持 CSV
+      HistoryDrawer.vue     历史数据：按刀 / 按推进距离（当前工作面全部支架实测/预测/偏差）或按支架（跨刀曲线），支持 CSV
 ```
 
 ## 与后端的约定
 
 - HTTP：`/api/v1/*`（审核、模型、训练、设置、历史刀），字段见 `src/api/types.ts`。
-- WebSocket：`/ws/realtime`，消息信封 `{ type, ts, data }`；页面处理
+  `api/index.ts` 通过请求拦截器自动给所有请求追加当前 `face` 参数，组件不需要逐个传。
+- WebSocket：`/ws/realtime?face=<id>`，消息信封 `{ type, ts, data }`；页面处理
   `snapshot / reading / prediction / evaluation / alert / review_pending / review_updated /
   model_updated / settings_updated / train_progress`，`ping` 仅作心跳。
 - 无需登录：写操作直接提交。审核“通过”前弹出警告框，确认后才导入审核后的数据。

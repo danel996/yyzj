@@ -74,6 +74,21 @@ def test_face_api_and_websocket(faces_dir):
             assert snap["data"]["n_supports"] == 6
 
 
+def test_activate_face_updates_default(faces_dir):
+    cfg = _load(faces_dir)
+    app = create_app(cfg, background=False)
+    with TestClient(app) as client:
+        r = client.post("/api/v1/faces/activate?face=b")
+        assert r.status_code == 200 and r.json()["face"] == "b"
+        assert client.get("/api/v1/status").json()["face_id"] == "b"
+        assert client.post("/api/v1/faces/activate?face=nope").status_code == 404
+
+
+def test_invalid_opc_mode_rejected(faces_dir):
+    with pytest.raises(ValueError):
+        load_config(faces_dir=faces_dir, overrides={"app": {"opc_mode": "bad"}})
+
+
 def test_history_accepts_single_header_row(tmp_path):
     path = tmp_path / "history.xlsx"
     pd.DataFrame([

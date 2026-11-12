@@ -404,6 +404,42 @@ serve.bat
 > 完整的部署前 mock 验收步骤、检查项和常见问题见
 > [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)。
 
+**现场测试：两个工作面同时运行 / 按面切换**
+
+`[app] opc_mode` 控制 `serve` 的 OPC 连接方式：
+
+| 模式 | 行为 | 适用场景 |
+| --- | --- | --- |
+| `all`（默认） | 启动时连接所有 profile；每个面独立重连 | 40109 mock、现场 OPC server 等多套服务同时在线 |
+| `active` | 只连接当前工作面；切换时停止旧连接、启动新连接 | 现场只允许一个 OPC 连接，或只启动一个 mock server |
+
+命令行覆盖：
+
+```bat
+serve.bat --opc-mode active
+```
+
+`active` 模式示例：
+
+```bat
+rem 40109 用 OPC mock
+sim.bat --face 40109_mock --scenario replay
+serve.bat --opc-mode active
+```
+
+前端切换工作面时会调用：
+
+```text
+POST /api/v1/faces/activate?face=<id>
+```
+
+服务端停止旧面的 OPC 采集任务，再启动新面的采集任务；`all` 模式下该接口只更新默认面，不停止其他连接。
+
+> `serve` 只负责连接 OPC server，不负责启动 mock。`active` 模式下切换到某个 mock 面前，
+> 需要先单独运行对应的 `sim.bat --face <id>`。多个 mock 面可开多个 `sim` 进程。
+>
+> `active` 是全局模式：多个大屏同时切换不同工作面时，以最后一次切换为准。
+
 **前端**：顶栏增加工作面选择器；所有 API 自动带 `face` 参数，WebSocket 使用 `/ws/realtime?face=<id>`；切换工作面会清空当前缓存并重连。
 
 **训练器**：
@@ -669,6 +705,7 @@ var/                       运行期数据（不入库）
 | --- | --- | --- | --- |
 | `[app] default_face` | `""` | 多面时建议指定 | 前端/API 未显式传 `face` 时使用的工作面 id；空=按文件名排序取第一个 profile |
 | `[app] faces_dir` | `configs/faces` | 换目录时改 | 工作面 profile 目录；可用 `--faces-dir` 或 `YYZJ_FACES_DIR` 覆盖 |
+| `[app] opc_mode` | `all` | 单连接现场改 `active` | `all`=连接所有面；`active`=只连接当前面，切面时自动换连 |
 | `[paths] var_dir` | `var` | 换盘时改 | 全局运行目录（日志等） |
 | `[paths] workspaces_dir` | `var/faces` | 换盘时改 | 每个面的工作区根：`<workspaces_dir>/<face_id>/` |
 | `[clean] invalid_value` | `-1.0` | 传感器约定不同时改 | 无效值；也用于数据检查 `over_range` 下界 |
@@ -811,6 +848,7 @@ train_every_n_cuts = 15
 | 方法 路径 | 说明 |
 | --- | --- |
 | `GET /faces`                                     | 工作面列表：`id/name/n_supports/algorithms/default`                                                                                                        |
+| `POST /faces/activate?face=<id>`                 | 切换当前工作面；`active` 模式下停止旧 OPC 连接、启动新连接；`all` 模式只更新默认面 |
 | `POST /faces/reload`                             | 首版占位；新增/删除 profile 后需重启 `serve`                                                                                                              |
 | `GET /healthz`                                   | 存活检查；带 `model_loaded` 与 `faces`                                                                                                                    |
 | `GET /status?face=<id>`                          | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、`algorithms`（每个算法的版本/陈旧度）、近 30 刀实测 MAE（含基线）、待处理数、`pending_backlog` / `pending_threshold`、数据源 |

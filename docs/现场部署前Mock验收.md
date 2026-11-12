@@ -198,6 +198,48 @@ serve.bat --port 8011
 - 实时连接状态正常；
 - 数据开始刷新。
 
+### 7.1 多个工作面同时运行 / 按面切换
+
+现场测试通常有两套：40109 + OPC mock，以及现场工作面 + 真实 OPC UA server。
+`serve` 支持两种连接方式：
+
+**方式 A：全部同时连接（默认 `opc_mode = "all"`）**
+
+```bat
+rem 40109 的 OPC mock
+sim.bat --face 40109_mock --scenario replay
+
+rem 现场真实 OPC UA server 已由现场系统启动
+serve.bat
+```
+
+`serve` 会为 `configs/faces/` 下的每个 profile 各启动一个 OPC 采集任务；
+每个面独立重连，互不影响。适合 mock 和真实 server 都在线时做对比测试。
+
+**方式 B：只连接当前面（`opc_mode = "active"`）**
+
+```bat
+serve.bat --opc-mode active
+```
+
+启动时只连接 `default_face`。前端切换工作面时会调用：
+
+```text
+POST /api/v1/faces/activate?face=<id>
+```
+
+服务端停止旧面的 OPC 采集任务，再启动新面的采集任务。适合现场只允许一个
+OPC 连接，或只想启动一套 mock/真实 server 的情况。
+
+注意：
+
+- `serve` 不会自动启动 `sim`。切到某个 mock 面前，先运行对应的
+  `sim.bat --face <id>`。
+- 切到真实现场面前，现场 OPC UA server 必须已经在线。
+- `active` 是全局模式：多个大屏同时切换不同工作面时，以最后一次切换为准。
+- 如果希望 mock 和真实 server 同时在线、切换只影响前端显示，不要用
+  `active`，保持默认 `all`。
+
 ---
 
 ## 8. 验收检查

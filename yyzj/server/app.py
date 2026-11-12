@@ -18,6 +18,7 @@ from yyzj.core import bundle
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
+from yyzj.server.opc_tasks import OpcTasks
 from yyzj.storage.db import to_json_values
 
 log = logging.getLogger("yyzj")
@@ -108,6 +109,8 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
     async def run(fn, *a):
         return await asyncio.to_thread(fn, *a)
 
+    opc_tasks = OpcTasks(registry, hub, publish, run)
+
     async def loop(fn, seconds, face_id):
         rt = registry.get(face_id)
         name = getattr(fn, "__name__", str(fn))
@@ -165,17 +168,21 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
                         # 仅测试注入的 source；生产数据由 OPC UA 后台任务采集。
                         tasks.append(asyncio.create_task(
                             loop(rt.svc.poll_source, 2.0, rt.face_id)))
-                    else:
-                        from yyzj.ingest.opcua.loop import opcua_face_loop
-                        tasks.append(asyncio.create_task(
-                            opcua_face_loop(rt, registry, hub, publish, run)))
+                if cfg.app.opc_mode == "all":
+                    await opc_tasks.start_all(registry.face_ids)
+                else:
+                    await opc_tasks.start(registry.default_face)
+                log.info("OPC 连接模式：%s，当前连接 %s", cfg.app.opc_mode,
+                         "、".join(opc_tasks.active_ids()) or "无")
         yield
+        await opc_tasks.stop_all()
         for t in tasks:
             t.cancel()
         registry.close()
 
     app = FastAPI(title="工作面矿压预测服务", version="1.0", lifespan=lifespan)
     app.state.svc, app.state.hub, app.state.registry = default_rt.svc, hub, registry
+    app.state.opc_tasks = opc_tasks
 
     @app.middleware("http")
     async def _http_timing(request, call_next):
@@ -211,10 +218,30 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
     async def faces():
         return registry.info()
 
+    @api.post("/faces/activate")
+    async def faces_activate(face: str = Query(..., description="要激活的工作面 id")):
+        """切换当前工作面；active 模式下会停旧 OPC 连接、启动新连接。"""
+        fid = face_dep(face)
+        mode = cfg.app.opc_mode
+        active: list[str] = []
+        if background and not no_ingest:
+            if mode == "active":
+                active = await opc_tasks.activate(fid)
+            else:
+                await opc_tasks.start(fid)
+                active = opc_tasks.active_ids()
+        registry.default_face = fid
+        cfg.app.default_face = fid
+        log.info("切换工作面：%s（opc_mode=%s，当前连接 %s）",
+                 fid, mode, "、".join(active) or "无")
+        return {"face": fid, "opc_mode": mode, "active": active}
+
     @api.post("/faces/reload")
     async def faces_reload():
         # 首版先返回提示；完整热重载在后续实现
         return {"faces": registry.info(), "reloaded": False,
+                "opc_mode": cfg.app.opc_mode,
+                "active": opc_tasks.active_ids(),
                 "message": "首版请重启 serve 使新增/删除的 profile 生效"}
     @api.get("/healthz")
     async def healthz():

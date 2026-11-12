@@ -41,6 +41,10 @@ http.interceptors.response.use(
 // ---------- 工作面 ----------
 export const fetchFaces = () => http.get<FaceInfo[]>('/faces').then((r) => r.data);
 
+/** 切换当前工作面；active 模式下服务端会停止旧 OPC 连接并启动新连接。 */
+export const activateFace = (faceId: string) =>
+  http.post('/faces/activate', null, { params: { face: faceId } }).then((r) => r.data);
+
 // ---------- 数据审核 ----------
 export const fetchReviewCuts = (status: string, limit = 200) =>
   http.get<ReviewList>('/review/cuts', { params: { status, limit } }).then((r) => r.data);

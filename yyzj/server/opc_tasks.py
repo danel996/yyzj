@@ -1,0 +1,63 @@
+"""按工作面管理 OPC UA 采集任务。
+
+- ``all`` 模式：启动时连接所有工作面，各自独立重连；
+- ``active`` 模式：只连接当前工作面；切换时停止旧任务、启动新任务。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+
+
+class OpcTasks:
+    def __init__(self, registry, hub, publish, run, loop_fn=None):
+        self.registry = registry
+        self.hub = hub
+        self.publish = publish
+        self.run = run
+        # 仅测试注入；生产使用内置 opcua_face_loop。
+        self.loop_fn = loop_fn
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._lock = asyncio.Lock()
+
+    def active_ids(self) -> list[str]:
+        return [fid for fid, task in self._tasks.items() if not task.done()]
+
+    async def start(self, face_id: str) -> None:
+        task = self._tasks.get(face_id)
+        if task is not None and not task.done():
+            return
+        loop_fn = self.loop_fn
+        if loop_fn is None:
+            from yyzj.ingest.opcua.loop import opcua_face_loop
+            loop_fn = opcua_face_loop
+
+        rt = self.registry.get(face_id)
+        self._tasks[face_id] = asyncio.create_task(
+            loop_fn(rt, self.registry, self.hub, self.publish, self.run))
+
+    async def stop(self, face_id: str) -> None:
+        task = self._tasks.pop(face_id, None)
+        if task is None:
+            return
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    async def start_all(self, face_ids: list[str]) -> None:
+        for face_id in face_ids:
+            await self.start(face_id)
+
+    async def activate(self, face_id: str) -> list[str]:
+        """只保留指定工作面的 OPC 连接；返回当前仍在运行的面。"""
+        async with self._lock:
+            for fid in list(self._tasks):
+                if fid != face_id:
+                    await self.stop(fid)
+            await self.start(face_id)
+            return self.active_ids()
+
+    async def stop_all(self) -> None:
+        async with self._lock:
+            for fid in list(self._tasks):
+                await self.stop(fid)

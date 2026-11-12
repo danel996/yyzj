@@ -168,6 +168,8 @@ export const useScreenStore = defineStore('screen', () => {
     if (!id || id === faceId.value) return;
     faceId.value = id;
     api.setActiveFace(id);
+    // active 模式：通知服务端停止旧 OPC 连接并启动新连接；all 模式下仅更新默认面。
+    void api.activateFace(id).catch(() => undefined);
     reading.value = null;
     prediction.value = null;
     alerts.value = [];

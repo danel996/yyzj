@@ -8,6 +8,10 @@
 [app]
 default_face = ""               # 空=按文件名排序取第一个 profile
 faces_dir = "configs/faces"     # 工作面 profile 目录；可用 --faces-dir / YYZJ_FACES_DIR 覆盖
+# OPC 连接模式：
+#   all    = 启动时连接所有工作面；每个面各自重连，适合所有 OPC server 同时在线
+#   active = 只连接当前工作面；切换工作面时停止旧连接、启动新连接
+opc_mode = "all"
 
 [paths]
 var_dir = "var"                 # 全局运行目录（日志等）

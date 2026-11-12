@@ -29,6 +29,9 @@ class AppCfg:
     default_face: str = ""
     # 工作面 profile 目录；相对路径基于 config.toml 所在目录
     faces_dir: str = "configs/faces"
+    # OPC 连接模式：all=启动时连接所有工作面；active=只连接当前工作面，
+    # 切换工作面时由 /faces/activate 停止旧连接、启动新连接。
+    opc_mode: str = "all"
 
 
 @dataclass
@@ -500,6 +503,10 @@ def load_config(path: str | os.PathLike | None = None, overrides: dict | None = 
         cfg.faces = {}
         cfg.app.default_face = ""
         cfg.recognizer = None
+
+    cfg.app.opc_mode = str(cfg.app.opc_mode).lower()
+    if cfg.app.opc_mode not in ("all", "active"):
+        raise ValueError(f"[app].opc_mode 只能是 all 或 active：{cfg.app.opc_mode}")
 
     if unknown:
         print(f"警告：{path.name} 中有未识别的配置项 {', '.join(unknown)}，已忽略；"

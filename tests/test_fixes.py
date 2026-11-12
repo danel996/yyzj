@@ -3,7 +3,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from yyzj.config import ROOT, load_config
+from tests._util import load_test_config
 from yyzj.storage.db import Db
 from yyzj.trainer import __main__ as trainer_main
 from yyzj.trainer import core
@@ -83,7 +83,7 @@ def test_legacy_algorithm_is_renamed_to_RF_LSTM(tmp_path):
 
 # ---------- 训练触发 / 时间格式 ----------
 def test_due_mode_accepts_isoformat_and_space(tmp_path):
-    cfg = load_config(ROOT / "config.toml", overrides={"paths": {"var_dir": str(tmp_path / "var")}})
+    cfg = load_test_config(tmp_path)
     db = Db(cfg.db_path)
     face = cfg.face.id
     n = cfg.face.n_supports
@@ -107,8 +107,7 @@ def test_due_mode_accepts_isoformat_and_space(tmp_path):
 
 def test_bootstrap_enabled_rebuilds_missing_model_files(tmp_path, monkeypatch):
     """active 版本记录还在、权重目录被清理时，训练器启动应强制重建而不是跳过。"""
-    cfg = load_config(ROOT / "config.toml", overrides={
-        "paths": {"var_dir": str(tmp_path)},
+    cfg = load_test_config(tmp_path, overrides={
         "algorithm": {"RF_LSTM": True, "LightGBM": False, "PINN": False, "PB_HGB": False},
     })
     db = Db(cfg.db_path)

@@ -44,7 +44,7 @@ if sys.platform == "win32":
 REQUIRED = [
     ("numpy", "numpy"), ("pandas", "pandas"), ("sklearn", "scikit-learn"),
     ("tensorflow", "tensorflow"), ("openpyxl", "openpyxl"), ("fastapi", "fastapi"),
-    ("uvicorn", "uvicorn"), ("websockets", "websockets"), ("sqlalchemy", "SQLAlchemy"),
+    ("uvicorn", "uvicorn"), ("websockets", "websockets"),
     ("tomli", "tomli"), ("joblib", "joblib"), ("lightgbm", "lightgbm"), ("torch", "torch"),
     ("asyncua", "asyncua"),
 ]
@@ -124,17 +124,22 @@ def cmd_check(argv: list[str] | None = None) -> int:
         print(f"√ 依赖齐全（{len(REQUIRED)} 个核心包）")
     try:
         from yyzj.config import load_config
-        cfg = load_config(faces_dir=faces_dir)
+        cfg = load_config(faces_dir=faces_dir, require_profiles=False)
         from yyzj.core.algorithms import enabled_algorithms
-        print(f"√ 配置 config.toml：默认工作面 {cfg.app.default_face}，"
-              f"监听 {cfg.server.host}:{cfg.server.port}，profile 目录 {cfg.profiles_dir}")
-        for fid in cfg.face_ids:
-            fc = cfg.for_face(fid)
-            print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
-                  f"source={fc.source.type}，算法={', '.join(enabled_algorithms(fc)) or '无'}")
-            hist = fc.path(fc.face.history_xlsx)
-            print(f"    {'√' if hist.exists() else '×'} 历史数据 {hist}")
-            print(f"    {'√' if fc.db_path.exists() else '·'} 本地库 {fc.db_path}")
+        if not cfg.face_ids:
+            print(f"× 未找到工作面 profile：{cfg.profiles_dir}")
+            print("  请从 configs\\faces.example\\ 复制一个 .toml 到该目录后重试。")
+            ok = False
+        else:
+            print(f"√ 配置 config.toml：默认工作面 {cfg.app.default_face}，"
+                  f"监听 {cfg.server.host}:{cfg.server.port}，profile 目录 {cfg.profiles_dir}")
+            for fid in cfg.face_ids:
+                fc = cfg.for_face(fid)
+                print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
+                      f"source=opcua，算法={', '.join(enabled_algorithms(fc)) or '无'}")
+                hist = fc.path(fc.face.history_xlsx)
+                print(f"    {'√' if hist.exists() else '×'} 历史数据 {hist}")
+                print(f"    {'√' if fc.db_path.exists() else '·'} 本地库 {fc.db_path}")
         if (cfg.path("web") / "dist" / "index.html").exists():
             print("√ 前端产物 web/dist 已就绪")
         else:
@@ -187,7 +192,7 @@ def cmd_reset(argv: list[str]) -> int:
     或 --all 删除 var/faces/ 下所有工作区。
     """
     from yyzj.config import load_config
-    cfg = load_config()
+    cfg = load_config(require_profiles=False)
     face = None
     if "--face" in argv:
         i = argv.index("--face")
@@ -226,23 +231,15 @@ def cmd_reset(argv: list[str]) -> int:
 
 
 def cmd_migrate_faces(argv: list[str]) -> int:
-    """把旧单工作面 var/ 迁移到 var/faces/<旧[face].id>/。"""
+    """把旧单工作面 var/ 迁移到 var/faces/<旧 face_id>/。"""
     import sqlite3
-    import tempfile
     from yyzj.config import load_config
-    # 忽略 profile 目录，确保读到旧 [face].id 而不是某个 profile 的默认面
-    with tempfile.TemporaryDirectory() as empty:
-        cfg = load_config(faces_dir=empty)
-    legacy_id = cfg.face.id
+    cfg = load_config(require_profiles=False)
     source = cfg.var_dir
-    target = cfg.workspaces_dir / legacy_id
     db_file = source / "yyzj.db"
     if not db_file.exists():
         print(f"× 未找到旧数据库 {db_file}，无需迁移")
         return 1
-    if target.exists():
-        print(f"· 目标工作区已存在 {target}，不覆盖")
-        return 0
     try:
         c = sqlite3.connect(db_file)
         faces = [r[0] for r in c.execute("SELECT DISTINCT face_id FROM cuts").fetchall()]
@@ -253,9 +250,22 @@ def cmd_migrate_faces(argv: list[str]) -> int:
     if len(faces) > 1:
         print(f"× 旧库包含多个 face_id：{', '.join(map(str, faces))}，请人工拆分后再迁移")
         return 1
-    if faces and str(faces[0]) != legacy_id:
-        print(f"× 旧库 face_id={faces[0]} 与配置 [face].id={legacy_id} 不一致")
+    if not faces:
+        print("× 旧库没有 cuts 记录，无法确定工作面 id")
         return 1
+    legacy_id = str(faces[0])
+    if "--face" in argv:
+        i = argv.index("--face")
+        if i + 1 >= len(argv):
+            print("× --face 需要一个工作面 id")
+            return 1
+        if argv[i + 1] != legacy_id:
+            print(f"× --face={argv[i + 1]} 与旧库 face_id={legacy_id} 不一致")
+            return 1
+    target = cfg.workspaces_dir / legacy_id
+    if target.exists():
+        print(f"· 目标工作区已存在 {target}，不覆盖")
+        return 0
     target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(db_file, target / "yyzj.db")
     for name in ("models", "logs"):

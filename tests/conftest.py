@@ -3,18 +3,14 @@ import shutil
 
 import pytest
 
-from yyzj.config import ROOT, load_config
+from tests._util import load_test_config
 
 
 @pytest.fixture(scope="session")
 def cfg(tmp_path_factory):
-    var = tmp_path_factory.mktemp("var")
-    c = load_config(ROOT / "config.toml", overrides={
-        # 测试固定走旧单工作面路径，不受开发机 configs/faces 影响
-        "app": {"faces_dir": str(var / "no-faces")},
-        "paths": {"var_dir": str(var)},
-        "source": {"url": f"sqlite:///{var.as_posix()}/sim_remote.db"},
-        # 小模型 + 小窗口：422 刀留出 10 刀验证；hybrid 下部分仿真刀会进待审，
+    base = tmp_path_factory.mktemp("case")
+    c = load_test_config(base, overrides={
+        # 小模型 + 小窗口：422 刀留出 10 刀验证；hybrid 下部分测试刀会进待处理，
         # 触发阈值取 3 保证“审核通过的刀已足够训练”这一条件稳定成立；积压阈值取 2 便于构造
         # 抽样/回归/偏差升级会引入不确定性，基础流水线测试显式关闭；专项测试单独覆盖。
         "train": {"rf_trees": 10, "rf_max_depth": 8, "lstm_units": 4, "lstm_epochs": 1,
@@ -24,7 +20,7 @@ def cfg(tmp_path_factory):
                    "dev_supports": 0},
     })
     yield c
-    shutil.rmtree(var, ignore_errors=True)
+    shutil.rmtree(base, ignore_errors=True)
 
 
 @pytest.fixture(scope="session")

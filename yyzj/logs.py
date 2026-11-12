@@ -19,8 +19,7 @@ _BACKUP_COUNT = 5
 _HANDLER_MARK = "_yyzj_log_handler"
 
 # TensorFlow / matplotlib 等首次导入会打大量 INFO，现场不需要
-_NOISY_LOGGERS = ("tensorflow", "absl", "matplotlib", "PIL", "urllib3", "asyncio",
-                  "sqlalchemy.engine", "asyncua")
+_NOISY_LOGGERS = ("tensorflow", "absl", "matplotlib", "PIL", "urllib3", "asyncio", "asyncua")
 
 
 def setup_logging(var_dir, name: str = "serve", level: str | int | None = None) -> logging.Logger:

@@ -15,6 +15,8 @@
    ```
 
 2. 修改现场参数：`id`、`name`、`n_supports`、`step_m`、`history_xlsx`、`[source]`、`[recognizer]`。
+   `source.type` 只支持 `opcua`（现场地址或 OPC mock 地址）；`history_xlsx` 只用于
+   bootstrap/replay，不是实时数据源。
 3. 新增工作面 = 新增 `configs/faces/<新id>.toml`，不需要改代码或 `config.toml`。
 4. 指定 profile 目录：
 

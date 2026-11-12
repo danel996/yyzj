@@ -3,6 +3,11 @@
 日期：2026-11-11  
 状态：已实施（2026-11-12）。本文保留设计决策记录；与当前代码不一致时，以
 `README.md` 1.12 节和代码为准。
+
+> 后续决策（2026-11-12）：数据源只保留 **OPC UA**（现场实时或 OPC mock）。
+> `SqlPollingSource`、`XlsxPollingSource`、`source.type = "xlsx"/"sql"` 均已移除；
+> 本文中涉及 xlsx/SQL 源的段落仅作历史设计记录，不代表当前实现。
+> `history_xlsx` 仍保留，但只用于 bootstrap 和 OPC mock 的 `replay`。
 范围：`yyzj/` 服务端、训练器、模拟器、`web/` 前端  
 不涉及：算法模型结构、预测公式、外部转换程序
 
@@ -289,7 +294,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 - `Config.workspaces_dir`：运行数据目录（默认 `var/faces`）；
 - `Config.face_ids`：动态列表；
 - `Config.for_face(face_id) -> Config`：返回该工作面的 `Config` 副本，替换 `face`、`source`、`recognizer`，按 `algorithms` 覆盖算法开关，并把 `paths.var_dir` 指向 `workspaces_dir/<face_id>`；
-- `SourceCfg.type`：`xlsx`（`XlsxPollingSource`）或 `opcua`（内置 `OpcUaCutSource`）；不再支持 `sql`。
+- `SourceCfg.type`：最终只保留 `opcua`（内置 `OpcUaReader`）；`xlsx`/`sql` 源已移除。
 
 `load_config()`：
 
@@ -398,7 +403,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 - `run.py sim --face <id>` / `sim.bat --face <id>` 启动该面的 mock 服务器；默认监听 `opc.tcp://127.0.0.1:<port>`；
 - 演示用 profile 的 `source.url` 指向 mock 地址；现场 profile 指向真实 OPC UA；
 - 支持 `--interval` 覆盖刷新周期（测试可设 1–5 秒），生产默认 60 秒；
-- 新 profile 不再走 SQL；旧单面兼容仍保留 `SqlPollingSource`、`sim_remote.db` 和 SQLAlchemy 依赖；
+- 旧单面 SQL 兼容、`SqlPollingSource`、`sim_remote.db` 和 SQLAlchemy 依赖均已移除；
 - mock 数据在 `cuts.source` 中标记为 `mock`，`purge_sim`/`reset --face` 可清理；现场数据标记为 `opcua`。
 
 ### 6.7 前端 (`web/src/`)
@@ -598,7 +603,7 @@ poll_source 按该面 source.type：
 
 ## 13. 已确认的数据与算法口径
 
-1. **数据来源**：每个工作面提供一份标准逐刀历史 `.xlsx`；现场实时数据来自 OPC UA，主项目内置 `OpcUaCutSource` 直接采集并调用内置切刀识别内核，实时更新前端、数据库和训练数据。新 profile 不再支持 `source.type = "sql"`（旧单面配置仅兼容）；本地演示由 `sim --face` 启动 OPC UA mock 服务器，走同一条 `source.type = "opcua"` 链路。
+1. **数据来源**：每个工作面提供一份标准逐刀历史 `.xlsx`；现场实时数据来自 OPC UA，主项目内置 `OpcUaCutSource` 直接采集并调用内置切刀识别内核，实时更新前端、数据库和训练数据。`source.type` 只支持 `opcua`；本地演示由 `sim --face` 启动 OPC UA mock 服务器，走同一条 `source.type = "opcua"` 链路。
    `.xlsx` 源仅用于回放、人工核对和过渡；仓库里的 `datas/40201...` 原始 10 分钟采样文件用于反推转换规则，不属于主项目运行时输入。
 
 2. **算法启用**：工作面级 `algorithms` 覆盖全局 `[algorithm]`。新工作面默认 `RF_LSTM`、`LightGBM`、`PB_HGB`；`PINN` 只有提供该面匹配的预训练包时才启用。缺少 PINN 包时 bootstrap 跳过该算法，其他算法继续，不阻塞该面上线。

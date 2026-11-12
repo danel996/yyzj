@@ -39,8 +39,14 @@ n_supports = 2
 step_m = 0.865
 history_xlsx = "{history.as_posix()}"
 [source]
-type = "xlsx"
-path = "{history.as_posix()}"
+type = "opcua"
+url = "opc.tcp://127.0.0.1:1"
+index_start = 1
+index_end = 2
+points = ["左前立柱压力", "右前立柱压力"]
+[recognizer]
+model = "models/activity/alz/pressure_activity_model.joblib"
+state = "s.json"
 ''', encoding="utf-8")
     cfg = _load(tmp_path).for_face("r")
     replay = HistoryReplay(cfg)

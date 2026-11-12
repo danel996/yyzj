@@ -149,7 +149,7 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
             log.info("服务启动：face=%s（%s），%d 台支架；算法 %s；数据源 %s；本地库 %s",
                      rt.face_id, rt.cfg.face.name or "-", rt.cfg.face.n_supports,
                      "、".join(enabled_algorithms(rt.cfg)) or "无",
-                     rt.cfg.source.type, rt.cfg.db_path)
+                     "OPC UA", rt.cfg.db_path)
             await run(rt.svc.reload_model)
             if rt.svc.model is not None and rt.svc.latest_prediction is None:
                 with contextlib.suppress(Exception):
@@ -162,9 +162,10 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
                 for rt in registry.all():
                     tasks.append(asyncio.create_task(loop(rt.svc.poll_events, EVENTS_SECONDS, rt.face_id)))
                     if rt.source is not None:
+                        # 仅测试注入的 source；生产数据由 OPC UA 后台任务采集。
                         tasks.append(asyncio.create_task(
-                            loop(rt.svc.poll_source, rt.cfg.source.poll_seconds, rt.face_id)))
-                    elif rt.cfg.source.type == "opcua":
+                            loop(rt.svc.poll_source, 2.0, rt.face_id)))
+                    else:
                         from yyzj.ingest.opcua.loop import opcua_face_loop
                         tasks.append(asyncio.create_task(
                             opcua_face_loop(rt, registry, hub, publish, run)))

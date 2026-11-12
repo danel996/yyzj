@@ -1,19 +1,17 @@
-"""端到端：bootstrap → SQL 旧兼容源 → 服务接入/预测/推送 → 审核 → 训练器上线 → 热加载 → purge-sim。"""
+"""端到端：bootstrap → 测试数据源 → 服务接入/预测/推送 → 审核 → 训练器上线 → 热加载 → purge-sim。"""
 import json
 
 import numpy as np
 import pytest
-import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from yyzj.core import bundle, data
-from yyzj.ingest.sources import SqlPollingSource, remote_table
 from yyzj.server.app import create_app
 from yyzj.trainer import core
 
 
 def _make_cuts(cfg, count, start=423, seed=5):
-    """生成稳定的合成逐刀数据；用于测试旧 SQL 兼容源，不依赖旧仿真器。"""
+    """生成稳定的合成逐刀数据。"""
     rng = np.random.default_rng(seed)
     n = cfg.face.n_supports
     base = 30 + 2 * np.sin(np.arange(n) / 17.0)
@@ -30,42 +28,38 @@ def _make_cuts(cfg, count, start=423, seed=5):
     return cuts
 
 
-def _write_cuts(cfg, cuts):
-    """按 SqlPollingSource 期望的宽表结构写入临时 SQLite。"""
-    engine = sa.create_engine(cfg.sqlite_url(cfg.source.url))
-    meta = sa.MetaData()
-    table = remote_table(meta, cfg)
-    meta.create_all(engine)
-    rows = []
-    for cut in cuts:
-        row = {
-            cfg.source.cut_col: cut["cut_no"],
-            cfg.source.distance_col: cut["distance_m"],
-            cfg.source.time_col: cut["cut_time"],
-        }
-        for i, value in enumerate(cut["values"], start=1):
-            row[cfg.source.support_col.format(i=i)] = value
-        rows.append(row)
-    with engine.begin() as conn:
-        conn.execute(table.insert(), rows)
-    engine.dispose()
+class _Source:
+    """测试用数据源；生产只走 OPC UA。"""
+
+    tag = "sim"
+
+    def __init__(self, cuts=None):
+        self.cuts = list(cuts or [])
+
+    def fetch(self, after_cut, limit=None):
+        rows = sorted((c for c in self.cuts if c["cut_no"] > int(after_cut)),
+                      key=lambda c: c["cut_no"])
+        return rows[:limit] if limit else rows
+
+    def close(self):
+        pass
 
 
 class _Writer:
-    def __init__(self, cfg):
-        self.cfg = cfg
+    def __init__(self, source):
+        self.source = source
 
     def write(self, cut):
-        _write_cuts(self.cfg, [cut])
+        self.source.cuts.append(cut)
 
 
 @pytest.fixture(scope="module")
 def client(cfg, bootstrapped):
     cuts = _make_cuts(cfg, 15)
-    _write_cuts(cfg, cuts[:12])
-    app = create_app(cfg, SqlPollingSource(cfg), background=False)
+    source = _Source(cuts[:12])
+    app = create_app(cfg, source, background=False)
     with TestClient(app) as c:
-        c.writer, c.pending_cuts = _Writer(cfg), cuts[12:]
+        c.writer, c.pending_cuts = _Writer(source), cuts[12:]
         yield c
 
 

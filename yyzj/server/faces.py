@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from yyzj.config import Config
 from yyzj.core.algorithms import enabled_algorithms
-from yyzj.ingest.sources import SqlPollingSource, XlsxPollingSource
 from yyzj.server.service import Service
 from yyzj.storage.db import Db
 
@@ -33,16 +32,11 @@ class FaceRegistry:
         for face_id in cfg.face_ids:
             face_cfg = cfg.for_face(face_id)
             db = Db(face_cfg.db_path)
+            # 生产路径由 server/app.py 的 opcua_face_loop 采集；source_override
+            # 只用于测试注入。
             source = None
-            if no_ingest:
-                source = None
-            elif source_override is not None and face_id == self.default_face:
+            if not no_ingest and source_override is not None and face_id == self.default_face:
                 source = source_override
-            elif face_cfg.source.type == "xlsx":
-                source = XlsxPollingSource(face_cfg)
-            elif face_cfg.source.type == "sql":
-                # 旧单工作面配置兼容；新 profile 不允许 sql
-                source = SqlPollingSource(face_cfg)
             self._faces[face_id] = FaceRuntime(face_id=face_id, cfg=face_cfg, db=db,
                                                svc=Service(face_cfg, db, source), source=source)
 

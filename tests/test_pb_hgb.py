@@ -6,20 +6,19 @@ import numpy as np
 from PB_HGB import bundle as hb
 from PB_HGB import models
 from PB_HGB.predictor import PbHgbPredictor
-from yyzj.config import ROOT, load_config
+from tests._util import load_test_config
 from yyzj.core.algorithm_spec import ALGORITHM_SPECS
 from yyzj.core.algorithms import enabled_algorithms
 from yyzj.storage.db import Db
 
 
-def _cfg(tmp_path, **overrides):
+def _cfg(tmp_path, n_supports=6, **overrides):
     base = {
-        "paths": {"var_dir": str(tmp_path)},
         "train": {"lags": 3},
         "pb_hgb": {"hgb_max_iter": 5, "hgb_min_samples_leaf": 5},
     }
     base.update(overrides)
-    return load_config(ROOT / "config.toml", overrides=base)
+    return load_test_config(tmp_path, n_supports=n_supports, overrides=base)
 
 
 def _matrix(rows: int = 30, supports: int = 6) -> np.ndarray:
@@ -42,9 +41,9 @@ def test_service_lists_four_algorithms(tmp_path):
     assert info["PB_HGB"]["reason"]
 
 
-def test_pb_hgb_registered_and_enabled():
+def test_pb_hgb_registered_and_enabled(tmp_path):
     """四个算法默认都启用，PB_HGB 的版本包文件清单完整。"""
-    cfg = load_config(ROOT / "config.toml")
+    cfg = _cfg(tmp_path)
     assert set(enabled_algorithms(cfg)) >= {"RF_LSTM", "LightGBM", "PINN", "PB_HGB"}
     spec = ALGORITHM_SPECS["PB_HGB"]
     assert spec.package == "PB_HGB"

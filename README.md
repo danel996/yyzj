@@ -9,8 +9,9 @@
 当前示例：
 
 - `configs/faces.example/alz.toml`：现场 221 台支架工作面；
-- `configs/faces.example/40109_mock.toml`：40109 历史 172 台支架的 OPC mock 回放；
-- 旧单工作面 `[face]/[source]` 配置仍兼容，但没有 profile 时才会启用。
+- `configs/faces.example/40109_mock.toml`：40109 历史 172 台支架的 OPC mock 回放。
+
+工作面 profile 必需；`config.toml` 只保存全局配置，不再包含 `[face]` / `[source]`。
 
 设计细节（数据特征、模型、数据检查、接口、实施结果）已并入本文第 2、5、7 节；
 现场部署前的 mock 验收步骤见 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)；
@@ -70,8 +71,8 @@
 
 所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`sim.bat --face alz_mock`。
 
-> 当前版本已支持多工作面。没有 `configs/faces/*.toml` 时仍按旧单工作面 `[face]` 运行；
-> 复制 `configs/faces.example/*.toml` 到 `configs/faces/` 后自动切换为多工作面。详见 **1.12 节**。
+> 当前版本只支持多工作面 profile。启动前必须把 `configs/faces.example/*.toml` 复制到
+> `configs/faces/` 并按现场修改；没有 profile 时服务会直接报错。详见 **1.12 节**。
 > 现场部署前请按 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md) 用 mock 跑一遍完整链路。
 
 所有 `.bat` 都通过 `scripts/launch.py` 启动：它在 Windows Job Object 中运行 `run.py`，
@@ -238,81 +239,35 @@ Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
 | 场景                  | 推荐方式           | 关键命令                                                         | 说明                                                       |
 | --------------------- | ------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------- |
 | 开发机，已有 `.pixi/` | 直接用项目环境     | `.pixi\envs\default\python.exe run.py check`                     | 最快；不需要安装 pixi，也不需要重建依赖                    |
-| 开发机，首次/重建     | pixi               | `pixi install` → `pixi run bootstrap`                            | 推荐；按 `pixi.lock` 锁定版本                              |
+| 开发机，首次/重建     | pixi               | `pixi install` → `pixi run bootstrap --face <id> --algorithm <算法>` | 推荐；按 `pixi.lock` 锁定版本                              |
 | 开发机，不想装 pixi   | pip + venv         | `pip install -r requirements.txt` → `python run.py ...`          | 备用方案；不要用 `.bat`                                    |
-| 现场，标准部署        | 整目录复制         | `check.bat` → `bootstrap.bat`                                    | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
-| 现场，补装数据库驱动  | pip 到项目环境     | `.pixi\envs\default\python.exe -m ensurepip` → `pip install ...` | 见 1.8 节；离线用 `wheels\`                                |
+| 现场，标准部署        | 整目录复制         | 复制 profile → `check.bat` → `bootstrap.bat`                     | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
 | 现场，`.pixi` 损坏    | 重新复制或异地重建 | 在联网 Windows 机器 `pixi install`，再整目录复制                 | 不建议在现场重新装 Python 依赖                             |
 
 pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动路径始终是 `.bat` + 自带 `.pixi` 解释器**。
 
-### 1.7 对接现场数据库（旧单工作面兼容）
+### 1.7 数据源：OPC UA
 
-> 新版本现场实时接入请用 **OPC UA**（见 1.12 节）；本节 SQL 数据源仅保留给旧单工作面/测试兼容，新的工作面 profile 不再接受 `source.type = "sql"`。
+现场实时数据只走 OPC UA：
 
-1. 申请**只读**账号（至少需要目标表的 `SELECT` 权限）；
-2. 按 1.8 节安装对应数据库驱动；
-3. 改 `config.toml [source]`：`url`、`table`、四个字段映射列名、`tag = "remote"`；
-4. 停掉 `serve`/`trainer`，执行 `reset.bat` 清空 `var/`（本地库、模型），再重新 `bootstrap.bat`；
-5. 重启 `serve.bat` 与 `trainer.bat`，跑 `check.bat` 确认数据源地址。
+1. 在 `configs/faces/<id>.toml` 的 `[source]` 配置现场 OPC UA 地址、命名空间、NodeId 模板、
+   支架范围、点位和刷新周期；
+2. `serve` 在后台按 `refresh_seconds` 采集，交给内置 `CutService` 识别候选刀，
+   再调用 `Service.ingest_cut` 入库并推送；
+3. 本地验收用 `sim.bat` 启动 OPC UA mock，走同一条 `source.type = "opcua"` 链路；
+4. `history_xlsx` 只用于 bootstrap 和 mock 的 `replay`，不作为实时数据源。
 
-> 新版本 `sim.bat` 是 OPC UA mock，不再生成 `var/sim_remote.db`。旧 SQL 单面模式只是
-> 兼容已有部署，不再提供新的 SQL 仿真数据；本地验收请按 1.12 节走 OPC UA mock。
+旧 SQL 数据源（`SqlPollingSource`）和 `xlsx` 轮询源已移除；不要再配置其他
+`source.type`，否则启动时会直接报错。
 
-### 1.8 数据库支持与驱动安装（旧单工作面 SQL 兼容）
-
-> 新部署请用 OPC UA（1.12 节），不需要本节。只有仍在使用旧单工作面
-> `source.type = "sql"` 的现场才需要安装数据库驱动；新的 `configs/faces/*.toml`
-> 不接受 `source.type = "sql"`。
-
-`yyzj/ingest/sources.py` 基于 SQLAlchemy 2.0，通过反射读取对方宽表，查询由 SQLAlchemy 按数据库方言生成。
-**代码层面支持所有 SQLAlchemy 能连接的数据库；项目当前只内置 SQLite，其它数据库需要自行安装驱动。**
-
-| 数据库          | SQLAlchemy URL 示例                                                                                             | 所需驱动                          | 当前状态                     |
-| --------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------- | ---------------------------- |
-| SQLite          | `sqlite:///var/sim_remote.db`                                                                                   | 无（Python 标准库）               | 仅旧单面兼容/历史测试使用    |
-| MySQL / MariaDB | `mysql+pymysql://user:password@host:3306/dbname`                                                                | `PyMySQL`                         | 安装驱动后可用               |
-| SQL Server      | `mssql+pyodbc://user:password@host:1433/dbname?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes` | `pyodbc` + 操作系统级 ODBC Driver | 安装驱动后可用               |
-| Oracle          | `oracle+oracledb://user:password@host:1521/?service_name=ORCL`                                                  | `oracledb`                        | 安装驱动后可用               |
-| PostgreSQL      | `postgresql+psycopg://user:password@host:5432/dbname`                                                           | `psycopg`                         | 安装驱动后可用               |
-
-安装驱动时**必须装进项目自带的 `.pixi` 解释器**（现场不要使用系统 Python）。自带环境默认没有 pip，
-首次安装前先引导一次（离线可用，无需联网）：
+### 1.8 数据源检查
 
 ```bat
-:: 只需执行一次，把 Python 自带的 pip 安装到 .pixi 环境
-.pixi\envs\default\python.exe -m ensurepip
-
-.pixi\envs\default\python.exe -m pip install PyMySQL
-.pixi\envs\default\python.exe -m pip install pyodbc
-.pixi\envs\default\python.exe -m pip install oracledb
-.pixi\envs\default\python.exe -m pip install "psycopg[binary]"
+check.bat
 ```
 
-SQL Server 除了 `pyodbc`，还需要在 Windows 上安装 **Microsoft ODBC Driver 18 for SQL Server**；内网证书不受信任时可加
-`TrustServerCertificate=yes`（或用 DSN 方式配置）。
-
-现场机器不能联网时，先在开发机下载 wheel，再把 `wheels\` 目录随项目复制过去：
-
-```bat
-:: 开发机（联网）
-.pixi\envs\default\python.exe -m pip download -d wheels PyMySQL
-
-:: 现场（离线）
-.pixi\envs\default\python.exe -m pip install --no-index --find-links wheels PyMySQL
-```
-
-`requirements.txt` 与 `pixi.toml` 目前只声明了 `SQLAlchemy`，不包含上述第三方驱动；驱动属于现场按数据库类型单独安装的部署依赖。
-
-对接时还要注意：
-
-- 表通过 SQLAlchemy 反射读取的是**连接用户的默认 schema**；如果表在非默认 schema 下，需要在 URL/驱动参数中指定默认 schema，或修改 `SqlPollingSource` 增加 schema 配置。
-- `cut_col` 必须是整数且单调递增，程序按 `cut_col > 本地最大刀号` 增量读取。
-- URL 中的用户名/密码若含 `@`、`:`、`/` 等特殊字符，需要按 URL 规则做百分号编码。
-- `time_col` 建议返回 `YYYY-MM-DD HH:MM:SS`；`datetime` 与字符串都支持，字符串会截断到 19 位。
-- `support_col` 按 `{i}` 展开为 1..`n_supports` 的支架列名，列数必须与工作面 `n_supports` 一致。
-- 新版本 `sim.bat` 是 OPC UA mock，不再写 `var/sim_remote.db`；旧 `sim_remote.db` 只是历史遗留文件，
-  可在确认没有旧单面 SQL 依赖后删除。
+会检查每个 profile 的 `source.type=opcua`、支架范围与 `n_supports` 是否一致、
+历史表是否存在。OPC 地址和点位在 profile 中配置，不需要安装数据库驱动。
 
 ### 1.9 打包（开发包 / 现场部署包）
 
@@ -374,7 +329,7 @@ package-deploy.bat
 
 排查“大多数时间正常、偶尔卡一段时间后集中推送”时，按以下顺序看：
 
-1. `数据源拉取到 N 刀 ... 拉取用时 X ms` / `OPC 采集 ...`：`X` 突然到秒级/分钟级，说明 OPC UA 连接、旧 SQL 数据源或网络阻塞；紧接着出现多刀连续处理，就是“卡住后集中推送”的直接原因。
+1. `OPC 采集 ...`：采集耗时突然到秒级/分钟级，说明 OPC UA 连接或网络阻塞；紧接着出现多刀连续处理，就是“卡住后集中推送”的直接原因。
 2. `第 N 刀处理完成 ...`：看是质检、入库、评分还是预测某一段变慢；`预测` 段对应模型推理。
 3. `事件循环被阻塞 X ms` / `慢请求` / `WebSocket 推送耗时`：分别对应同步代码阻塞、HTTP 接口慢、单个大屏客户端收得慢，可据此区分服务端与客户端/网络问题。
 4. 把 `serve.log` 与 `trainer.log` 按时间对齐：若卡顿紧跟在训练器“开始……训练”之后，说明重训练与在线推理在争抢 CPU/GIL。
@@ -399,19 +354,19 @@ var/logs/                   # serve/trainer 全局日志，行内带 face=<id>
 
 - 工作面 profile 目录可用 `--faces-dir` 或 `YYZJ_FACES_DIR` 指定；
 - 新增工作面 = 新增一个 `.toml`，不需要改代码或全局 `config.toml`；
-- 没有 `configs/faces/*.toml` 时回退旧单工作面 `[face]` 模式；
+- 没有 profile 时服务直接报错，不再回退旧单面模式；
 - 示例见 `configs/faces.example/`，复制到 `configs/faces/` 后生效；
-- 旧单工作面 `var/` 可执行 `python run.py migrate-faces` 迁移到 `var/faces/<旧face>/`。
+- 旧 `var/` 数据可执行 `python run.py migrate-faces` 迁移到 `var/faces/<旧face>/`。
 
 **数据源**：
 
-| `source.type` | 用途 |
-| --- | --- |
-| `opcua` | 现场实时主路径；本地 mock 也走这条 |
-| `xlsx` | 标准逐刀表回放/过渡 |
+`source.type` 只支持 `opcua`：
 
-新 profile 只允许 `opcua` / `xlsx`，`source.type = "sql"` 只保留给旧单工作面
-`config.toml [source]` 兼容；旧的 `sim_remote.db` 不再写入。
+- 现场 profile 指向真实 OPC UA 地址；
+- 本地验收 profile 指向 OPC UA mock 地址；
+- `history_xlsx` 只用于 bootstrap 和 `replay`，不是实时数据源。
+
+旧的 `SqlPollingSource`、`xlsx` 轮询源和 `sim_remote.db` 已全部移除。
 
 **OPC UA mock**：
 
@@ -478,7 +433,6 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 ```
 [现场 OPC UA] ──批量读──► OpcUaReader ──► CutService（切刀识别）──┐
 [OPC mock/replay] ──同一条链路──►                                  │
-[xlsx 回放/过渡] ──轮询标准逐刀表──►                                │
                                                                    ▼
         ┌────────────── serve：FastAPI + uvicorn ───────────────────┐
  大屏 ◄WS┤ 接入 → 数据检查 → 入库(待处理/自动放行) → 评分上次预测     │
@@ -490,7 +444,7 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 
 - 每个工作面独立 `Config`、`Db`、`Service`、模型目录和识别状态；`serve` 单进程内按 `face` 路由。
 - OPC UA 采集是 `serve` 的后台任务；断线自动重连，不阻塞其他工作面。
-- `source.type = "opcua"` 是现场主路径；`xlsx` 用于回放/过渡；旧单面 `sql` 仅兼容。
+- `source.type = "opcua"` 是唯一数据源；本地验收同样走 OPC UA mock。
 - 训练和推理共用各算法目录下的 `features.py`，保证特征口径一致。
 
 ### 2.2 数据特征（以 40109 为例）
@@ -530,7 +484,7 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 - **模型**：RF 使用上述表格特征；LSTM 按“同一支架沿时间长度 5”的序列建模，通道为本支架、左右邻支架、全工作面均值、有效标记，各支架共享一个模型（40109 为 172 台）。
 - **融合**：RF、LSTM、“沿用上一刀”三路预测做线性融合，在内部验证段（训练段最后 15%）上拟合；之后 RF 在全部训练段重训，LSTM 微调 `refit_epochs=2` 轮。**融合结构保持不变**，已知的系数不稳定问题记录在 `TODO.md` 第 1 条。
 - **评估**：MAE、RMSE、相对误差 <10%/<20% 占比，并与“沿用上一刀”基线对比；离线 CDF 图存入版本目录。
-- **版本包**：`var/models/vNNNN/` 包含 `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放参数、特征配置、指标）与 `cdf.png`。
+- **版本包**：`var/faces/<id>/models/vNNNN/` 包含 `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放参数、特征配置、指标）与 `cdf.png`。
 - **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 `n_supports` 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m RF_LSTM.horizon_eval`（或 `pixi run eval-horizon`）。
 - **与旧研究脚本的区别**：当前实现只使用过去信息；旧研究脚本使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力，已从仓库移除。RF_LSTM 的训练/推理共用 `RF_LSTM/features.py`。
 
@@ -562,18 +516,8 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 - `yyzj/ingest/opcua/client.py` 按 profile 的 `source.url`、`namespace_index`、`node_id_template`、支架范围和点位批量读取；
 - `yyzj/ingest/opcua/loop.py` 把每轮快照交给 `yyzj/ingest/recognizer/service.py` 的 `CutService`；
 - `CutService` 按 `decision_minutes`（默认 5 分钟）判断，产生候选刀后直接调用 `Service.ingest_cut`；
-- 候选刀进入数据库、WebSocket、预测和训练数据，和旧 SQL 路径共用同一条业务流水线；
+- 候选刀进入数据库、WebSocket、预测和训练数据；
 - 连接失败会自动重连，并在 `serve.log` 中记录 `face=<id>` 和重连间隔。
-
-**回放/过渡：xlsx**
-
-- `XlsxPollingSource` 轮询标准逐刀表，按刀号增量读取；
-- 适合现场数据尚未接通、或需要用历史表做影子验证时使用。
-
-**旧单面兼容：SQL**
-
-- `SqlPollingSource` 仍保留，但只用于旧单工作面 `config.toml [source]`；
-- 新 profile 不允许 `source.type = "sql"`，新部署不要再用数据库直连。
 
 **OPC UA mock**
 
@@ -685,7 +629,6 @@ yyzj/
     recognizer/service.py  内置切刀识别内核（CutService）
     recognizer/*.py        压力/空间特征
     mock_opcua.py          OPC UA mock：normal / faulty / replay
-    sources.py             XlsxPollingSource + 旧单面 SqlPollingSource
   trainer/core.py          bootstrap、冠军/挑战者训练迭代、版本清理、清理合成数据
   trainer/__main__.py      CLI：bootstrap / daemon / once，支持 --face / --all
   server/app.py            FastAPI 路由 + WebSocket + 静态托管 + face 参数
@@ -718,7 +661,7 @@ var/                       运行期数据（不入库）
 
 - **全局 `config.toml`**：`[app]`、`[paths]`、`[clean]`、`[alerts]`、`[review]`、`[algorithm]`、`[pb_hgb]`、`[train]`、`[server]`；
 - **工作面 `configs/faces/<id>.toml`**：顶层 `id/name/n_supports/step_m/history_xlsx/algorithms` + `[source]` + `[recognizer]`；
-- 没有 `configs/faces/*.toml` 时，回退旧单工作面 `config.toml [face]/[source]`。
+- profile 必需；没有 `configs/faces/*.toml` 时服务直接报错。
 
 #### 4.1.1 全局 config.toml
 
@@ -726,7 +669,7 @@ var/                       运行期数据（不入库）
 | --- | --- | --- | --- |
 | `[app] default_face` | `""` | 多面时建议指定 | 前端/API 未显式传 `face` 时使用的工作面 id；空=按文件名排序取第一个 profile |
 | `[app] faces_dir` | `configs/faces` | 换目录时改 | 工作面 profile 目录；可用 `--faces-dir` 或 `YYZJ_FACES_DIR` 覆盖 |
-| `[paths] var_dir` | `var` | 换盘时改 | 旧单面运行目录；多面下作为全局日志根 `var/logs/` |
+| `[paths] var_dir` | `var` | 换盘时改 | 全局运行目录（日志等） |
 | `[paths] workspaces_dir` | `var/faces` | 换盘时改 | 每个面的工作区根：`<workspaces_dir>/<face_id>/` |
 | `[clean] invalid_value` | `-1.0` | 传感器约定不同时改 | 无效值；也用于数据检查 `over_range` 下界 |
 | `[clean] min_valid_mpa` | `5.0` | 按现场调整 | 低于此值视为移架/未初撑，不作训练目标与预测评分 |
@@ -762,7 +705,7 @@ var/                       运行期数据（不入库）
 | `step_m` | `1.0` | 每刀推进距离（米） |
 | `history_xlsx` | `datas/...xlsx` | 历史标准逐刀表；bootstrap 和 replay 使用 |
 | `algorithms` | `["RF_LSTM","LightGBM","PB_HGB"]` | 该面启用的预测算法；PINN 需匹配预训练包 |
-| `[source] type` | `opcua` | `opcua` / `xlsx`；新 profile 不允许 `sql` |
+| `[source] type` | `opcua` | 只允许 `opcua`（现场或 mock） |
 | `[source] url` | `opc.tcp://...` | 现场 OPC UA 地址；mock 时指向本机端口 |
 | `[source] namespace_index` | `2` | 现场命名空间索引 |
 | `[source] timeout_seconds` | `15` | 连接/请求超时（秒） |
@@ -775,8 +718,6 @@ var/                       运行期数据（不入库）
 | `[source] time_step_seconds` | `0` | 仅 mock/测试：每轮采集时间前进秒数；现场必须为 0 |
 | `[source] advance_per_cut_m` | `1.0` | 每刀推进距离（米/刀） |
 | `[source] tag` | `opcua` | 写入 `cuts.source`；mock 用 `mock` |
-| `[source] path` / `sheet` | 空 | `type="xlsx"` 时的标准逐刀表路径/工作表 |
-| `[source] poll_seconds` | `2.0` | `xlsx` 轮询间隔（秒） |
 | `[recognizer] model` | `models/activity/...joblib` | 该面切刀识别模型；必须按该面支架数训练 |
 | `[recognizer] state` | `var/faces/<id>/recognizer_state.json` | 识别状态；不同面不能共用 |
 | `[recognizer] decision_minutes` | `5` | 判断周期（分钟），必须能整除 60，并与模型训练周期一致 |
@@ -789,9 +730,8 @@ var/                       运行期数据（不入库）
 | `[recognizer] min_gap_bins` | 空 | 留空使用模型内置值；候选刀最小间隔（判断周期数） |
 | `[recognizer] valid_ratio_min` | 空 | 留空使用模型内置值；有效支架比例下限 |
 
-> 旧单工作面 `config.toml [face]/[source]` 仍保留 SQL 字段（`table`、`cut_col`、
-> `distance_col`、`time_col`、`support_col`、`batch_limit`），仅供旧部署兼容；
-> 新 profile 不要使用这些字段。
+> `config.toml` 不再包含 `[face]` / `[source]`；工作面参数只放在
+> `configs/faces/<id>.toml`。没有 profile 时服务会直接报错，不会回退旧单面模式。
 
 ### 4.2 yyzj/config.py 中的默认值（需要时把整段写回 config.toml）
 
@@ -806,8 +746,8 @@ train_every_n_cuts = 15
 | --- | --- | --- |
 | `AppCfg` | `default_face=""`、`faces_dir="configs/faces"` | 多工作面默认面与 profile 目录 |
 | `FaceCfg` | `id`、`name`、`n_supports`、`step_m`、`history_xlsx` | 工作面基本信息；多面时由 profile 覆盖 |
-| `PathsCfg` | `var_dir="var"`、`workspaces_dir="var/faces"` | 旧单面运行目录与多面工作区根 |
-| `SourceCfg` | `type`、`url`、`namespace_index`、`node_id_template`、`index_start/end`、`points`、`refresh_seconds`、`time_step_seconds`、`tag`；旧 SQL 字段 `poll_seconds`、`batch_limit` | OPC UA / xlsx 数据源；旧 SQL 字段仅兼容 |
+| `PathsCfg` | `var_dir="var"`、`workspaces_dir="var/faces"` | 全局运行目录与多面工作区根 |
+| `SourceCfg` | `type="opcua"`、`url`、`namespace_index`、`node_id_template`、`index_start/end`、`points`、`refresh_seconds`、`time_step_seconds`、`tag` | OPC UA 数据源（现场或 mock）；只支持 opcua |
 | `RecognizerCfg` | `model`、`state`、`decision_minutes`、`start_cut`、`base_distance_m`、`maintenance_start_hour/end_hour`、`pressure_min/max`、`fill_value`、`threshold`、`min_gap_bins`、`valid_ratio_min` | 切刀识别内核参数；由 profile `[recognizer]` 覆盖 |
 | `AlgorithmCfg` | `RF_LSTM=true`、`LightGBM=true`、`PINN=true`、`PB_HGB=true` | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表 |
 | `PbHgbCfg` | `half_life=22.0`、`hgb_max_iter=200`、`hgb_learning_rate=0.08`、`hgb_max_leaf_nodes=31`、`hgb_min_samples_leaf=40`、`hgb_l2=1.0`、`low_quantile=0.1`、`high_quantile=0.9`、`conformal_q=None` | PB_HGB 训练超参（`PB_HGB/models.py`）；已写入 `config.toml [pb_hgb]`，改后需重训 PB_HGB |
@@ -818,7 +758,7 @@ train_every_n_cuts = 15
 ### 4.3 运行时设置（改在大屏，不在文件里）
 
 以下值默认取 `config.toml` / 代码默认值；一旦在大屏修改，就以当前工作面
-`var/faces/<id>/yyzj.db` 的 `settings` 表为准（旧单面为 `var/yyzj.db`）：
+`var/faces/<id>/yyzj.db` 的 `settings` 表为准：
 
 | 设置键                    | 初始来源                | 大屏位置                        |
 | ------------------------- | ----------------------- | ------------------------------- |
@@ -840,7 +780,7 @@ train_every_n_cuts = 15
 
 | 区域 | 内容                                                                                                                                           | 数据来源             |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| 顶栏 | 系统标题、工作面选择器、数据源（OPC UA / mock / xlsx）、在线版本、近 30 刀实测 MAE（含基线）、训练陈旧度（距上次训练 / 落后刀数）、实时连接开关、历史数据、待处理 N（积压时高亮）；不显示工作面编号 | 服务端               |
+| 顶栏 | 系统标题、工作面选择器、数据源（OPC UA / mock）、在线版本、近 30 刀实测 MAE（含基线）、训练陈旧度（距上次训练 / 落后刀数）、实时连接开关、历史数据、待处理 N（积压时高亮）；不显示工作面编号 | 服务端               |
 | 左上 | 液压支架立柱压力实测：各支架实测（实线）+ 预警/危险阈值线，支架数按实际数据长度确定                                                                                  | WebSocket 推送       |
 | 右上 | 液压支架立柱压力预测：下一刀各支架预测（实线）+ 预警/危险阈值线                                                                           | WebSocket 推送       |
 | 左下 | 工作面压力分布实测：默认最近 100 刀 × 实际支架数（`SURFACE_WINDOW_CUTS`），x=工作面距离、y=工作面长度、z=顶板压力，按参考图绘制 3D 颜色映射曲面（jet 色板、固定 0–60 MPa 色标、浅色坐标网格） | `/api/v1/surface`    |
@@ -921,8 +861,6 @@ train_every_n_cuts = 15
 | `var/faces/<id>/models/vNNNN/` | 每面版本包 | `rf.joblib` / `lstm.keras` / `hgb.joblib` 等，按算法不同 |
 | `var/faces/<id>/recognizer_state.json` | 切刀识别状态 | OPC UA 面的候选刀、判断记录、预热窗口；不同面不能共用 |
 | `var/logs/` | 全局日志 | `serve.log` / `trainer.log`；每行带 `face=<id>` |
-| `var/yyzj.db`、`var/models/` | 旧单面目录 | 没有 profile 时的兼容布局；多面部署迁移到 `var/faces/<id>/` |
-| `var/sim_remote.db` | 旧 SQL 仿真库 | 仅旧单面兼容/历史遗留；新版本 OPC mock 不再写入 |
 
 `model_versions.meta.json` 通过 `algorithm` 区分版本类型（旧版本没有该字段时按 `RF_LSTM` 处理，不做迁移脚本；旧值 `rf_lstm` 在打开数据库时会自动改名为 `RF_LSTM`）；`predictions` 的主键是 `(face_id, target_cut, algorithm)`。旧库在首次打开时自动重建 `predictions` 并补齐 `algorithm` 列（历史预测全部归到 `RF_LSTM`）。
 
@@ -965,7 +903,6 @@ train_every_n_cuts = 15
 ### 7.3 待现场确认
 
 - 现场 OPC UA 地址、命名空间索引、字符串 NodeId 模板、点位名称与映射、支架编号范围、刷新周期。
-- 若仍有旧单面 SQL 接入：对方数据库类型、表结构、只读账号与非默认 schema 配置方式。
 - 预警/危险阈值（当前默认 35 / 38 MPa）是否符合矿上标准。
 - 审核操作的留痕方式（当前统一记为“大屏”，不区分审核人员）。
 - 现场是否有人按速度处理审核队列（决定 `hybrid` 能否长期维持）。

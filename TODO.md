@@ -130,8 +130,7 @@ pixi run eval-horizon --csv var/horizon_mae.csv
 
 ## 7. 待现场确认（影响实施顺序）
 
-- 对方数据库类型、表结构、访问方式与只读账号；非默认 schema 的配置方式。
-- 所需数据库驱动（SQL Server / Oracle / MySQL / PostgreSQL）及现场离线 wheel 的安装方式，见 `README.md` 1.8 节。
+- 现场 OPC UA 地址、命名空间、NodeId 模板、点位映射、支架范围与刷新周期。
 - 告警阈值（当前默认预警 35 MPa、危险 38 MPa）是否符合矿上标准。
 - 审核操作的留痕方式：当前统一记为“大屏”，不区分审核人员；若需要人员追溯，需增加轻量身份或审计日志。
 - 是否有人在现场实时看审核队列（决定审核模式是否长期保持 `hybrid`）。

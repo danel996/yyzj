@@ -1,4 +1,4 @@
-"""多工作面 profile、按 face API、xlsx 数据源。"""
+"""多工作面 profile、按 face API、历史逐刀表。"""
 import json
 import pathlib
 
@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from yyzj.config import load_config
 from yyzj.core.data import load_history
-from yyzj.ingest.sources import XlsxPollingSource
 from yyzj.server.app import create_app
 
 
@@ -18,17 +17,25 @@ def _load(faces_dir):
                        overrides={"paths": {"workspaces_dir": str(pathlib.Path(faces_dir) / "_var")}})
 
 
-def _profile(path, fid, n, source, **extra):
+def _profile(path, fid, n, history="datas/x.xlsx", **extra):
     text = f'''
 id = "{fid}"
 name = "Face {fid}"
 n_supports = {n}
 step_m = 1.0
-history_xlsx = "datas/x.xlsx"
+history_xlsx = "{history}"
 algorithms = ["RF_LSTM"]
 {extra.get("body", "")}
 [source]
-{source}
+type = "opcua"
+url = "opc.tcp://127.0.0.1:1"
+index_start = 1
+index_end = {n}
+points = ["左前立柱压力", "右前立柱压力"]
+tag = "mock"
+[recognizer]
+model = "models/activity/alz/pressure_activity_model.joblib"
+state = "var/faces/{fid}/recognizer_state.json"
 '''
     path.write_text(text, encoding="utf-8")
 
@@ -36,8 +43,8 @@ algorithms = ["RF_LSTM"]
 @pytest.fixture(scope="module")
 def faces_dir(tmp_path_factory):
     d = tmp_path_factory.mktemp("faces")
-    _profile(d / "a.toml", "a", 4, 'type = "xlsx"\npath = "runtime/a/x.xlsx"')
-    _profile(d / "b.toml", "b", 6, 'type = "xlsx"\npath = "runtime/b/x.xlsx"')
+    _profile(d / "a.toml", "a", 4)
+    _profile(d / "b.toml", "b", 6)
     return d
 
 
@@ -67,33 +74,6 @@ def test_face_api_and_websocket(faces_dir):
             assert snap["data"]["n_supports"] == 6
 
 
-def test_xlsx_source_reads_new_standard_rows(tmp_path):
-    path = tmp_path / "cut.xlsx"
-    rows = [
-        ["标准逐刀表"],
-        ["相对刀数", "推进距离/m", "进刀时间", "1#", "2#"],
-        [1, 1.0, "2026-11-12 18:00:00", 30.0, 31.0],
-        [2, 2.0, "2026-11-12 18:05:00", 32.0, None],
-    ]
-    pd.DataFrame(rows).to_excel(path, header=False, index=False)
-    profile = tmp_path / "x.toml"
-    profile.write_text(f'''
-id = "x"
-n_supports = 2
-step_m = 1.0
-history_xlsx = "{path.as_posix()}"
-[source]
-type = "xlsx"
-path = "{path.as_posix()}"
-''', encoding="utf-8")
-    cfg = _load(tmp_path).for_face("x")
-    src = XlsxPollingSource(cfg)
-    got = src.fetch(0)
-    assert [r["cut_no"] for r in got] == [1, 2]
-    assert got[1]["values"] == [32.0, None]
-    assert src.fetch(1)[0]["cut_no"] == 2
-
-
 def test_history_accepts_single_header_row(tmp_path):
     path = tmp_path / "history.xlsx"
     pd.DataFrame([
@@ -101,16 +81,7 @@ def test_history_accepts_single_header_row(tmp_path):
         [1, 1.0, "2026-11-12 18:00:00", 30.0, 31.0],
         [2, 2.0, "2026-11-12 18:05:00", 32.0, 33.0],
     ]).to_excel(path, header=False, index=False)
-    profile = tmp_path / "h.toml"
-    profile.write_text(f'''
-id = "h"
-n_supports = 2
-step_m = 1.0
-history_xlsx = "{path.as_posix()}"
-[source]
-type = "xlsx"
-path = "{path.as_posix()}"
-''', encoding="utf-8")
+    _profile(tmp_path / "h.toml", "h", 2, history=path.as_posix())
     cfg = _load(tmp_path).for_face("h")
     tb = load_history(cfg)
     assert list(tb.cut_no) == [1, 2]

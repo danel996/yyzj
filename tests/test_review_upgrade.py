@@ -117,7 +117,7 @@ def test_deviation_escalates_current_cut(cfg, tmp_path):
 
 
 def test_batch_reject_endpoint(cfg, tmp_path):
-    c = replace(cfg, paths=replace(cfg.paths, var_dir=str(tmp_path)))
+    c = replace(cfg, paths=replace(cfg.paths, workspaces_dir=str(tmp_path)))
     app = create_app(c, background=False)
     with TestClient(app) as client:
         db = app.state.svc.db

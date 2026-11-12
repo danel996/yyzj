@@ -447,6 +447,7 @@ mock 验收通过后，不要直接改 mock profile 上线。新建现场 profil
 | 项目 | mock 值 | 现场值 |
 | --- | --- | --- |
 | `id` | `40109_mock` | 现场工作面 id，如 `40109` |
+| `source.type` | `opcua` | 只能是 `opcua`；SQL/xlsx 源已移除 |
 | `source.url` | `opc.tcp://127.0.0.1:4890` | 现场 OPC UA 地址 |
 | `source.namespace_index` | `2` | 现场命名空间索引 |
 | `source.node_id_template` | mock 模板 | 现场 NodeId 模板 |

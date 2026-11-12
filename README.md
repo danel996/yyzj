@@ -517,6 +517,45 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 
 完整操作清单见 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)。
 
+### 1.14 现场使用要点
+
+现场只连接真实 OPC UA，不启动 mock。操作步骤见
+[`docs/现场使用.md`](docs/现场使用.md)；现场与 mock 同时运行见
+[`docs/现场与Mock同时运行.md`](docs/现场与Mock同时运行.md)。
+
+**profile**
+
+- 每个工作面一个 `configs/faces/<id>.toml`；字段说明见 4.1.2 节。
+- `source.type = "opcua"`，填现场地址、命名空间、NodeId 模板、支架范围、点位。
+- 现场 `refresh_seconds` 通常为 `60`；`time_step_seconds` 必须为 `0` 或删除。
+- 现场 `tag = "opcua"`。
+- `n_supports` 必须同时等于历史表列数、OPC 点位数、切刀模型训练支架数。
+- `recognizer.model` 必须是该面专用模型；40109/ALZ 示例模型不能直接用于其他支架数。
+- `start_cut` 取历史最后一刀 + 1（或数据库 `max(cut_no) + 1`）；
+  `base_distance_m` 取最后一刀推进距离。
+- 检修窗口、压力预处理口径必须与现场/模型一致；`threshold` 等保留模型内置值。
+
+**启动**
+
+```text
+check.bat
+bootstrap.bat --face <id> --algorithm <算法>   # 每个启用算法执行一次
+serve.bat
+trainer.bat
+```
+
+- `serve` 默认 `opc_mode="all"`，连接所有 profile；现场只允许一个连接时用
+  `serve.bat --opc-mode active`。
+- `trainer` 默认遍历所有工作面；只训练一个面时加 `--face <id>`。
+- `serve` 不启动 mock，也不会回退旧单面配置；没有 profile 直接报错。
+
+**验证**
+
+- `/api/v1/faces`、`/api/v1/status?face=<id>`、`/api/v1/cuts/latest?face=<id>`；
+- WebSocket `/ws/realtime?face=<id>` 能看到 `reading` / `prediction` / `evaluation`；
+- `/api/v1/surface?face=<id>` 有实测和新刀预测；
+- 日志在 `var/logs/serve.log`、`var/logs/trainer.log`。
+
 ---
 
 ## 2. 技术思路

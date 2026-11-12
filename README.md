@@ -67,7 +67,6 @@
 | `serve.bat` | `python run.py serve` | 多工作面大屏 <http://127.0.0.1:8000/>，接口文档 `/docs` |
 | `trainer.bat` | `python run.py trainer` | 训练器守护进程，按工作面遍历并自动更新模型 |
 | `check.bat` | `python run.py check` | 环境与工作面 profile 自检 |
-| `migrate-faces.bat` | `python run.py migrate-faces` | 旧单工作面 `var/` 迁移到 `var/faces/<旧face>/` |
 
 所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`serve.bat --opc-mode active`、
 `opcua_mock_server.bat --face alz_mock`。
@@ -358,7 +357,7 @@ var/logs/                   # serve/trainer 全局日志，行内带 face=<id>
 - 新增工作面 = 新增一个 `.toml`，不需要改代码或全局 `config.toml`；
 - 没有 profile 时服务直接报错，不再回退旧单面模式；
 - 示例见 `configs/faces.example/`，复制到 `configs/faces/` 后生效；
-- 旧 `var/` 数据可执行 `python run.py migrate-faces` 迁移到 `var/faces/<旧face>/`。
+- 开发阶段不提供旧 `var/` 迁移工具；旧数据如不需要，直接 `reset.bat` 清空。
 
 **数据源**：
 

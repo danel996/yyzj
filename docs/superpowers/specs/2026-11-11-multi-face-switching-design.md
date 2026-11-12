@@ -12,6 +12,9 @@
 > 同日增补：`serve` 支持 `[app] opc_mode = "all" | "active"`。`all` 同时连接所有
 > 工作面；`active` 只连接当前面，前端切换时通过 `POST /api/v1/faces/activate`
 > 停止旧 OPC 任务、启动新任务。
+>
+> 迁移工具已移除（2026-11-12）：开发阶段没有旧的现场部署，`migrate-faces.bat` /
+> `run.py migrate-faces` 不提供；6.8 节仅作历史设计记录。
 范围：`yyzj/` 服务端、训练器、模拟器、`web/` 前端  
 不涉及：算法模型结构、预测公式、外部转换程序
 
@@ -424,7 +427,9 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 - `Snapshot.face_id` 用于确认当前连接的面；
 - 审核/历史/模型抽屉通过 axios 拦截器自动跟随当前面；切换面时递增 `reviewTick`/`modelTick`，打开中的抽屉重新拉取。
 
-### 6.8 数据迁移
+### 6.8 数据迁移（历史设计，已移除）
+
+> 开发阶段没有旧现场部署，本节命令与批处理未实现/已删除；旧 `var/` 直接 `reset.bat`。
 
 旧单工作面部署：
 

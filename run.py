@@ -8,7 +8,6 @@
     python run.py trainer     # 训练器守护进程（trainer daemon 的简写）
     python run.py trainer once --face <id> --mode full
     python run.py reset       # 清空运行数据（var/ 整个删除）；reset --face <id> 只清一个面
-    python run.py migrate-faces # 旧单工作面 var/ 迁移到 var/faces/<旧face>/
     python run.py test        # 运行 pytest
     python run.py check       # 自检：Python 版本、依赖、配置、数据文件
     python run.py web-build   # 构建前端（需要 Node.js，产物已在仓库内）
@@ -57,7 +56,6 @@ COMMANDS = {
     "serve": "大屏 + API 服务",
     "trainer": "训练器（默认 daemon；可跟 bootstrap / once）",
     "reset": "清空运行数据 var/（可 --face 只清某面）",
-    "migrate-faces": "把旧单工作面 var/ 迁移到 var/faces/<旧face>/",
     "test": "运行测试",
     "check": "环境与配置自检",
     "web-build": "构建前端 web/dist（需要 Node.js）",
@@ -230,52 +228,6 @@ def cmd_reset(argv: list[str]) -> int:
     return 0
 
 
-def cmd_migrate_faces(argv: list[str]) -> int:
-    """把旧单工作面 var/ 迁移到 var/faces/<旧 face_id>/。"""
-    import sqlite3
-    from yyzj.config import load_config
-    cfg = load_config(require_profiles=False)
-    source = cfg.var_dir
-    db_file = source / "yyzj.db"
-    if not db_file.exists():
-        print(f"× 未找到旧数据库 {db_file}，无需迁移")
-        return 1
-    try:
-        c = sqlite3.connect(db_file)
-        faces = [r[0] for r in c.execute("SELECT DISTINCT face_id FROM cuts").fetchall()]
-        c.close()
-    except sqlite3.Error as e:
-        print(f"× 读取旧数据库失败：{e}")
-        return 1
-    if len(faces) > 1:
-        print(f"× 旧库包含多个 face_id：{', '.join(map(str, faces))}，请人工拆分后再迁移")
-        return 1
-    if not faces:
-        print("× 旧库没有 cuts 记录，无法确定工作面 id")
-        return 1
-    legacy_id = str(faces[0])
-    if "--face" in argv:
-        i = argv.index("--face")
-        if i + 1 >= len(argv):
-            print("× --face 需要一个工作面 id")
-            return 1
-        if argv[i + 1] != legacy_id:
-            print(f"× --face={argv[i + 1]} 与旧库 face_id={legacy_id} 不一致")
-            return 1
-    target = cfg.workspaces_dir / legacy_id
-    if target.exists():
-        print(f"· 目标工作区已存在 {target}，不覆盖")
-        return 0
-    target.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(db_file, target / "yyzj.db")
-    for name in ("models", "logs"):
-        src_dir = source / name
-        if src_dir.is_dir():
-            shutil.copytree(src_dir, target / name)
-    print(f"√ 已迁移到 {target}（旧文件保留，未删除）")
-    return 0
-
-
 def cmd_eval_horizon(argv: list[str]) -> int:
     from RF_LSTM.horizon_eval import main
     return main(argv) or 0
@@ -298,7 +250,6 @@ def cmd_web_build(argv: list[str]) -> int:
 HANDLERS = {
     "bootstrap": cmd_bootstrap, "sim": cmd_sim, "serve": cmd_serve,
     "trainer": cmd_trainer, "reset": cmd_reset, "test": cmd_test,
-    "migrate-faces": cmd_migrate_faces,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
     "check": cmd_check,
 }

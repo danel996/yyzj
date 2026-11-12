@@ -1,5 +1,6 @@
 """多工作面 profile、按 face API、xlsx 数据源。"""
 import json
+import pathlib
 
 import pandas as pd
 import pytest
@@ -9,6 +10,12 @@ from yyzj.config import load_config
 from yyzj.core.data import load_history
 from yyzj.ingest.sources import XlsxPollingSource
 from yyzj.server.app import create_app
+
+
+def _load(faces_dir):
+    """测试工作区放到临时目录，避免写到仓库的 var/faces。"""
+    return load_config(faces_dir=faces_dir,
+                       overrides={"paths": {"workspaces_dir": str(pathlib.Path(faces_dir) / "_var")}})
 
 
 def _profile(path, fid, n, source, **extra):
@@ -35,17 +42,17 @@ def faces_dir(tmp_path_factory):
 
 
 def test_profiles_are_discovered_and_isolated(faces_dir):
-    cfg = load_config(faces_dir=faces_dir)
+    cfg = _load(faces_dir)
     assert cfg.face_ids == ["a", "b"]
     assert cfg.app.default_face == "a"
     a, b = cfg.for_face("a"), cfg.for_face("b")
     assert (a.face.n_supports, b.face.n_supports) == (4, 6)
     assert a.var_dir != b.var_dir
-    assert a.paths.var_dir.endswith("faces\\a") or a.paths.var_dir.endswith("faces/a")
+    assert a.var_dir.name == "a" and b.var_dir.name == "b"
 
 
 def test_face_api_and_websocket(faces_dir):
-    cfg = load_config(faces_dir=faces_dir)
+    cfg = _load(faces_dir)
     app = create_app(cfg, background=False)
     with TestClient(app) as client:
         faces = client.get("/api/v1/faces").json()
@@ -79,7 +86,7 @@ history_xlsx = "{path.as_posix()}"
 type = "xlsx"
 path = "{path.as_posix()}"
 ''', encoding="utf-8")
-    cfg = load_config(faces_dir=tmp_path).for_face("x")
+    cfg = _load(tmp_path).for_face("x")
     src = XlsxPollingSource(cfg)
     got = src.fetch(0)
     assert [r["cut_no"] for r in got] == [1, 2]
@@ -104,7 +111,7 @@ history_xlsx = "{path.as_posix()}"
 type = "xlsx"
 path = "{path.as_posix()}"
 ''', encoding="utf-8")
-    cfg = load_config(faces_dir=tmp_path).for_face("h")
+    cfg = _load(tmp_path).for_face("h")
     tb = load_history(cfg)
     assert list(tb.cut_no) == [1, 2]
     assert tb.values.shape == (2, 2)

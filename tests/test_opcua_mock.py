@@ -11,10 +11,19 @@ def _free_port() -> int:
     return port
 
 
+def _load(faces_dir):
+    """测试工作区放到临时目录，避免写到仓库的 var/faces。"""
+    from pathlib import Path
+
+    from yyzj.config import load_config
+
+    return load_config(faces_dir=faces_dir,
+                       overrides={"paths": {"workspaces_dir": str(Path(faces_dir) / "_var")}})
+
+
 def test_history_replay_reads_standard_wide_table(tmp_path):
     import pandas as pd
 
-    from yyzj.config import load_config
     from yyzj.ingest.mock_opcua import HistoryReplay
 
     history = tmp_path / "history.xlsx"
@@ -33,7 +42,7 @@ history_xlsx = "{history.as_posix()}"
 type = "xlsx"
 path = "{history.as_posix()}"
 ''', encoding="utf-8")
-    cfg = load_config(faces_dir=tmp_path).for_face("r")
+    cfg = _load(tmp_path).for_face("r")
     replay = HistoryReplay(cfg)
     assert replay.total == 2
     first = replay.next()
@@ -50,7 +59,6 @@ def test_mock_server_exposes_string_node_ids(tmp_path):
 
 
 async def _run(tmp_path):
-    from yyzj.config import load_config
     from yyzj.ingest.mock_opcua import serve
     from yyzj.ingest.opcua.client import OpcUaReader
 
@@ -79,7 +87,7 @@ tag = "mock"
 model = "m.joblib"
 state = "s.json"
 ''', encoding="utf-8")
-    cfg = load_config(faces_dir=tmp_path).for_face("m")
+    cfg = _load(tmp_path).for_face("m")
     task = asyncio.create_task(serve(cfg, 0.2, 2, port, "normal", 1))
     try:
         await asyncio.sleep(0.8)

@@ -1,5 +1,6 @@
 @echo off
-rem Trainer daemon. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Trainer daemon across face profiles. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Example: trainer.bat --face alz
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - trainer

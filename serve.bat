@@ -1,5 +1,6 @@
 @echo off
-rem Dashboard + API. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Dashboard + API for all face profiles. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Example: serve.bat --faces-dir D:\yyzj-config\faces
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - serve

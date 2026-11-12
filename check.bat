@@ -11,6 +11,6 @@ if not exist "%PY%" (
   exit /b 1
 )
 rem Run through scripts\launch.py so Ctrl+C also terminates the Python process tree.
-"%PY%" scripts\launch.py run.py check
+"%PY%" scripts\launch.py run.py check %*
 echo.
 pause

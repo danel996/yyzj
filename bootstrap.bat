@@ -1,5 +1,6 @@
 @echo off
-rem Import history and train v0001. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Import history and train initial models per face. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Example: bootstrap.bat --all
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - bootstrap

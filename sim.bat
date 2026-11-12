@@ -1,8 +1,9 @@
 @echo off
-rem Simulated remote database. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem OPC UA mock server for local demo. Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Example: sim.bat --face alz_mock
 chcp 65001 >nul
 cd /d "%~dp0"
-title yyzj - sim
+title yyzj - opcua-mock
 set "PY=.pixi\envs\default\python.exe"
 if not exist "%PY%" (
   echo [ERROR] Bundled interpreter not found: %PY%
@@ -14,5 +15,5 @@ rem Run through scripts\launch.py. Python stays in the foreground of THIS consol
 rem the launcher's job object kills the whole tree on Ctrl+C or console close.
 "%PY%" scripts\launch.py run.py sim %*
 echo.
-echo Simulator stopped.
+echo OPC UA mock stopped.
 pause

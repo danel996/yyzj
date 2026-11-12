@@ -1,5 +1,6 @@
 @echo off
-rem Delete runtime data (var/). Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Delete runtime data (var/ or a face workspace). Uses the bundled interpreter only. ASCII, no labels/goto.
+rem Example: reset.bat --face alz   (or reset.bat --all)
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - reset

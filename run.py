@@ -100,7 +100,15 @@ def interpreter_kind() -> str:
     return "项目自带 .pixi" if exe.startswith(root + "/.pixi/") else "非自带解释器"
 
 
-def cmd_check() -> int:
+def cmd_check(argv: list[str] | None = None) -> int:
+    argv = list(argv or [])
+    faces_dir = None
+    if "--faces-dir" in argv:
+        i = argv.index("--faces-dir")
+        if i + 1 >= len(argv):
+            print("× --faces-dir 需要一个目录")
+            return 1
+        faces_dir = argv[i + 1]
     kind = interpreter_kind()
     print(f"解释器：{sys.executable}（{kind}）")
     ok = check_python()
@@ -116,7 +124,7 @@ def cmd_check() -> int:
         print(f"√ 依赖齐全（{len(REQUIRED)} 个核心包）")
     try:
         from yyzj.config import load_config
-        cfg = load_config()
+        cfg = load_config(faces_dir=faces_dir)
         from yyzj.core.algorithms import enabled_algorithms
         print(f"√ 配置 config.toml：默认工作面 {cfg.app.default_face}，"
               f"监听 {cfg.server.host}:{cfg.server.port}，profile 目录 {cfg.profiles_dir}")
@@ -282,7 +290,7 @@ HANDLERS = {
     "trainer": cmd_trainer, "reset": cmd_reset, "test": cmd_test,
     "migrate-faces": cmd_migrate_faces,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
-    "check": lambda argv: cmd_check(),
+    "check": cmd_check,
 }
 
 

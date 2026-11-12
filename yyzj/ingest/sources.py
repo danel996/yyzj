@@ -11,7 +11,7 @@ from yyzj.config import Config
 
 
 def remote_table(meta: sa.MetaData, cfg: Config) -> sa.Table:
-    """对方宽表结构（仿真库按此建表；现场库通过反射读取）。"""
+    """对方宽表结构（旧 SQL 兼容库/测试按此建表；现场库通过反射读取）。"""
     s = cfg.source
     cols = [sa.Column(s.cut_col, sa.Integer, primary_key=True),
             sa.Column(s.distance_col, sa.Float),

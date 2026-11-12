@@ -216,20 +216,6 @@ class PbHgbCfg:
 
 
 @dataclass
-class SimulatorCfg:
-    """仿真“对方数据库”的参数，仅验收/演示期使用。"""
-
-    # 仿真库连接串；固定写 var/sim_remote.db，与 [source].url 解耦，避免误写现场库
-    url: str = "sqlite:///var/sim_remote.db"
-    # 每刀生成间隔（秒）
-    interval_seconds: float = 10.0
-    # 随机种子；相同种子可复现同一组仿真数据
-    seed: int = 42
-    # 场景：normal=正常来压，faulty=注入传感器异常/断线，用于演示审核流程
-    scenario: str = "normal"
-
-
-@dataclass
 class ReviewCfg:
     """单刀质检与审核流程参数（规则实现见 yyzj/core/quality.py）。"""
 
@@ -318,8 +304,8 @@ class ServerCfg:
 class Config:
     """完整配置对象；各分组与 config.toml 中的同名 section 一一对应。"""
 
-    # 以下分组分别对应 config.toml 的 [face] / [paths] / [clean] / [alerts] / [source] /
-    # [algorithm] / [pb_hgb] / [simulator] / [review] / [train] / [server]；
+    # 以下分组分别对应 config.toml 的 [app] / [face] / [paths] / [clean] / [alerts] /
+    # [source] / [algorithm] / [pb_hgb] / [review] / [train] / [server]；
     # config.toml 未写出的字段取这里各字段的默认值。
     app: AppCfg = field(default_factory=AppCfg)
     face: FaceCfg = field(default_factory=FaceCfg)
@@ -329,7 +315,6 @@ class Config:
     source: SourceCfg = field(default_factory=SourceCfg)
     algorithm: AlgorithmCfg = field(default_factory=AlgorithmCfg)
     pb_hgb: PbHgbCfg = field(default_factory=PbHgbCfg)
-    simulator: SimulatorCfg = field(default_factory=SimulatorCfg)
     review: ReviewCfg = field(default_factory=ReviewCfg)
     train: TrainCfg = field(default_factory=TrainCfg)
     server: ServerCfg = field(default_factory=ServerCfg)
@@ -349,7 +334,7 @@ class Config:
 
     @property
     def var_dir(self) -> Path:
-        """运行数据目录（本地库、模型、仿真库）。"""
+        """运行数据目录（本地库、模型、识别状态）。"""
         return self.path(self.paths.var_dir)
 
     @property

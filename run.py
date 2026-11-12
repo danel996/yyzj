@@ -2,12 +2,12 @@
 
 用法（在本文件所在目录执行，Windows 下 .bat 是同样命令的双击版本）：
 
-    python run.py bootstrap   # 导入 40109 历史数据并训练初始模型 v0001
+    python run.py bootstrap   # 按工作面 profile 导入历史并训练初始模型（每次一个算法）
     python run.py sim         # 启动 OPC UA mock 服务器（本地演示）
     python run.py serve       # 大屏 + API：http://127.0.0.1:8000/
     python run.py trainer     # 训练器守护进程（trainer daemon 的简写）
-    python run.py trainer once --mode full
-    python run.py reset       # 清空运行数据（var/ 整个删除），回到首次运行前的状态
+    python run.py trainer once --face <id> --mode full
+    python run.py reset       # 清空运行数据（var/ 整个删除）；reset --face <id> 只清一个面
     python run.py migrate-faces # 旧单工作面 var/ 迁移到 var/faces/<旧face>/
     python run.py test        # 运行 pytest
     python run.py check       # 自检：Python 版本、依赖、配置、数据文件
@@ -300,7 +300,7 @@ def _enable_ctrl_c() -> None:
     The .bat launchers now run Python in the foreground of the console, so this is
     a no-op there. It stays as a safety net for anyone who starts the command via
     `start /b` (new process group, Ctrl+C disabled by default) or another wrapper
-    that detaches the process: without it the simulator/serve/trainer would ignore
+    that detaches the process: without it sim/serve/trainer would ignore
     Ctrl+C instead of shutting down.
     """
     if sys.platform != "win32":

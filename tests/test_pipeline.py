@@ -1,41 +1,71 @@
-"""端到端：bootstrap → 仿真库 → 服务接入/预测/推送 → 审核 → 训练器上线 → 热加载 → purge-sim。"""
+"""端到端：bootstrap → SQL 旧兼容源 → 服务接入/预测/推送 → 审核 → 训练器上线 → 热加载 → purge-sim。"""
 import json
 
 import numpy as np
 import pytest
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 
 from yyzj.core import bundle, data
-from yyzj.ingest import simulator as sim
-from yyzj.ingest.sources import SqlPollingSource
+from yyzj.ingest.sources import SqlPollingSource, remote_table
 from yyzj.server.app import create_app
 from yyzj.trainer import core
 
 
+def _make_cuts(cfg, count, start=423, seed=5):
+    """生成稳定的合成逐刀数据；用于测试旧 SQL 兼容源，不依赖旧仿真器。"""
+    rng = np.random.default_rng(seed)
+    n = cfg.face.n_supports
+    base = 30 + 2 * np.sin(np.arange(n) / 17.0)
+    cuts = []
+    for k in range(count):
+        values = np.clip(base + rng.normal(0, 1.0, n), 8, 58).round(1)
+        cut_no = start + k
+        cuts.append({
+            "cut_no": cut_no,
+            "distance_m": round(365.03 + cfg.face.step_m * (cut_no - 422), 3),
+            "cut_time": f"2026-11-12 {k:02d}:00:00",
+            "values": values.tolist(),
+        })
+    return cuts
+
+
+def _write_cuts(cfg, cuts):
+    """按 SqlPollingSource 期望的宽表结构写入临时 SQLite。"""
+    engine = sa.create_engine(cfg.sqlite_url(cfg.source.url))
+    meta = sa.MetaData()
+    table = remote_table(meta, cfg)
+    meta.create_all(engine)
+    rows = []
+    for cut in cuts:
+        row = {
+            cfg.source.cut_col: cut["cut_no"],
+            cfg.source.distance_col: cut["distance_m"],
+            cfg.source.time_col: cut["cut_time"],
+        }
+        for i, value in enumerate(cut["values"], start=1):
+            row[cfg.source.support_col.format(i=i)] = value
+        rows.append(row)
+    with engine.begin() as conn:
+        conn.execute(table.insert(), rows)
+    engine.dispose()
+
+
+class _Writer:
+    def __init__(self, cfg):
+        self.cfg = cfg
+
+    def write(self, cut):
+        _write_cuts(self.cfg, [cut])
+
+
 @pytest.fixture(scope="module")
-def sim_params(cfg):
-    return sim.fit(cfg)
-
-
-def test_simulator_matches_history_stats(cfg, sim_params):
-    g = sim.Generator(sim_params, cfg.face.n_supports, cfg.face.step_m, seed=3)
-    raw = np.array([g.step_cut()["values"] for _ in range(300)])
-    valid = raw[raw >= 5]
-    assert 30 < valid.mean() < 35 and 4 < valid.std() < 7
-    assert 0.01 < (raw == -1).mean() < 0.04
-    assert g.cut_no == sim_params.last_cut["cut_no"] + 300
-
-
-@pytest.fixture(scope="module")
-def client(cfg, bootstrapped, sim_params):
-    w = sim.RemoteWriter(cfg, reset=True)
-    gen = sim.Generator(sim_params, cfg.face.n_supports, cfg.face.step_m, seed=5)
-    cuts = [gen.step_cut() for _ in range(15)]
-    for c in cuts[:12]:
-        w.write(c)
+def client(cfg, bootstrapped):
+    cuts = _make_cuts(cfg, 15)
+    _write_cuts(cfg, cuts[:12])
     app = create_app(cfg, SqlPollingSource(cfg), background=False)
     with TestClient(app) as c:
-        c.writer, c.pending_cuts = w, cuts[12:]
+        c.writer, c.pending_cuts = _Writer(cfg), cuts[12:]
         yield c
 
 
@@ -132,7 +162,7 @@ def test_hybrid_auto_excludes_without_blocking(client):
     values[0] = (values[0] or 0) + 25          # 单支架突跳 > jump_mpa
     cut_no = svc.db.max_cut(svc.face) + 1
     svc.ingest_cut({"cut_no": cut_no, "distance_m": prev["distance_m"] + 0.865,
-                    "cut_time": "2026-01-01 00:00:00", "values": values}, "sim")
+                    "cut_time": "2026-11-12 15:00:00", "values": values}, "sim")
     c = svc.db.get_cut(svc.face, cut_no)
     assert c["status"] == "auto_approved" and 1 in c["excluded"]
     # 被剔除的支架在训练矩阵中视为无效

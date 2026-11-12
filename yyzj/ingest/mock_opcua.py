@@ -1,4 +1,4 @@
-"""OPC UA mock 服务器：本地演示/测试，替代旧的 SQL 仿真库。
+"""OPC UA mock 服务器：本地演示/测试，替代旧的 SQL 仿真器。
 
 python run.py sim --face alz_mock
 python run.py sim --face 40109_mock --scenario replay
@@ -182,7 +182,7 @@ async def serve(cfg: Config, interval: float, count: int, port: int | None,
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="OPC UA mock 服务器（替代 SQL 仿真库）")
+    ap = argparse.ArgumentParser(description="OPC UA mock 服务器（替代旧 SQL 仿真器）")
     ap.add_argument("--face", default=None, help="工作面 id；默认 default_face")
     ap.add_argument("--faces-dir", default=None, help="工作面 profile 目录")
     ap.add_argument("--interval", type=float, default=None, help="每轮秒数；默认取 source.refresh_seconds")

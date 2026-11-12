@@ -14,7 +14,6 @@ def cfg(tmp_path_factory):
         "app": {"faces_dir": str(var / "no-faces")},
         "paths": {"var_dir": str(var)},
         "source": {"url": f"sqlite:///{var.as_posix()}/sim_remote.db"},
-        "simulator": {"url": f"sqlite:///{var.as_posix()}/sim_remote.db"},
         # 小模型 + 小窗口：422 刀留出 10 刀验证；hybrid 下部分仿真刀会进待审，
         # 触发阈值取 3 保证“审核通过的刀已足够训练”这一条件稳定成立；积压阈值取 2 便于构造
         # 抽样/回归/偏差升级会引入不确定性，基础流水线测试显式关闭；专项测试单独覆盖。

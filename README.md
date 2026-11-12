@@ -686,7 +686,6 @@ yyzj/
     recognizer/*.py        压力/空间特征
     mock_opcua.py          OPC UA mock：normal / faulty / replay
     sources.py             XlsxPollingSource + 旧单面 SqlPollingSource
-    simulator.py           旧 SQL 仿真器（仅兼容保留）
   trainer/core.py          bootstrap、冠军/挑战者训练迭代、版本清理、清理合成数据
   trainer/__main__.py      CLI：bootstrap / daemon / once，支持 --face / --all
   server/app.py            FastAPI 路由 + WebSocket + 静态托管 + face 参数
@@ -815,7 +814,6 @@ train_every_n_cuts = 15
 | `ReviewCfg` | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50` | 数据检查阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警；已写入 `config.toml [review]` |
 | `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、RF_LSTM 模型结构（`RF_LSTM/models.py`）；`lags` 会随模型包保存，改它需要重训 |
 | `ServerCfg` | `allowed_origins=[]` | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加 |
-| `SimulatorCfg` | `url`、`interval_seconds=10`、`seed=42`、`scenario="normal"` | **旧 SQL 仿真器（仅兼容保留）**；新演示请用 `sim` 的 OPC UA mock，不再写 `var/sim_remote.db` |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
 
@@ -941,7 +939,7 @@ train_every_n_cuts = 15
 
 - v0001 使用 40109 前 337 刀训练、后 85 刀测试：MAE **3.30 MPa**、RMSE 4.57 MPa，相对误差 <10% 占 61.4%、<20% 占 89.3%；“沿用上一刀”基线 MAE 3.87，支架均值基线 3.51。
 - 单次训练约 30 s，推理 3 刀约 0.2 s；训练与预测分离，训练期间预测照常输出。
-- 旧 SQL 仿真器复现了 40109 的均值/标准差、异常比例、单支架滞后 1 刀相关（约 0.39）和约 14 刀的周期来压；该仿真器现仅作兼容保留。
+- 旧 SQL 仿真器已移除；本地验收统一使用 OPC UA mock（`normal` / `faulty` / `replay`）。
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
 - OPC UA mock 回放：40109 172 台历史表 422 刀全部回放，触发候选刀 423，入库、WebSocket、三算法预测、审核和训练数据链路均正常。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。

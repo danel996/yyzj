@@ -17,7 +17,7 @@ trainer = "python run.py trainer"
 sim = "python run.py sim"
 # API + WebSocket 服务（含数据接入轮询），大屏地址 http://127.0.0.1:8000/
 serve = "python run.py serve"
-# 清空运行数据 var/（本地库、模型、仿真库），回到首次运行前的状态
+# 清空运行数据 var/（本地库、模型、识别状态），回到首次运行前的状态
 reset = "python run.py reset"
 # 多步预测误差增长评估（horizon 1–5，对比两条基线；仅研究用，不对外）
 eval-horizon = "python run.py eval-horizon"

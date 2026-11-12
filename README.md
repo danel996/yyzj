@@ -58,19 +58,19 @@
 
 ### 1.3 启动（本地验收）
 
-双击顺序不限，**建议先 `bootstrap.bat` 跑完再开 `serve` / `trainer`；本地 mock 时先开 `serve` 再开 `sim`**：
+双击顺序不限，**建议先 `bootstrap.bat` 跑完再开 `serve` / `trainer`；本地 mock 时先开 `serve` 再开 `opcua_mock_server.bat`**：
 
-| 双击            | 等价命令                  | 作用                                                                         |
-| --------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `bootstrap.bat` | `python run.py bootstrap` | 按工作面 profile 导入历史并训练/恢复初始模型；每次训练一个算法               |
-| `sim.bat`       | `python run.py sim`       | 启动 OPC UA mock 服务器；支持 `normal` / `faulty` / `replay`                 |
-| `serve.bat`     | `python run.py serve`     | 多工作面大屏 <http://127.0.0.1:8000/>，接口文档 `/docs`                      |
-| `trainer.bat`   | `python run.py trainer`   | 训练器守护进程，按工作面遍历并自动更新模型                                   |
-| `check.bat`     | `python run.py check`     | 环境与工作面 profile 自检                                                    |
-| `migrate-faces.bat` | `python run.py migrate-faces` | 旧单工作面 `var/` 迁移到 `var/faces/<旧face>/`                        |
+| 双击 | 等价命令 | 作用 |
+| --- | --- | --- |
+| `bootstrap.bat` | `python run.py bootstrap` | 按工作面 profile 导入历史并训练/恢复初始模型；每次训练一个算法 |
+| `opcua_mock_server.bat` | `python run.py sim` | 启动 OPC UA mock 服务器；支持 `normal` / `faulty` / `replay` |
+| `serve.bat` | `python run.py serve` | 多工作面大屏 <http://127.0.0.1:8000/>，接口文档 `/docs` |
+| `trainer.bat` | `python run.py trainer` | 训练器守护进程，按工作面遍历并自动更新模型 |
+| `check.bat` | `python run.py check` | 环境与工作面 profile 自检 |
+| `migrate-faces.bat` | `python run.py migrate-faces` | 旧单工作面 `var/` 迁移到 `var/faces/<旧face>/` |
 
 所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`serve.bat --opc-mode active`、
-`sim.bat --face alz_mock`。
+`opcua_mock_server.bat --face alz_mock`。
 
 > 当前版本只支持多工作面 profile。启动前必须把 `configs/faces.example/*.toml` 复制到
 > `configs/faces/` 并按现场修改；没有 profile 时服务会直接报错。详见 **1.12 节**。
@@ -80,7 +80,7 @@
 按 Ctrl+C 或关闭控制台时会结束整棵 Python 进程树，不会留下后台 `python.exe`。
 直接执行 `python run.py ...` 时不经过这层保护，由 Python 自身处理 Ctrl+C。
 
-不启动 `sim.bat` 或现场 OPC UA 时，`serve` 会等待数据接入，大屏无新数据——这是预期行为，不是故障。
+不启动 `opcua_mock_server.bat` 或现场 OPC UA 时，`serve` 会等待数据接入，大屏无新数据——这是预期行为，不是故障。
 
 ### 1.4 没有 `.pixi` 目录时
 
@@ -256,7 +256,7 @@ pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动�
    支架范围、点位和刷新周期；
 2. `serve` 在后台按 `refresh_seconds` 采集，交给内置 `CutService` 识别候选刀，
    再调用 `Service.ingest_cut` 入库并推送；
-3. 本地验收用 `sim.bat` 启动 OPC UA mock，走同一条 `source.type = "opcua"` 链路；
+3. 本地验收用 `opcua_mock_server.bat` 启动 OPC UA mock，走同一条 `source.type = "opcua"` 链路；
 4. `history_xlsx` 只用于 bootstrap 和 mock 的 `replay`，不作为实时数据源。
 
 旧 SQL 数据源（`SqlPollingSource`）和 `xlsx` 轮询源已移除；不要再配置其他
@@ -373,13 +373,13 @@ var/logs/                   # serve/trainer 全局日志，行内带 face=<id>
 **OPC UA mock**：
 
 ```bat
-sim.bat --face alz_mock
+opcua_mock_server.bat --face alz_mock
 serve.bat
 ```
 
-`sim` 启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用内置切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
+`opcua_mock_server.bat`（或 `python run.py sim`）启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用内置切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
 
-`sim` 支持三种场景：
+mock 支持三种场景：
 
 | `--scenario` | 数据 | 用途 |
 | --- | --- | --- |
@@ -395,7 +395,7 @@ rem bootstrap 每次训练一个算法；示例 profile 启用了三个，需要
 bootstrap.bat --face 40109_mock --algorithm LightGBM
 bootstrap.bat --face 40109_mock --algorithm PB_HGB
 bootstrap.bat --face 40109_mock --algorithm RF_LSTM
-sim.bat --face 40109_mock --scenario replay
+opcua_mock_server.bat --face 40109_mock --scenario replay
 serve.bat
 ```
 
@@ -425,7 +425,7 @@ serve.bat --opc-mode active
 
 ```bat
 rem 40109 用 OPC mock
-sim.bat --face 40109_mock --scenario replay
+opcua_mock_server.bat --face 40109_mock --scenario replay
 serve.bat --opc-mode active
 ```
 
@@ -438,7 +438,8 @@ POST /api/v1/faces/activate?face=<id>
 服务端停止旧面的 OPC 采集任务，再启动新面的采集任务；`all` 模式下该接口只更新默认面，不停止其他连接。
 
 > `serve` 只负责连接 OPC server，不负责启动 mock。`active` 模式下切换到某个 mock 面前，
-> 需要先单独运行对应的 `sim.bat --face <id>`。多个 mock 面可开多个 `sim` 进程。
+> 需要先单独运行对应的 `opcua_mock_server.bat --face <id>`。多个 mock 面可开多个
+> `opcua_mock_server` 进程。
 >
 > `active` 是全局模式：多个大屏同时切换不同工作面时，以最后一次切换为准。
 
@@ -559,7 +560,7 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 
 **OPC UA mock**
 
-- `sim.bat` / `python run.py sim` 启动 `yyzj/ingest/mock_opcua.py`；
+- `opcua_mock_server.bat` / `python run.py sim` 启动 `yyzj/ingest/mock_opcua.py`；
 - `normal`：合成压力随机游走，用于演示连接和前端刷新；
 - `faulty`：注入异常值，用于演示数据检查；
 - `replay`：按 profile 的 `history_xlsx` 逐刀快照回放，用于验证真实历史压力下的完整链路；

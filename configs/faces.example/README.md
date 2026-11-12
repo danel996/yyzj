@@ -29,7 +29,7 @@
 5. 本地 mock 演示：
 
    ```bat
-   sim.bat --face alz_mock
+   opcua_mock_server.bat --face alz_mock
    serve.bat
    ```
 
@@ -49,7 +49,7 @@
    bootstrap.bat --face 40109_mock --algorithm LightGBM
    bootstrap.bat --face 40109_mock --algorithm PB_HGB
    bootstrap.bat --face 40109_mock --algorithm RF_LSTM
-   sim.bat --face 40109_mock --scenario replay
+   opcua_mock_server.bat --face 40109_mock --scenario replay
    serve.bat
    ```
 

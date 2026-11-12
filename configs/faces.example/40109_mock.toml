@@ -6,7 +6,7 @@
 # 使用方法（首次需要先训练该面的预测模型）：
 #   copy configs\faces.example\40109_mock.toml configs\faces\40109_mock.toml
 #   bootstrap.bat --face 40109_mock
-#   sim.bat --face 40109_mock --scenario replay
+#   opcua_mock_server.bat --face 40109_mock --scenario replay
 #   serve.bat
 #
 # 注意：
@@ -27,7 +27,7 @@ algorithms = ["RF_LSTM", "LightGBM", "PB_HGB"]
 
 [source]
 type = "opcua"
-# mock 默认监听 127.0.0.1；端口与 sim.bat 使用的一致即可
+# mock 默认监听 127.0.0.1；端口与 opcua_mock_server.bat 使用的一致即可
 url = "opc.tcp://127.0.0.1:4890"
 namespace_index = 2
 timeout_seconds = 15

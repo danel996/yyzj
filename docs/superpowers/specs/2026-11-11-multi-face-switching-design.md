@@ -404,7 +404,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 - 使用内置 `MockGenerator` 生成合成压力；`--scenario replay` 读取 profile 的 `history_xlsx` 逐刀快照回放；
 - 按 profile 的支架数 `n_supports`、点位、刷新周期生成数据；支持 221、172 或任意正数；
 - 每个周期把新值写入 OPC UA 节点，主项目 `OpcUaReader` 像连现场一样采集；
-- `run.py sim --face <id>` / `sim.bat --face <id>` 启动该面的 mock 服务器；默认监听 `opc.tcp://127.0.0.1:<port>`；
+- `run.py sim --face <id>` / `opcua_mock_server.bat --face <id>` 启动该面的 mock 服务器；默认监听 `opc.tcp://127.0.0.1:<port>`；
 - 演示用 profile 的 `source.url` 指向 mock 地址；现场 profile 指向真实 OPC UA；
 - 支持 `--interval` 覆盖刷新周期（测试可设 1–5 秒），生产默认 60 秒；
 - 旧单面 SQL 兼容、`SqlPollingSource`、`sim_remote.db` 和 SQLAlchemy 依赖均已移除；
@@ -471,7 +471,7 @@ python run.py migrate-faces
   - `sim` 改为启动 OPC UA mock 服务器；新增 `opcua-mock` 别名；
   - `reset` 增加 `--face <id>`、`--all`，默认仍删除整个 `var/`；
   - `check` 打印工作面列表及各面工作区是否存在。
-- `serve.bat`、`trainer.bat`、`bootstrap.bat`、`sim.bat` 继续透传参数，不新增批处理文件。
+- `serve.bat`、`trainer.bat`、`bootstrap.bat`、`opcua_mock_server.bat` 继续透传参数，不新增批处理文件。
 
 ### 6.10 外部代码提取与内置 OPC 采集
 

@@ -150,12 +150,12 @@ MAE 数值随数据和代码版本变化，只作为“训练确实跑通”的�
 
 ## 6. 启动 OPC UA mock 回放
 
-> **建议先启动第 7 节的 `serve`，再启动 `sim`。** `serve` 连不上时会自动重连，
+> **建议先启动第 7 节的 `serve`，再启动 `opcua_mock_server.bat`。** `serve` 连不上时会自动重连，
 > 不会漏掉回放开头；如果先回放、几分钟后才开 `serve`，前面的历史快照会丢失，
 > 可能导致预热不足或没有候选刀。
 
 ```bat
-sim.bat --face 40109_mock --scenario replay
+opcua_mock_server.bat --face 40109_mock --scenario replay
 ```
 
 应看到：
@@ -207,7 +207,7 @@ serve.bat --port 8011
 
 ```bat
 rem 40109 的 OPC mock
-sim.bat --face 40109_mock --scenario replay
+opcua_mock_server.bat --face 40109_mock --scenario replay
 
 rem 现场真实 OPC UA server 已由现场系统启动
 serve.bat
@@ -233,8 +233,8 @@ OPC 连接，或只想启动一套 mock/真实 server 的情况。
 
 注意：
 
-- `serve` 不会自动启动 `sim`。切到某个 mock 面前，先运行对应的
-  `sim.bat --face <id>`。
+- `serve` 不会自动启动 `opcua_mock_server.bat`。切到某个 mock 面前，先运行对应的
+  `opcua_mock_server.bat --face <id>`。
 - 切到真实现场面前，现场 OPC UA server 必须已经在线。
 - `active` 是全局模式：多个大屏同时切换不同工作面时，以最后一次切换为准。
 - 如果希望 mock 和真实 server 同时在线、切换只影响前端显示，不要用
@@ -395,7 +395,7 @@ trainer.bat once --face 40109_mock --mode finetune --algorithm RF_LSTM
 
 - [ ] `check.bat` 能识别该工作面，`n_supports` 与历史表列数一致；
 - [ ] bootstrap 能为所有启用算法创建 active 版本；
-- [ ] `sim --scenario replay` 能把历史表全部回放完成，无异常中断；
+- [ ] `opcua_mock_server.bat --scenario replay` 能把历史表全部回放完成，无异常中断；
 - [ ] `serve` 启动后 `/api/v1/faces` 和 `/api/v1/status` 正常；
 - [ ] 至少触发 1 条候选刀，且读数长度等于 `n_supports`；
 - [ ] 新候选刀写入数据库，`source` 与 profile 的 `tag` 一致；
@@ -412,7 +412,7 @@ trainer.bat once --face 40109_mock --mode finetune --algorithm RF_LSTM
 
 ### 11.1 启动 serve 时一直 ConnectionRefused
 
-正常。先启动 `sim.bat`，或确认 mock 的端口与 `source.url` 一致。
+正常。先启动 `opcua_mock_server.bat`，或确认 mock 的端口与 `source.url` 一致。
 
 ### 11.2 回放完了但没有候选刀
 
@@ -449,7 +449,7 @@ url = "opc.tcp://127.0.0.1:4891"
 ```
 
 ```bat
-sim.bat --face 40109_mock --scenario replay --port 4891
+opcua_mock_server.bat --face 40109_mock --scenario replay --port 4891
 serve.bat --port 8012
 ```
 

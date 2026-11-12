@@ -1,6 +1,6 @@
 # =============================================================================
 # 本地 OPC UA mock 演示 profile
-# 复制到 configs/faces/alz_mock.toml；先运行 sim.bat --face alz_mock，再 serve。
+# 复制到 configs/faces/alz_mock.toml；先运行 opcua_mock_server.bat --face alz_mock，再 serve。
 # 与现场 alz.toml 使用不同 id，数据库/模型/状态完全隔离。
 # =============================================================================
 

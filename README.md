@@ -69,7 +69,8 @@
 | `check.bat`     | `python run.py check`     | 环境与工作面 profile 自检                                                    |
 | `migrate-faces.bat` | `python run.py migrate-faces` | 旧单工作面 `var/` 迁移到 `var/faces/<旧face>/`                        |
 
-所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`sim.bat --face alz_mock`。
+所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`serve.bat --opc-mode active`、
+`sim.bat --face alz_mock`。
 
 > 当前版本只支持多工作面 profile。启动前必须把 `configs/faces.example/*.toml` 复制到
 > `configs/faces/` 并按现场修改；没有 profile 时服务会直接报错。详见 **1.12 节**。
@@ -101,6 +102,7 @@
 | `python run.py trainer bootstrap --face <id> --algorithm LightGBM` | 训练指定面的 LightGBM 初始版本                                            |
 | `python run.py trainer bootstrap --face <id> --algorithm PINN` | 导入 PINN 交付包预训练权重为平台版本                                            |
 | `python run.py trainer bootstrap --face <id> --algorithm PB_HGB` | 训练 PB_HGB（物理基线+HGB 修正）初始版本                                      |
+| `python run.py serve --opc-mode active`            | 只连接当前工作面；切换面时停止旧 OPC 连接、启动新连接                                        |
 | `python run.py sim --face <id> --scenario replay`  | 用该面 `history_xlsx` 回放 OPC UA mock，验证完整链路                                        |
 | `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
 | `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |

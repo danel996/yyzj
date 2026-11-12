@@ -26,6 +26,11 @@ pixi run sim         # 可选：OPC UA mock；默认合成压力，也支持 --s
 多工作面：顶栏工作面选择器切换后，会清空当前面的实时/曲面/审核/模型缓存，并按新
 `face` 重连 WebSocket；页面布局与四个面板形式不变。
 
+切换时还会调用 `POST /api/v1/faces/activate?face=<id>`：
+
+- 服务端 `opc_mode = "all"` 时只更新默认面，所有面的 OPC 连接继续运行；
+- 服务端 `opc_mode = "active"` 时停止旧面的 OPC 采集任务，再启动新面的采集任务。
+
 ## 目录
 
 ```
@@ -59,8 +64,9 @@ src/
 
 ## 与后端的约定
 
-- HTTP：`/api/v1/*`（审核、模型、训练、设置、历史刀），字段见 `src/api/types.ts`。
-  `api/index.ts` 通过请求拦截器自动给所有请求追加当前 `face` 参数，组件不需要逐个传。
+- HTTP：`/api/v1/*`（工作面、审核、模型、训练、设置、历史刀），字段见 `src/api/types.ts`。
+  `api/index.ts` 通过请求拦截器自动给所有请求追加当前 `face` 参数，组件不需要逐个传；
+  切换面时额外调用 `POST /api/v1/faces/activate?face=<id>` 通知服务端换连。
 - WebSocket：`/ws/realtime?face=<id>`，消息信封 `{ type, ts, data }`；页面处理
   `snapshot / reading / prediction / evaluation / alert / review_pending / review_updated /
   model_updated / settings_updated / train_progress`，`ping` 仅作心跳。

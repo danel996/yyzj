@@ -8,6 +8,10 @@
 > `SqlPollingSource`、`XlsxPollingSource`、`source.type = "xlsx"/"sql"` 均已移除；
 > 本文中涉及 xlsx/SQL 源的段落仅作历史设计记录，不代表当前实现。
 > `history_xlsx` 仍保留，但只用于 bootstrap 和 OPC mock 的 `replay`。
+>
+> 同日增补：`serve` 支持 `[app] opc_mode = "all" | "active"`。`all` 同时连接所有
+> 工作面；`active` 只连接当前面，前端切换时通过 `POST /api/v1/faces/activate`
+> 停止旧 OPC 任务、启动新任务。
 范围：`yyzj/` 服务端、训练器、模拟器、`web/` 前端  
 不涉及：算法模型结构、预测公式、外部转换程序
 
@@ -301,7 +305,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 - profile 目录来源优先级：`--faces-dir` > 环境变量 `YYZJ_FACES_DIR` > `config.toml [app].faces_dir` > 默认 `configs/faces`；
 - 扫描目录下所有 `*.toml`，逐个解析 `id/name/n_supports/step_m/history_xlsx/algorithms/[source]/[recognizer]`；
 - 使用 `tomllib`（Python 3.11+）或 `tomli`（Python 3.10）；解析后归一化为 `FaceProfile`；
-- 没有 profile 目录/文件时，回退到旧 `[face]`、`[source]` 生成一个单工作面 profile，行为与现在完全一致；
+- 没有 profile 目录/文件时，服务启动直接报错并提示从 `configs/faces.example/` 复制；不再回退旧 `[face]`/`[source]`；
 - `default_face` 必须命中某个 profile；未配置时取排序后的第一个；
 - face id 校验：`^[A-Za-z0-9_-]{1,64}$`，重复 id 报错；`name` 可为中文；`n_supports` 只要求正数，与 id 无关；
 - `overrides`（测试用）仍可覆盖全局配置和单工作面配置。
@@ -543,7 +547,7 @@ poll_source 按该面 source.type：
 
 自动化测试：
 
-- `load_config`：扫描 profile 目录（仅 TOML）、任意数量工作面、默认面、旧单面配置回退、`for_face` 的工作区路径隔离、工作面级算法覆盖、重复/非法 id 拒绝；
+- `load_config`：扫描 profile 目录（仅 TOML）、任意数量工作面、默认面、`for_face` 的工作区路径隔离、工作面级算法覆盖、重复/非法 id 拒绝；
 - `--faces-dir` / `YYZJ_FACES_DIR`：从不同目录加载 profile，代码无需改动；
 - `FaceRegistry`：两个不同 `n_supports` 的面各自创建 DB/Service/模型目录；
 - `XlsxPollingSource`：标准逐刀表新增行、重复行、列数不匹配、文件原子替换、读取失败重试；

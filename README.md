@@ -14,7 +14,7 @@
 工作面 profile 必需；`config.toml` 只保存全局配置，不再包含 `[face]` / `[source]`。
 
 设计细节（数据特征、模型、数据检查、接口、实施结果）已并入本文第 2、5、7 节；
-现场部署前的 mock 验收步骤见 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)；
+现场部署前的 mock 验收步骤见 [`docs/Mock运行.md`](docs/Mock运行.md)；
 已知问题与待办见 [`TODO.md`](TODO.md)。
 
 ---
@@ -73,7 +73,7 @@
 
 > 当前版本只支持多工作面 profile。启动前必须把 `configs/faces.example/*.toml` 复制到
 > `configs/faces/` 并按现场修改；没有 profile 时服务会直接报错。详见 **1.12 节**。
-> 现场部署前请按 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md) 用 mock 跑一遍完整链路。
+> 现场部署前请按 [`docs/Mock运行.md`](docs/Mock运行.md) 用 mock 跑一遍完整链路。
 
 所有 `.bat` 都通过 `scripts/launch.py` 启动：它在 Windows Job Object 中运行 `run.py`，
 按 Ctrl+C 或关闭控制台时会结束整棵 Python 进程树，不会留下后台 `python.exe`。
@@ -403,7 +403,7 @@ serve.bat
 > 必须换成 172 台专用模型。
 >
 > 完整的部署前 mock 验收步骤、检查项和常见问题见
-> [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)。
+> [`docs/Mock运行.md`](docs/Mock运行.md)。
 
 **现场测试：两个工作面同时运行 / 按面切换**
 
@@ -515,13 +515,13 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 - 只新增 1 刀时 `trainer once --mode finetune` 会提示等待 30 刀验证窗口，这是正常保护。
 - 多工作面同时在线用 `opc_mode = "all"`；只连当前面用 `serve.bat --opc-mode active`。
 
-完整操作清单见 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)。
+完整操作清单见 [`docs/Mock运行.md`](docs/Mock运行.md)。
 
 ### 1.14 现场使用要点
 
 现场只连接真实 OPC UA，不启动 mock。操作步骤见
-[`docs/现场使用.md`](docs/现场使用.md)；现场与 mock 同时运行见
-[`docs/现场与Mock同时运行.md`](docs/现场与Mock同时运行.md)。
+[`docs/现场运行.md`](docs/现场运行.md)；现场与 mock 同时运行见
+[`docs/现场与Mock运行.md`](docs/现场与Mock运行.md)。
 
 **profile**
 

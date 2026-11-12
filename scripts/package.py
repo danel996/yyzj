@@ -23,7 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Directories excluded in both modes (root-level or web/node_modules).
-ALWAYS_EXCLUDE = {"var", ".venv", "packages", ".pytest_cache", ".reasonix", ".git"}
+ALWAYS_EXCLUDE = {"var", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
+                  "__pycache__", ".code-review-graph"}
 
 
 def _ignore_factory(mode: str):
@@ -31,7 +32,10 @@ def _ignore_factory(mode: str):
         base = Path(dir_path)
         ignored: set[str] = set()
         for name in names:
-            if name in ALWAYS_EXCLUDE:
+            # 外部参考目录通常是符号链接；打包时一律不跟随、不复制。
+            if (Path(dir_path) / name).is_symlink():
+                ignored.add(name)
+            elif name in ALWAYS_EXCLUDE:
                 ignored.add(name)
             elif name == "node_modules" and base == ROOT / "web":
                 ignored.add(name)
@@ -52,6 +56,8 @@ def _write_zip(source: Path, target: Path) -> None:
     """Zip the staged tree, keeping empty directories."""
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(source.rglob("*")):
+            if path.is_symlink():
+                continue
             arc = path.relative_to(source).as_posix()
             if path.is_dir():
                 zf.writestr(arc + "/", "")

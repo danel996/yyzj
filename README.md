@@ -51,19 +51,22 @@
 
 | 双击            | 等价命令                  | 作用                                                                         |
 | --------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `bootstrap.bat` | `python run.py bootstrap` | 导入历史 422 刀并训练初始模型 v0001（首次约几分钟，只需一次）                |
-| `sim.bat`       | `python run.py sim`       | 仿真“对方数据库”，默认每 10 s 写一刀。演示审核用 `sim.bat --scenario faulty` |
-| `serve.bat`     | `python run.py serve`     | 大屏 <http://127.0.0.1:8000/>，接口文档 `/docs`                              |
-| `trainer.bat`   | `python run.py trainer`   | 训练器守护进程，按审核通过的新数据自动更新模型                               |
-| `check.bat`     | `python run.py check`     | 环境自检，出问题时先跑它                                                     |
+| `bootstrap.bat` | `python run.py bootstrap` | 按工作面 profile 导入历史并训练/恢复初始模型（首次约几分钟）                 |
+| `sim.bat`       | `python run.py sim`       | 启动 OPC UA mock 服务器，现场/本地都走 `source.type = "opcua"` 链路          |
+| `serve.bat`     | `python run.py serve`     | 多工作面大屏 <http://127.0.0.1:8000/>，接口文档 `/docs`                      |
+| `trainer.bat`   | `python run.py trainer`   | 训练器守护进程，按工作面遍历并自动更新模型                                   |
+| `check.bat`     | `python run.py check`     | 环境与工作面 profile 自检                                                    |
 
-所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`。
+所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`sim.bat --face alz_mock`。
+
+> 当前版本已支持多工作面。没有 `configs/faces/*.toml` 时仍按旧单工作面 `[face]` 运行；
+> 复制 `configs/faces.example/*.toml` 到 `configs/faces/` 后自动切换为多工作面。详见 **1.12 节**。
 
 所有 `.bat` 都通过 `scripts/launch.py` 启动：它在 Windows Job Object 中运行 `run.py`，
 按 Ctrl+C 或关闭控制台时会结束整棵 Python 进程树，不会留下后台 `python.exe`。
 直接执行 `python run.py ...` 时不经过这层保护，由 Python 自身处理 Ctrl+C。
 
-不启动 `sim.bat` 时 `serve` 会一直轮询空的仿真库，大屏无新数据——这是预期行为，不是故障。
+不启动 `sim.bat` 或现场 OPC UA 时，`serve` 会等待数据接入，大屏无新数据——这是预期行为，不是故障。
 
 ### 1.4 没有 `.pixi` 目录时
 
@@ -230,7 +233,9 @@ Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
 
 pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动路径始终是 `.bat` + 自带 `.pixi` 解释器**。
 
-### 1.7 对接现场数据库
+### 1.7 对接现场数据库（旧单工作面兼容）
+
+> 新版本现场实时接入请用 **OPC UA**（见 1.12 节）；本节 SQL 数据源仅保留给旧单工作面/测试兼容，新的工作面 profile 不再接受 `source.type = "sql"`。
 
 1. 申请**只读**账号（至少需要目标表的 `SELECT` 权限）；
 2. 按 1.8 节安装对应数据库驱动；
@@ -353,6 +358,61 @@ package-deploy.bat
 
 默认 INFO；需要更细的线程与缓存信息时，启动前设置环境变量 `YYZJ_LOG_LEVEL=DEBUG`（或在 `.bat` 里加一行 `set YYZJ_LOG_LEVEL=DEBUG`）。
 日志目录随 `var/` 一起被 `reset.bat` 清空，不会进入仓库。
+
+---
+
+### 1.12 多工作面与 OPC UA 接入（当前版本）
+
+**配置结构**：
+
+```text
+config.toml                 # 全局配置：[app]/[paths]/[algorithm]/[train]/...
+configs/faces/              # 一个工作面一个 TOML profile
+  alz.toml
+  alz_mock.toml
+var/faces/<face_id>/        # 每个面独立的 DB、模型、日志、识别状态
+```
+
+- 工作面 profile 目录可用 `--faces-dir` 或 `YYZJ_FACES_DIR` 指定；
+- 新增工作面 = 新增一个 `.toml`，不需要改代码或全局 `config.toml`；
+- 没有 `configs/faces/*.toml` 时回退旧单工作面 `[face]` 模式；
+- 示例见 `configs/faces.example/`，复制到 `configs/faces/` 后生效；
+- 旧单工作面 `var/` 可执行 `python run.py migrate-faces` 迁移到 `var/faces/<旧face>/`。
+
+**数据源**：
+
+| `source.type` | 用途 |
+| --- | --- |
+| `opcua` | 现场实时主路径；本地 mock 也走这条 |
+| `xlsx` | 标准逐刀表回放/过渡 |
+
+`source.type = "sql"` 已移除；旧的 `sim_remote.db` 不再写入。
+
+**OPC UA mock**：
+
+```bat
+sim.bat --face alz_mock
+serve.bat
+```
+
+`sim` 启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用从 Excel 版提取的切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
+
+**前端**：顶栏增加工作面选择器；所有 API 自动带 `face` 参数，WebSocket 使用 `/ws/realtime?face=<id>`；切换工作面会清空当前缓存并重连。
+
+**训练器**：
+
+```bat
+python run.py trainer                 # 遍历所有工作面
+python run.py trainer --face alz      # 只处理一个面
+python run.py trainer bootstrap --all # 所有面 bootstrap
+```
+
+**模型**：
+
+- OPC 实时数据更新主项目的预测模型训练数据（RF_LSTM/LightGBM/PB_HGB）；
+- 新工作面没有可用预测模型时，大屏会显示算法不可用，需先 bootstrap/trainer；
+- 切刀识别模型（ExtraTrees）是独立的，需单独维护/重训；
+- 现场数据未到位前，不要调低阈值或改判定规则。
 
 ---
 

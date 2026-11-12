@@ -4,6 +4,16 @@
       <span class="system-title">液压支架立柱压力智能监测与预测系统</span>
     </h1>
     <div class="status-bar">
+      <el-select
+        v-if="store.faces.length > 1"
+        class="face-select"
+        size="small"
+        :model-value="store.faceId"
+        placeholder="工作面"
+        @change="onFaceChange"
+      >
+        <el-option v-for="face in store.faces" :key="face.id" :label="face.name" :value="face.id" />
+      </el-select>
       <button
         type="button"
         class="srv-chip conn-btn"
@@ -49,9 +59,8 @@ import { useScreenStore } from '@/store/modules/screen';
 import { useClock } from '@/composables/useClock';
 
 /**
- * 顶栏：系统标题 + 实时连接开关 / 待处理 / 历史数据 / 设置入口 + 时钟。
- * 数据源、在线版本与实测 MAE、训练陈旧度已移至「设置」抽屉。
- * 不显示工作面编号（40109 等只属于配置与数据，不进标题栏）。
+ * 顶栏：系统标题 + 工作面选择器 / 实时连接开关 / 待处理 / 历史数据 / 设置入口 + 时钟。
+ * 工作面 id/支架数不进标题，只在选择器中显示工作面的 name。
  */
 const emit = defineEmits<{
   (event: 'open-review'): void;
@@ -61,6 +70,10 @@ const emit = defineEmits<{
 
 const store = useScreenStore();
 const clock = useClock();
+
+function onFaceChange(id: string) {
+  store.setFace(id);
+}
 
 const connectionText = computed(() => {
   if (store.connected) return '实时连接';
@@ -134,6 +147,10 @@ const reviewTitle = computed(() =>
   align-items: center;
   flex-shrink: 1;
   min-width: 0;
+}
+
+.face-select {
+  width: 150px;
 }
 
 /* 实时连接开关：沿用 srv-chip 外观，点击切换 WebSocket 连接 */

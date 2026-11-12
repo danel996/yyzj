@@ -101,56 +101,68 @@ def bootstrap_enabled(cfg, db, log=log):
     return started, skipped
 
 
-def daemon(cfg, db):
-    log(f"训练器启动，本地库 {cfg.db_path}，启用算法 {', '.join(enabled_algorithms(cfg))}")
-    started, skipped = bootstrap_enabled(cfg, db)
-    log("启动的算法：" + (", ".join(started) or "无")
-        + ("；跳过：" + "；".join(f"{a}（{why}）" for a, why in skipped) if skipped else ""))
+def daemon_multi(cfg, face_ids):
+    """一个 trainer 进程按工作面串行处理；每个面独立 DB/模型/设置。"""
+    runtimes = []
+    for fid in face_ids:
+        fc = cfg.for_face(fid)
+        db = Db(fc.db_path)
+        log(f"训练器启动 face={fid}（{fc.face.name or '-'}），本地库 {fc.db_path}，"
+            f"启用算法 {', '.join(enabled_algorithms(fc))}")
+        started, skipped = bootstrap_enabled(fc, db)
+        log(f"face={fid} 启动的算法：" + (", ".join(started) or "无")
+            + ("；跳过：" + "；".join(f"{a}（{why}）" for a, why in skipped) if skipped else ""))
+        runtimes.append((fc, db))
+
     last_heartbeat = 0.0
-    cooldown: dict[str, float] = {}      # 算法 → 等待冷却截止时间
+    cooldown: dict[tuple[str, str], float] = {}
     while True:
-        try:
-            settings = core.load_settings(cfg, db)
-            req = db.next_train_request()
-            if req:
-                alg = req.get("algorithm") or DEFAULT_MAIN
-                log(f"处理手动训练请求 #{req['id']}（{alg} / {req['mode']}）")
-                cooldown.pop(alg, None)
-                run_request(cfg, db, req["mode"], settings, req["id"], algorithm=alg)
-                continue
-            # 每个启用算法各自判定、各自训练；时间戳间隔由 due_mode 与 train_every_n_cuts 控制
-            fired = False
-            for alg in enabled_algorithms(cfg):
-                if cooldown.get(alg, 0.0) > time.time():
+        for fc, db in runtimes:
+            try:
+                settings = core.load_settings(fc, db)
+                req = db.next_train_request()
+                if req:
+                    alg = req.get("algorithm") or DEFAULT_MAIN
+                    log(f"face={fc.face.id} 处理手动训练请求 #{req['id']}（{alg} / {req['mode']}）")
+                    cooldown.pop((fc.face.id, alg), None)
+                    run_request(fc, db, req["mode"], settings, req["id"], algorithm=alg)
                     continue
-                mode = core.due_mode(cfg, db, settings, algorithm=alg)
-                if mode:
-                    log(f"{title(alg)} 新增审核通过数据达到阈值，自动{'增量' if mode == 'finetune' else '全量'}训练")
-                    outcome = run_request(cfg, db, mode, settings, algorithm=alg)
-                    if outcome == "waiting":
-                        # 数据没到齐：冷却期内不再自动重试，等新数据或下一次心跳
-                        cooldown[alg] = time.time() + WAIT_COOLDOWN_SECONDS
-                    else:
-                        cooldown.pop(alg, None)
-                    fired = True
-                    break
-            if fired:
-                continue
-            now_ts = time.time()
-            if now_ts - last_heartbeat >= HEARTBEAT_SECONDS:
-                for alg in enabled_algorithms(cfg):
-                    active = db.active_version(cfg.face.id, alg)
+                for alg in enabled_algorithms(fc):
+                    key = (fc.face.id, alg)
+                    if cooldown.get(key, 0.0) > time.time():
+                        continue
+                    mode = core.due_mode(fc, db, settings, algorithm=alg)
+                    if mode:
+                        log(f"face={fc.face.id} {title(alg)} 新增审核通过数据达到阈值，"
+                            f"自动{'增量' if mode == 'finetune' else '全量'}训练")
+                        outcome = run_request(fc, db, mode, settings, algorithm=alg)
+                        if outcome == "waiting":
+                            cooldown[key] = time.time() + WAIT_COOLDOWN_SECONDS
+                        else:
+                            cooldown.pop(key, None)
+                        break
+            except Exception:
+                traceback.print_exc()
+        now_ts = time.time()
+        if now_ts - last_heartbeat >= HEARTBEAT_SECONDS:
+            for fc, db in runtimes:
+                for alg in enabled_algorithms(fc):
+                    active = db.active_version(fc.face.id, alg)
                     if active:
-                        n_new = db.count_status(cfg.face.id, APPROVED, after_cut=active["train_to_cut"])
-                        log(f"心跳：{title(alg)} {active['version']} 训练截止 {active['train_to_cut']}，"
-                            f"新增已通过 {n_new} 刀")
+                        n_new = db.count_status(fc.face.id, APPROVED, after_cut=active["train_to_cut"])
+                        log(f"心跳 face={fc.face.id}：{title(alg)} {active['version']} "
+                            f"训练截止 {active['train_to_cut']}，新增已通过 {n_new} 刀")
                     else:
-                        log(f"心跳：{title(alg)} 没有 active 模型")
-                log(f"心跳：待审 {db.count_status(cfg.face.id, 'pending')} 刀")
-                last_heartbeat = now_ts
-        except Exception:
-            traceback.print_exc()
+                        log(f"心跳 face={fc.face.id}：{title(alg)} 没有 active 模型")
+                log(f"心跳 face={fc.face.id}：待审 {db.count_status(fc.face.id, 'pending')} 刀")
+            last_heartbeat = now_ts
         time.sleep(cfg.train.poll_seconds)
+
+
+def _add_face_args(parser):
+    parser.add_argument("--face", default=None, help="只处理指定工作面 id")
+    parser.add_argument("--all", action="store_true", help="处理所有工作面")
+    parser.add_argument("--faces-dir", default=None, help="工作面 profile 目录")
 
 
 def main(argv=None):
@@ -159,24 +171,40 @@ def main(argv=None):
     b = sub.add_parser("bootstrap")
     b.add_argument("--force", action="store_true")
     b.add_argument("--algorithm", default=DEFAULT_MAIN, help="RF_LSTM（默认）")
-    sub.add_parser("daemon")
+    _add_face_args(b)
+    d = sub.add_parser("daemon")
+    _add_face_args(d)
     o = sub.add_parser("once")
     o.add_argument("--mode", choices=["finetune", "full"], default="finetune")
     o.add_argument("--algorithm", default=DEFAULT_MAIN, help="RF_LSTM（默认）")
+    _add_face_args(o)
     args = ap.parse_args(argv)
 
-    cfg = load_config()
+    cfg = load_config(faces_dir=getattr(args, "faces_dir", None))
     setup_logging(cfg.var_dir, "trainer")
-    db = Db(cfg.db_path)
+    if args.face and args.face not in cfg.face_ids:
+        print(f"未知工作面：{args.face}；可选：{', '.join(cfg.face_ids)}")
+        return 1
+    face_ids = ([args.face] if args.face else
+                (cfg.face_ids if (args.all or args.cmd == "daemon") else [cfg.app.default_face]))
     if args.cmd == "bootstrap":
-        core.bootstrap(cfg, db, log=log, force=args.force, algorithm=args.algorithm)
+        for fid in face_ids:
+            fc = cfg.for_face(fid)
+            db = Db(fc.db_path)
+            try:
+                core.bootstrap(fc, db, log=log, force=args.force, algorithm=args.algorithm)
+            except Exception as e:
+                log(f"face={fid} bootstrap 失败：{e}")
     elif args.cmd == "daemon":
         try:
-            daemon(cfg, db)
+            daemon_multi(cfg, face_ids)
         except KeyboardInterrupt:
             pass
     elif args.cmd == "once":
-        run_request(cfg, db, args.mode, core.load_settings(cfg, db), algorithm=args.algorithm)
+        for fid in face_ids:
+            fc = cfg.for_face(fid)
+            db = Db(fc.db_path)
+            run_request(fc, db, args.mode, core.load_settings(fc, db), algorithm=args.algorithm)
     return 0
 
 

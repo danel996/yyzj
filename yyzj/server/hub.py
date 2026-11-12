@@ -32,22 +32,25 @@ def message(type_: str, data) -> str:
 
 class Hub:
     def __init__(self):
-        self.clients: dict[WebSocket, asyncio.Queue] = {}
+        # ws -> (face_id, queue)
+        self.clients: dict[WebSocket, tuple[str, asyncio.Queue]] = {}
         # 丢弃计数用于判断“卡顿后集中推送”是否由慢客户端/发送阻塞造成
         self.dropped = 0
         self._last_drop_log = 0.0
 
-    def add(self, ws: WebSocket) -> asyncio.Queue:
+    def add(self, ws: WebSocket, face_id: str) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(QUEUE_SIZE)
-        self.clients[ws] = q
+        self.clients[ws] = (face_id, q)
         return q
 
     def remove(self, ws: WebSocket):
         self.clients.pop(ws, None)
 
-    def publish(self, type_: str, data):
+    def publish(self, face_id: str, type_: str, data):
         msg = message(type_, data)
-        for q in self.clients.values():
+        for client_face, q in self.clients.values():
+            if client_face != face_id:
+                continue
             if q.full():
                 try:
                     q.get_nowait()
@@ -60,6 +63,17 @@ class Hub:
                     self._last_drop_log = now
                     log.warning("WebSocket 队列已满，已丢弃最旧消息（累计丢弃 %d 条，在线客户端 %d）",
                                 self.dropped, self.count)
+            q.put_nowait(msg)
+
+    def publish_all(self, type_: str, data):
+        """发给所有工作面的客户端；用于心跳等全局消息。"""
+        msg = message(type_, data)
+        for _, q in self.clients.values():
+            if q.full():
+                try:
+                    q.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
             q.put_nowait(msg)
 
     @property

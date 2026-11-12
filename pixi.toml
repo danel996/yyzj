@@ -13,7 +13,7 @@ version = "0.1.0"
 bootstrap = "python run.py bootstrap"
 # 训练器守护进程：按审核通过的新数据自动更新模型
 trainer = "python run.py trainer"
-# 仿真"对方数据库"：按 40109 统计特征持续写入假数据
+# 本地 OPC UA mock 服务器：按工作面 profile 生成模拟压力
 sim = "python run.py sim"
 # API + WebSocket 服务（含数据接入轮询），大屏地址 http://127.0.0.1:8000/
 serve = "python run.py serve"
@@ -49,6 +49,7 @@ httpx = "==0.28.1"
 pytest = "==9.1.1"
 lightgbm = "==4.7.0"
 torch = "==2.5.1"
+asyncua = "==2.1.0"
 
 [pypi-options]
 # 依赖索引：官方 PyPI（清华镜像当前对 pixi 请求返回 403）

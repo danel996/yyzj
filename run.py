@@ -3,11 +3,12 @@
 用法（在本文件所在目录执行，Windows 下 .bat 是同样命令的双击版本）：
 
     python run.py bootstrap   # 导入 40109 历史数据并训练初始模型 v0001
-    python run.py sim         # 仿真“对方数据库”，每 10 s 一刀
+    python run.py sim         # 启动 OPC UA mock 服务器（本地演示）
     python run.py serve       # 大屏 + API：http://127.0.0.1:8000/
     python run.py trainer     # 训练器守护进程（trainer daemon 的简写）
     python run.py trainer once --mode full
     python run.py reset       # 清空运行数据（var/ 整个删除），回到首次运行前的状态
+    python run.py migrate-faces # 旧单工作面 var/ 迁移到 var/faces/<旧face>/
     python run.py test        # 运行 pytest
     python run.py check       # 自检：Python 版本、依赖、配置、数据文件
     python run.py web-build   # 构建前端（需要 Node.js，产物已在仓库内）
@@ -45,16 +46,18 @@ REQUIRED = [
     ("tensorflow", "tensorflow"), ("openpyxl", "openpyxl"), ("fastapi", "fastapi"),
     ("uvicorn", "uvicorn"), ("websockets", "websockets"), ("sqlalchemy", "SQLAlchemy"),
     ("tomli", "tomli"), ("joblib", "joblib"), ("lightgbm", "lightgbm"), ("torch", "torch"),
+    ("asyncua", "asyncua"),
 ]
 # TensorFlow 2.20 没有 3.13 以上、3.9 以下的官方轮子
 MIN_MINOR, MAX_MINOR = 10, 13
 
 COMMANDS = {
     "bootstrap": "导入历史数据并训练初始模型",
-    "sim": "仿真对方数据库",
+    "sim": "启动 OPC UA mock 服务器（本地演示）",
     "serve": "大屏 + API 服务",
     "trainer": "训练器（默认 daemon；可跟 bootstrap / once）",
-    "reset": "清空运行数据 var/（本地库、模型、仿真库全部删除）",
+    "reset": "清空运行数据 var/（可 --face 只清某面）",
+    "migrate-faces": "把旧单工作面 var/ 迁移到 var/faces/<旧face>/",
     "test": "运行测试",
     "check": "环境与配置自检",
     "web-build": "构建前端 web/dist（需要 Node.js）",
@@ -114,14 +117,16 @@ def cmd_check() -> int:
     try:
         from yyzj.config import load_config
         cfg = load_config()
-        print(f"√ 配置 config.toml：工作面 {cfg.face.id}，{cfg.face.n_supports} 台支架，"
-              f"监听 {cfg.server.host}:{cfg.server.port}，数据源 {cfg.source.url}")
         from yyzj.core.algorithms import enabled_algorithms
-        print(f"√ 启用算法：{', '.join(enabled_algorithms(cfg)) or '无（见 config.toml [algorithm]）'}")
-        hist = cfg.path(cfg.face.history_xlsx)
-        print(f"{'√' if hist.exists() else '×'} 历史数据 {hist}")
-        print(f"{'√' if cfg.db_path.exists() else '·'} 本地库 {cfg.db_path}"
-              f"{'' if cfg.db_path.exists() else '（首次运行会创建；需先执行 bootstrap）'}")
+        print(f"√ 配置 config.toml：默认工作面 {cfg.app.default_face}，"
+              f"监听 {cfg.server.host}:{cfg.server.port}，profile 目录 {cfg.profiles_dir}")
+        for fid in cfg.face_ids:
+            fc = cfg.for_face(fid)
+            print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
+                  f"source={fc.source.type}，算法={', '.join(enabled_algorithms(fc)) or '无'}")
+            hist = fc.path(fc.face.history_xlsx)
+            print(f"    {'√' if hist.exists() else '×'} 历史数据 {hist}")
+            print(f"    {'√' if fc.db_path.exists() else '·'} 本地库 {fc.db_path}")
         if (cfg.path("web") / "dist" / "index.html").exists():
             print("√ 前端产物 web/dist 已就绪")
         else:
@@ -139,7 +144,7 @@ def cmd_bootstrap(argv: list[str]) -> int:
 
 
 def cmd_sim(argv: list[str]) -> int:
-    from yyzj.ingest.simulator import main
+    from yyzj.ingest.mock_opcua import main
     return main(argv) or 0
 
 
@@ -168,15 +173,31 @@ def cmd_trainer(argv: list[str]) -> int:
 
 
 def cmd_reset(argv: list[str]) -> int:
-    """删除整个运行数据目录 var/：本地库、模型版本、仿真库一并清空，回到首次运行前的状态。
+    """删除运行数据。
 
-    等价于手工删除 var/，但会做路径校验、先提示停掉进程，并在失败时给出原因
-    （Windows 下 sqlite 文件被占用时删不掉）。
+    默认删除整个 var/；多工作面可指定 --face <id> 只删该面工作区，
+    或 --all 删除 var/faces/ 下所有工作区。
     """
     from yyzj.config import load_config
-    var = load_config().var_dir
-    if not argv or argv[0] != "--yes":
-        print(f"将删除 {var}（本地库 yyzj.db、模型版本、仿真库 sim_remote.db 全部清空）。")
+    cfg = load_config()
+    face = None
+    if "--face" in argv:
+        i = argv.index("--face")
+        if i + 1 >= len(argv):
+            print("× --face 需要一个工作面 id")
+            return 1
+        face = argv[i + 1]
+    if face is not None:
+        var = cfg.workspaces_dir / face
+        desc = f"工作面 {face} 的工作区"
+    elif "--all" in argv:
+        var = cfg.workspaces_dir
+        desc = "所有工作面工作区"
+    else:
+        var = cfg.var_dir
+        desc = "整个运行目录 var/"
+    if "--yes" not in argv:
+        print(f"将删除 {var}（{desc}：本地库、模型版本、日志全部清空）。")
         print("已导入的真实历史数据、模型版本与运行时设置都会丢失，需重新执行 bootstrap。")
         ans = input("确认删除请输入 yes：").strip().lower()
         if ans != "yes":
@@ -193,6 +214,47 @@ def cmd_reset(argv: list[str]) -> int:
               "请先关闭它们再重试。")
         return 1
     print(f"√ 已删除 {var}。下次 bootstrap 会重新创建。")
+    return 0
+
+
+def cmd_migrate_faces(argv: list[str]) -> int:
+    """把旧单工作面 var/ 迁移到 var/faces/<旧[face].id>/。"""
+    import sqlite3
+    import tempfile
+    from yyzj.config import load_config
+    # 忽略 profile 目录，确保读到旧 [face].id 而不是某个 profile 的默认面
+    with tempfile.TemporaryDirectory() as empty:
+        cfg = load_config(faces_dir=empty)
+    legacy_id = cfg.face.id
+    source = cfg.var_dir
+    target = cfg.workspaces_dir / legacy_id
+    db_file = source / "yyzj.db"
+    if not db_file.exists():
+        print(f"× 未找到旧数据库 {db_file}，无需迁移")
+        return 1
+    if target.exists():
+        print(f"· 目标工作区已存在 {target}，不覆盖")
+        return 0
+    try:
+        c = sqlite3.connect(db_file)
+        faces = [r[0] for r in c.execute("SELECT DISTINCT face_id FROM cuts").fetchall()]
+        c.close()
+    except sqlite3.Error as e:
+        print(f"× 读取旧数据库失败：{e}")
+        return 1
+    if len(faces) > 1:
+        print(f"× 旧库包含多个 face_id：{', '.join(map(str, faces))}，请人工拆分后再迁移")
+        return 1
+    if faces and str(faces[0]) != legacy_id:
+        print(f"× 旧库 face_id={faces[0]} 与配置 [face].id={legacy_id} 不一致")
+        return 1
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(db_file, target / "yyzj.db")
+    for name in ("models", "logs"):
+        src_dir = source / name
+        if src_dir.is_dir():
+            shutil.copytree(src_dir, target / name)
+    print(f"√ 已迁移到 {target}（旧文件保留，未删除）")
     return 0
 
 
@@ -218,6 +280,7 @@ def cmd_web_build(argv: list[str]) -> int:
 HANDLERS = {
     "bootstrap": cmd_bootstrap, "sim": cmd_sim, "serve": cmd_serve,
     "trainer": cmd_trainer, "reset": cmd_reset, "test": cmd_test,
+    "migrate-faces": cmd_migrate_faces,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
     "check": lambda argv: cmd_check(),
 }

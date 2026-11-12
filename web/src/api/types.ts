@@ -251,6 +251,15 @@ export interface Snapshot {
   alerts: AlertItem[];
 }
 
+/** 工作面列表项 */
+export interface FaceInfo {
+  id: string;
+  name: string;
+  n_supports: number;
+  algorithms: string[];
+  default: boolean;
+}
+
 /** WebSocket 消息信封 */
 export interface RealtimeMessage<T = unknown> {
   type: string;

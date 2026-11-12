@@ -8,7 +8,7 @@ import time
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -16,9 +16,9 @@ from pydantic import BaseModel, Field
 from yyzj.config import Config
 from yyzj.core import bundle
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms
+from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
-from yyzj.server.service import Service
-from yyzj.storage.db import Db, to_json_values
+from yyzj.storage.db import to_json_values
 
 log = logging.getLogger("yyzj")
 PING_SECONDS = 30
@@ -92,22 +92,24 @@ def _cut_summary(c: dict) -> dict:
         "review_reason": qc.get("review_reason")}
 
 
-def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
-    db = Db(cfg.db_path)
-    svc = Service(cfg, db, source)
+def create_app(cfg: Config, source=None, background: bool = True, no_ingest: bool = False) -> FastAPI:
     hub = Hub()
+    registry = FaceRegistry(cfg, source_override=source, no_ingest=no_ingest)
+    default_rt = registry.default
 
-    def publish(msgs, origin=""):
+    def publish(msgs, origin="", face_id=None):
+        fid = face_id or registry.default_face
         for t, d in msgs:
-            hub.publish(t, d)
+            hub.publish(fid, t, d)
         if msgs:
-            log.debug("推送 %d 条消息%s：%s", len(msgs),
-                      f"（来自 {origin}）" if origin else "", "、".join(t for t, _ in msgs))
+            log.debug("推送 %d 条消息（face=%s%s）：%s", len(msgs), fid,
+                      f"，来自 {origin}" if origin else "", "、".join(t for t, _ in msgs))
 
     async def run(fn, *a):
         return await asyncio.to_thread(fn, *a)
 
-    async def loop(fn, seconds):
+    async def loop(fn, seconds, face_id):
+        rt = registry.get(face_id)
         name = getattr(fn, "__name__", str(fn))
         while True:
             t0 = time.perf_counter()
@@ -116,26 +118,22 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
                 msgs = await run(fn)
                 elapsed = (time.perf_counter() - t0) * 1000
                 if elapsed >= SLOW_MS:
-                    log.warning("后台任务 %s 耗时 %.0f ms，产出 %d 条消息", name, elapsed, len(msgs))
-                publish(msgs, origin=name)
+                    log.warning("后台任务 %s（face=%s）耗时 %.0f ms，产出 %d 条消息",
+                                name, face_id, elapsed, len(msgs))
+                publish(msgs, origin=name, face_id=face_id)
             except Exception:
                 elapsed = (time.perf_counter() - t0) * 1000
-                log.exception("后台任务出错：%s（运行 %.0f ms）", name, elapsed)
+                log.exception("后台任务出错：%s（face=%s，运行 %.0f ms）", name, face_id, elapsed)
             await asyncio.sleep(seconds)
 
     async def pinger():
         while True:
             await asyncio.sleep(PING_SECONDS)
             log.debug("心跳推送：在线客户端 %d", hub.count)
-            hub.publish("ping", {"clients": hub.count})
+            hub.publish_all("ping", {"clients": hub.count})
 
     async def monitor_loop():
-        """事件循环延迟监控。
-
-        WebSocket 推送、HTTP 响应都在事件循环里排队；一旦有同步代码长时间占住
-        事件循环（或推理长期占住 GIL），大屏会先整体卡住，恢复后消息集中到达。
-        这里每秒测一次真实等待时间，超过阈值就记录，便于把“卡顿”量化到时间点。
-        """
+        """事件循环延迟监控。"""
         while True:
             t0 = time.perf_counter()
             await asyncio.sleep(LOOP_MONITOR_SECONDS)
@@ -147,29 +145,36 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         t_start = time.perf_counter()
-        log.info("服务启动：工作面 %s，%d 台支架；启用算法 %s；数据源 %s；本地库 %s",
-                 cfg.face.id, cfg.face.n_supports, "、".join(enabled_algorithms(cfg)) or "无",
-                 getattr(source, "tag", None) or "未接入", cfg.db_path)
-        await run(svc.reload_model)
-        if svc.model is not None and svc.latest_prediction is None:
-            with contextlib.suppress(Exception):
-                await run(svc.refresh_prediction)
+        for rt in registry.all():
+            log.info("服务启动：face=%s（%s），%d 台支架；算法 %s；数据源 %s；本地库 %s",
+                     rt.face_id, rt.cfg.face.name or "-", rt.cfg.face.n_supports,
+                     "、".join(enabled_algorithms(rt.cfg)) or "无",
+                     rt.cfg.source.type, rt.cfg.db_path)
+            await run(rt.svc.reload_model)
+            if rt.svc.model is not None and rt.svc.latest_prediction is None:
+                with contextlib.suppress(Exception):
+                    await run(rt.svc.refresh_prediction)
         log.info("服务初始化完成，用时 %.0f ms", (time.perf_counter() - t_start) * 1000)
         tasks = []
         if background:
-            tasks = [asyncio.create_task(loop(svc.poll_events, EVENTS_SECONDS)),
-                     asyncio.create_task(pinger()),
-                     asyncio.create_task(monitor_loop())]
-            if source is not None:
-                tasks.append(asyncio.create_task(loop(svc.poll_source, cfg.source.poll_seconds)))
+            tasks = [asyncio.create_task(pinger()), asyncio.create_task(monitor_loop())]
+            if not no_ingest:
+                for rt in registry.all():
+                    tasks.append(asyncio.create_task(loop(rt.svc.poll_events, EVENTS_SECONDS, rt.face_id)))
+                    if rt.source is not None:
+                        tasks.append(asyncio.create_task(
+                            loop(rt.svc.poll_source, rt.cfg.source.poll_seconds, rt.face_id)))
+                    elif rt.cfg.source.type == "opcua":
+                        from yyzj.ingest.opcua.loop import opcua_face_loop
+                        tasks.append(asyncio.create_task(
+                            opcua_face_loop(rt, registry, hub, publish, run)))
         yield
         for t in tasks:
             t.cancel()
-        if source is not None:
-            source.close()
+        registry.close()
 
-    app = FastAPI(title="40109 工作面矿压预测服务", version="1.0", lifespan=lifespan)
-    app.state.svc, app.state.hub = svc, hub
+    app = FastAPI(title="工作面矿压预测服务", version="1.0", lifespan=lifespan)
+    app.state.svc, app.state.hub, app.state.registry = default_rt.svc, hub, registry
 
     @app.middleware("http")
     async def _http_timing(request, call_next):
@@ -190,20 +195,39 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         app.add_middleware(CORSMiddleware, allow_origins=cfg.server.allowed_origins, allow_methods=["*"],
                            allow_headers=["*"])
     api = APIRouter(prefix="/api/v1")
-    face = cfg.face.id
-    # ---------- 状态 / 预测 / 数据 ----------
+
+    def face_dep(face: str | None = Query(None, description="工作面 id；缺省用 default_face")) -> str:
+        try:
+            return registry.resolve(face)
+        except KeyError:
+            raise HTTPException(404, f"未知工作面：{face}") from None
+
+    def rt_dep(face_id: str = Depends(face_dep)):
+        return registry.get(face_id)
+
+    # ---------- 工作面列表 / 状态 / 预测 / 数据 ----------
+    @api.get("/faces")
+    async def faces():
+        return registry.info()
+
+    @api.post("/faces/reload")
+    async def faces_reload():
+        # 首版先返回提示；完整热重载在后续实现
+        return {"faces": registry.info(), "reloaded": False,
+                "message": "首版请重启 serve 使新增/删除的 profile 生效"}
     @api.get("/healthz")
     async def healthz():
-        return {"ok": True, "model_loaded": svc.model is not None}
+        return {"ok": True, "model_loaded": default_rt.svc.model is not None,
+                "faces": registry.face_ids}
 
     @api.get("/status")
-    async def status():
-        return await run(svc.status)
+    async def status(rt=Depends(rt_dep)):
+        return await run(rt.svc.status)
 
     @api.post("/predict")
-    async def predict(req: PredictReq, algorithm: str | None = Query(None)):
-        n = cfg.face.n_supports
-        enabled = enabled_algorithms(cfg)
+    async def predict(req: PredictReq, algorithm: str | None = Query(None), rt=Depends(rt_dep)):
+        n = rt.cfg.face.n_supports
+        enabled = enabled_algorithms(rt.cfg)
         algorithm = algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
         if algorithm not in ALGORITHMS:
             raise HTTPException(404, f"未注册的算法：{algorithm}")
@@ -217,10 +241,10 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
             if req.history:
                 if any(len(h.values) != n for h in req.history):
                     raise HTTPException(422, f"history 每刀需要 {n} 个支架读数")
-                y, ver = await run(svc.predict_from_history, [h.model_dump() for h in req.history], algorithm, 1)
+                y, ver = await run(rt.svc.predict_from_history, [h.model_dump() for h in req.history], algorithm, 1)
                 base = None
             else:
-                y, last, ver, lo, hi = await run(svc.predict_from_db, algorithm, 1)
+                y, last, ver, lo, hi = await run(rt.svc.predict_from_db, algorithm, 1)
                 base = last["cut_no"]
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409, str(e))
@@ -234,42 +258,41 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         return out
 
     @api.get("/predict/latest")
-    async def predict_latest():
-        if svc.latest_prediction is None:
+    async def predict_latest(rt=Depends(rt_dep)):
+        if rt.svc.latest_prediction is None:
             raise HTTPException(404, "暂无预测")
-        return svc.latest_prediction
+        return rt.svc.latest_prediction
 
     @api.get("/cuts")
     async def cuts(from_cut: int | None = None, to_cut: int | None = None,
-                   limit: int = Query(200, ge=1, le=2000)):
+                   limit: int = Query(200, ge=1, le=2000), rt=Depends(rt_dep)):
         # 未给范围时返回最近 limit 刀
-        rows = await run(lambda: db.list_cuts(face, from_cut, to_cut, limit=limit, desc=from_cut is None))
+        rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, from_cut, to_cut,
+                                                 limit=limit, desc=from_cut is None))
         rows.sort(key=lambda c: c["cut_no"])
         return [{**_cut_summary(c), "values": c["values"]} for c in rows]
 
     @api.get("/cuts/latest")
-    async def cut_latest():
-        rows = await run(db.recent_cuts, face, 1)
+    async def cut_latest(rt=Depends(rt_dep)):
+        rows = await run(rt.db.recent_cuts, rt.cfg.face.id, 1)
         if not rows:
             raise HTTPException(404, "暂无数据")
         return {**_cut_summary(rows[0]), "values": rows[0]["values"], "qc": rows[0]["qc"]}
 
     # ---------- 历史数据 ----------
     @api.get("/history/cuts")
-    async def history_cuts(limit: int = Query(20000, ge=1, le=200000)):
-        """历史刀列表（不含 172 个读数，避免一次传输过大）；详情复用 /review/cuts/{cut_no}。
-
-        默认上限放宽到 20000 刀，保证按推进距离查看时能覆盖到服务端当前最新一刀。
-        """
-        rows = await run(lambda: db.list_cuts(face, limit=limit, desc=True))
+    async def history_cuts(limit: int = Query(20000, ge=1, le=200000), rt=Depends(rt_dep)):
+        """历史刀列表（不含每刀读数，避免一次传输过大）；详情复用 /review/cuts/{cut_no}。"""
+        rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, limit=limit, desc=True))
         return [_cut_summary(c) for c in rows]
 
     @api.get("/history/supports/{support}")
-    async def history_support(support: int, limit: int = Query(5000, ge=1, le=20000)):
+    async def history_support(support: int, limit: int = Query(5000, ge=1, le=20000),
+                              rt=Depends(rt_dep)):
         """单个支架的历史实测压力序列。"""
-        if not 1 <= support <= cfg.face.n_supports:
-            raise HTTPException(422, f"支架号需在 1–{cfg.face.n_supports}")
-        rows = await run(lambda: db.list_cuts(face, limit=limit))
+        if not 1 <= support <= rt.cfg.face.n_supports:
+            raise HTTPException(422, f"支架号需在 1–{rt.cfg.face.n_supports}")
+        rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, limit=limit))
         items = []
         for c in rows:
             values = c.get("values") or []
@@ -283,13 +306,9 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
 
     @api.get("/surface")
     async def surface(limit: int = Query(300, ge=20, le=1000),
-                      algorithm: str = Query("RF_LSTM")):
-        """工作面压力分布：历史 N 刀的实测矩阵 + 指定算法的未来第 10/20/30 刀预测。
-
-        items 只含已发生刀的实测值（predicted 保留旧字段兼容，不再作为预测面板数据）；
-        forecast 独立返回未来三个 horizon，已推进的距离不再可视化预测值。
-        """
-        rows = await run(lambda: db.list_cuts(face, limit=limit, desc=True))
+                      algorithm: str = Query("RF_LSTM"), rt=Depends(rt_dep)):
+        """工作面压力分布：历史 N 刀的实测矩阵 + 指定算法的未来 horizon 预测。"""
+        rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, limit=limit, desc=True))
         rows.reverse()
         items = []
         for c in rows:
@@ -301,29 +320,30 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
                 # 预测面板只取 forecast；这里不再逐刀查预测表（100 次查询是切换算法的主要固定开销）
                 "predicted": None,
             })
-        # 支架数以实际数据长度为准，不依赖配置里的 172
-        n_supports = len(rows[-1]["values"]) if rows else int(cfg.face.n_supports)
-        forecast = await run(lambda: svc.surface_forecast(algorithm=algorithm))
+        # 支架数以实际数据长度为准，不依赖配置里的固定值
+        n_supports = len(rows[-1]["values"]) if rows else int(rt.cfg.face.n_supports)
+        forecast = await run(lambda: rt.svc.surface_forecast(algorithm=algorithm))
         return {"n_supports": n_supports, "items": items, "forecast": forecast}
 
     @api.get("/alerts")
-    async def alerts():
-        return list(svc.alerts)
+    async def alerts(rt=Depends(rt_dep)):
+        return list(rt.svc.alerts)
 
     # ---------- 审核 ----------
     @api.get("/review/cuts")
-    async def review_list(status: str = "pending", limit: int = Query(200, ge=1, le=2000)):
+    async def review_list(status: str = "pending", limit: int = Query(200, ge=1, le=2000),
+                          rt=Depends(rt_dep)):
         st = ["approved", "auto_approved"] if status == "approved" else status
-        rows = await run(lambda: db.list_cuts(face, status=st, limit=limit, desc=True))
-        return {"pending_count": await run(svc.pending_count), "items": [_cut_summary(c) for c in rows]}
+        rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, status=st, limit=limit, desc=True))
+        return {"pending_count": await run(rt.svc.pending_count), "items": [_cut_summary(c) for c in rows]}
 
     @api.get("/review/cuts/{cut_no}")
-    async def review_detail(cut_no: int):
-        c = await run(db.get_cut, face, cut_no)
+    async def review_detail(cut_no: int, rt=Depends(rt_dep)):
+        c = await run(rt.db.get_cut, rt.cfg.face.id, cut_no)
         if c is None:
             raise HTTPException(404, "无此刀")
-        prev = await run(db.prev_cuts, face, cut_no, 1)
-        preds = await run(db.get_predictions, face, cut_no)
+        prev = await run(rt.db.prev_cuts, rt.cfg.face.id, cut_no, 1)
+        preds = await run(rt.db.get_predictions, rt.cfg.face.id, cut_no)
         main = preds.get(DEFAULT_MAIN) or (next(iter(preds.values())) if preds else None)
         return {**_cut_summary(c), "values": c["values"], "qc": c["qc"],
                 "prev_values": prev[0]["values"] if prev else None,
@@ -331,114 +351,117 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
                 "predicted_values": main["values"] if main else None,
                 "predicted_algorithms": {alg: p["values"] for alg, p in preds.items()}}
 
-    async def _after_review():
-        hub.publish("review_updated", await run(svc.pending_info))
+    async def _after_review(rt):
+        hub.publish(rt.face_id, "review_updated", await run(rt.svc.pending_info))
 
     @api.post("/review/cuts/{cut_no}/approve")
-    async def approve(cut_no: int, req: ApproveReq):
+    async def approve(cut_no: int, req: ApproveReq, rt=Depends(rt_dep)):
         # exclude_supports 不传（null）＝保留质检自动剔除的支架；传数组则整体替换
         try:
-            c = await run(svc.review, cut_no, "approve", "大屏", req.exclude_supports, req.reason)
+            c = await run(rt.svc.review, cut_no, "approve", "大屏", req.exclude_supports, req.reason)
         except KeyError:
             raise HTTPException(404, "无此刀")
         except ValueError as e:
             raise HTTPException(422, str(e))
-        await _after_review()
+        await _after_review(rt)
         return _cut_summary(c)
 
     @api.post("/review/cuts/{cut_no}/reject")
-    async def reject(cut_no: int, req: RejectReq):
+    async def reject(cut_no: int, req: RejectReq, rt=Depends(rt_dep)):
         try:
-            c = await run(svc.review, cut_no, "reject", "大屏", None, req.reason)
+            c = await run(rt.svc.review, cut_no, "reject", "大屏", None, req.reason)
         except KeyError:
             raise HTTPException(404, "无此刀")
-        await _after_review()
+        await _after_review(rt)
         return _cut_summary(c)
 
     @api.post("/review/batch-approve")
-    async def batch_approve(req: BatchApproveReq):
+    async def batch_approve(req: BatchApproveReq, rt=Depends(rt_dep)):
         nos = req.cut_nos
         if req.all_pending:
-            nos = [c["cut_no"] for c in await run(lambda: db.list_cuts(face, status="pending", limit=10 ** 6))]
+            nos = [c["cut_no"] for c in await run(
+                lambda: rt.db.list_cuts(rt.cfg.face.id, status="pending", limit=10 ** 6))]
         done = 0
         for n in nos:
             with contextlib.suppress(KeyError):
-                await run(svc.review, n, "approve", "大屏", None, "批量确认")
+                await run(rt.svc.review, n, "approve", "大屏", None, "批量确认")
                 done += 1
-        await _after_review()
+        await _after_review(rt)
         return {"approved": done}
 
     @api.post("/review/batch-reject")
-    async def batch_reject(req: BatchRejectReq):
+    async def batch_reject(req: BatchRejectReq, rt=Depends(rt_dep)):
         nos = req.cut_nos
         if req.all_pending:
-            nos = [c["cut_no"] for c in await run(lambda: db.list_cuts(face, status="pending", limit=10 ** 6))]
+            nos = [c["cut_no"] for c in await run(
+                lambda: rt.db.list_cuts(rt.cfg.face.id, status="pending", limit=10 ** 6))]
         reason = (req.reason or "").strip() or "批量作废"
         done = 0
         for n in nos:
             with contextlib.suppress(KeyError):
-                await run(svc.review, n, "reject", "大屏", None, reason)
+                await run(rt.svc.review, n, "reject", "大屏", None, reason)
                 done += 1
-        await _after_review()
+        await _after_review(rt)
         return {"rejected": done}
     # ---------- 设置 / 模型 / 训练 ----------
     @api.get("/settings")
-    async def get_settings():
-        return await run(svc.settings)
+    async def get_settings(rt=Depends(rt_dep)):
+        return await run(rt.svc.settings)
 
     @api.put("/settings")
-    async def put_settings(req: SettingsReq):
+    async def put_settings(req: SettingsReq, rt=Depends(rt_dep)):
         new = {k: v for k, v in req.model_dump().items() if v is not None}
         if "algorithms" in new:
-            enabled = enabled_algorithms(cfg)
+            enabled = enabled_algorithms(rt.cfg)
             picked = [a for a in new["algorithms"] if a in enabled]
             if not picked:
-                raise HTTPException(422, "至少保留 1 个已启用算法（见 config.toml [algorithm]）")
+                raise HTTPException(422, "至少保留 1 个已启用算法（见工作面 profile）")
             new["algorithms"] = picked
-        merged = {**await run(svc.settings), **new}
+        merged = {**await run(rt.svc.settings), **new}
         if merged["warn_mpa"] >= merged["danger_mpa"]:
             raise HTTPException(422, "预警阈值需小于危险阈值")
         try:
-            merged = await run(svc.put_settings, new)
+            merged = await run(rt.svc.put_settings, new)
         except ValueError as e:
             raise HTTPException(422, str(e))
-        hub.publish("settings_updated", merged)
+        hub.publish(rt.face_id, "settings_updated", merged)
         return merged
 
     @api.get("/models")
-    async def list_models(algorithm: str | None = None):
+    async def list_models(algorithm: str | None = None, rt=Depends(rt_dep)):
         if algorithm is not None and algorithm not in ALGORITHMS:
             raise HTTPException(404, f"未注册的算法：{algorithm}")
-        active = svc.model_info(algorithm)
+        active = rt.svc.model_info(algorithm)
         return {"algorithm": algorithm, "active": active["version"] if active else None,
-                "items": await run(db.list_versions, face, algorithm)}
+                "items": await run(rt.db.list_versions, rt.cfg.face.id, algorithm)}
 
     @api.post("/models/{version}/activate")
-    async def activate(version: str):
+    async def activate(version: str, rt=Depends(rt_dep)):
         # 清理策略只删权重、保留 meta.json，所以这里要校验模型文件是否齐全
-        if not bundle.available(cfg.models_dir, version):
+        if not bundle.available(rt.cfg.models_dir, version):
             raise HTTPException(404, f"版本 {version} 的模型文件已清理，不能上线")
-        if not await run(db.activate_version, face, version):
+        if not await run(rt.db.activate_version, rt.cfg.face.id, version):
             raise HTTPException(404, "版本不存在或不可上线")
-        await run(lambda: svc.reload_model(force=True))
-        hub.publish("model_updated", svc.model_info())
-        hub.publish("algorithms_updated", svc.algorithms_info())
-        publish(await run(svc.refresh_prediction))
-        return svc.model_info(bundle.algorithm_of(cfg.models_dir, version))
+        await run(lambda: rt.svc.reload_model(force=True))
+        hub.publish(rt.face_id, "model_updated", rt.svc.model_info())
+        hub.publish(rt.face_id, "algorithms_updated", rt.svc.algorithms_info())
+        publish(await run(rt.svc.refresh_prediction), face_id=rt.face_id)
+        return rt.svc.model_info(bundle.algorithm_of(rt.cfg.models_dir, version))
 
     @api.get("/train/requests")
-    async def train_requests():
-        return await run(db.list_train_requests)
+    async def train_requests(rt=Depends(rt_dep)):
+        return await run(rt.db.list_train_requests)
 
     @api.post("/train")
-    async def train(req: TrainReq):
-        enabled = enabled_algorithms(cfg)
+    async def train(req: TrainReq, rt=Depends(rt_dep)):
+        enabled = enabled_algorithms(rt.cfg)
         algorithm = req.algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
         if algorithm not in enabled:
-            raise HTTPException(422, f"算法未启用：{algorithm}（见 config.toml [algorithm]）")
-        rid = await run(db.add_train_request, req.mode, "大屏", algorithm)
-        hub.publish("train_progress", {"stage": "queued", "mode": req.mode, "algorithm": algorithm,
-                                       "message": "训练请求已提交，等待训练器处理"})
+            raise HTTPException(422, f"算法未启用：{algorithm}（见工作面 profile）")
+        rid = await run(rt.db.add_train_request, req.mode, "大屏", algorithm)
+        hub.publish(rt.face_id, "train_progress", {"stage": "queued", "mode": req.mode,
+                                                   "algorithm": algorithm,
+                                                   "message": "训练请求已提交，等待训练器处理"})
         return {"id": rid, "status": "queued", "algorithm": algorithm}
 
     app.include_router(api)
@@ -455,16 +478,22 @@ def create_app(cfg: Config, source=None, background: bool = True) -> FastAPI:
         if not origin_ok(ws):
             await ws.close(code=1008)
             return
+        try:
+            face_id = registry.resolve(ws.query_params.get("face"))
+        except KeyError:
+            await ws.close(code=1008)
+            return
+        rt = registry.get(face_id)
         await ws.accept()
-        q = hub.add(ws)
+        q = hub.add(ws, face_id)
         client = f"{ws.client.host}:{ws.client.port}" if ws.client else "未知"
-        log.info("WebSocket 客户端连接：%s（在线 %d）", client, hub.count)
+        log.info("WebSocket 客户端连接：%s（face=%s，在线 %d）", client, face_id, hub.count)
         try:
             t0 = time.perf_counter()
-            snap = await run(svc.status)
-            latest = await run(db.recent_cuts, face, 1)
+            snap = await run(rt.svc.status)
+            latest = await run(rt.db.recent_cuts, rt.cfg.face.id, 1)
             snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"]} if latest else None),
-                         "prediction": svc.latest_prediction, "alerts": list(svc.alerts)[:20]})
+                         "prediction": rt.svc.latest_prediction, "alerts": list(rt.svc.alerts)[:20]})
             await ws.send_text(message("snapshot", snap))
             if (time.perf_counter() - t0) * 1000 >= SLOW_MS:
                 log.warning("WebSocket 快照发送耗时 %.0f ms（客户端 %s）",

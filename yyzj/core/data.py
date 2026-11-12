@@ -1,9 +1,10 @@
-"""40109 宽表读取与清洗。
+"""工作面标准逐刀宽表读取与清洗。
 
-宽表结构：第 1 行标题，第 2 行列名（相对刀数, 推进距离/m, 进刀时间, 1#..172#），之后每行一刀。
+宽表列：相对刀数, 推进距离/m, 进刀时间, 1#..N#；兼容首行标题 + 列名或只有列名。
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
@@ -24,16 +25,56 @@ class CutTable:
 
 
 def load_history(cfg: Config) -> CutTable:
+    """读取标准逐刀表。
+
+    兼容两种表头：首行标题 + 第二行列名（40109 历史表），或只有一行列名（转换程序输出）。
+    按列名识别“相对刀数/推进距离/进刀时间”，支架列按 `1#..N#` 识别。
+    """
     raw = pd.read_excel(cfg.path(cfg.face.history_xlsx), header=None)
-    df = raw.iloc[2:].reset_index(drop=True)
     n = cfg.face.n_supports
-    values = df.iloc[:, 3:3 + n].apply(pd.to_numeric, errors="coerce").to_numpy(float)
-    if values.shape[1] != n:
-        raise ValueError(f"历史数据支架数 {values.shape[1]} 与配置 {n} 不一致")
-    times = pd.to_datetime(df.iloc[:, 2], errors="coerce")
+
+    header_idx = None
+    for i in range(min(10, len(raw))):
+        values = {str(x).strip() for x in raw.iloc[i].tolist() if pd.notna(x)}
+        if "相对刀数" in values:
+            header_idx = i
+            break
+    if header_idx is None:
+        raise ValueError("历史数据缺少‘相对刀数’列名")
+
+    headers = [str(x).strip() if pd.notna(x) else "" for x in raw.iloc[header_idx].tolist()]
+
+    def col(*names: str) -> int | None:
+        for name in names:
+            if name in headers:
+                return headers.index(name)
+        return None
+
+    cut_i = col("相对刀数")
+    dist_i = col("推进距离/m", "推进距离")
+    time_i = col("进刀时间")
+    if cut_i is None or time_i is None:
+        raise ValueError("历史数据缺少必要列：相对刀数/进刀时间")
+
+    support_cols: list[tuple[int, int]] = []
+    for j, name in enumerate(headers):
+        m = re.fullmatch(r"(\d+)#", name)
+        if m:
+            support_cols.append((int(m.group(1)), j))
+    support_cols.sort()
+    if len(support_cols) != n:
+        if len(headers) >= 3 + n:
+            support_cols = [(i + 1, 3 + i) for i in range(n)]
+        else:
+            raise ValueError(f"历史数据支架列数 {len(support_cols)} 与配置 {n} 不一致")
+
+    df = raw.iloc[header_idx + 1:].reset_index(drop=True)
+    values = df.iloc[:, [j for _, j in support_cols]].apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    times = pd.to_datetime(df.iloc[:, time_i], errors="coerce")
     return CutTable(
-        cut_no=pd.to_numeric(df.iloc[:, 0]).to_numpy(int),
-        distance_m=pd.to_numeric(df.iloc[:, 1]).to_numpy(float),
+        cut_no=pd.to_numeric(df.iloc[:, cut_i]).to_numpy(int),
+        distance_m=(pd.to_numeric(df.iloc[:, dist_i], errors="coerce").to_numpy(float)
+                    if dist_i is not None else np.full(len(df), np.nan)),
         cut_time=[t.strftime("%Y-%m-%d %H:%M:%S") if pd.notna(t) else None for t in times],
         values=values,
     )

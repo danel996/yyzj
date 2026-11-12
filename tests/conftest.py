@@ -10,6 +10,8 @@ from yyzj.config import ROOT, load_config
 def cfg(tmp_path_factory):
     var = tmp_path_factory.mktemp("var")
     c = load_config(ROOT / "config.toml", overrides={
+        # 测试固定走旧单工作面路径，不受开发机 configs/faces 影响
+        "app": {"faces_dir": str(var / "no-faces")},
         "paths": {"var_dir": str(var)},
         "source": {"url": f"sqlite:///{var.as_posix()}/sim_remote.db"},
         "simulator": {"url": f"sqlite:///{var.as_posix()}/sim_remote.db"},

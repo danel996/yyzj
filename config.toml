@@ -4,6 +4,11 @@
 # 未写出的项自动使用 yyzj/config.py 中的同名分组默认值；需要调整时按同名分组写回本文件，
 # 写错键名启动时会打印“未识别的配置项”警告。
 
+[app]
+# 不配置 [app]/configs/faces 时回退旧单工作面模式；多工作面见 configs/faces.example
+default_face = ""               # 空=按文件名排序取第一个 profile
+faces_dir = "configs/faces"     # 工作面 profile 目录；可用 --faces-dir / YYZJ_FACES_DIR 覆盖
+
 [face]
 id = "40109"
 n_supports = 172
@@ -12,7 +17,8 @@ step_m = 0.865
 history_xlsx = "datas/40109总推进距离矿压数据.xlsx"
 
 [paths]
-var_dir = "var"                 # 本地库 yyzj.db 与模型目录 models/
+var_dir = "var"                 # 单工作面兼容目录
+workspaces_dir = "var/faces"    # 多工作面：var/faces/<face_id>/
 
 [clean]
 invalid_value = -1.0            # 传感器无效值；也是质检 over_range 的下界
@@ -40,8 +46,8 @@ dev_supports = 12               # 偏差支架数达到 12 个时，当刀自动
 pending_block_alert = 50        # 待审积压告警阈值：达到该刀数后大屏标红并推送一次告警
 
 [source]
-# 对方数据库。对接现场时改 url 与字段映射，tag 改为 "remote"。
-# 仿真器固定写 var/sim_remote.db（见 yyzj/ingest/simulator.py），不会写到这里。
+# 仅旧单工作面兼容模式使用；多工作面请用 configs/faces/*.toml。
+# 新 profile 只允许 opcua / xlsx，不再支持 sql；本地演示用 OPC UA mock。
 url = "sqlite:///var/sim_remote.db"
 table = "pressure_cuts"
 cut_col = "相对刀数"

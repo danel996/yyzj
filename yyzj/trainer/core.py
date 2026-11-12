@@ -17,6 +17,7 @@ from yyzj.storage.db import APPROVED, Db, now
 
 REVIEW_MODES = ("hybrid", "manual")
 KEEP_VERSIONS = 20
+SYNTHETIC_SOURCES = ("sim", "mock")
 
 
 class WaitingForData(RuntimeError):
@@ -97,7 +98,7 @@ def _save(cfg, db, algorithm, model, version, status, mode, cuts, metrics, note,
         evaluate.save_cdf(*cdf, tmp, f"{version} 下一刀压力预测 相对误差 CDF")
         if tmp.exists():
             files["cdf.png"] = tmp
-    includes_sim = any(c["source"] == "sim" for c in cuts)
+    includes_sim = any(c["source"] in SYNTHETIC_SOURCES for c in cuts)
     from_cut, to_cut = span or (cuts[0]["cut_no"], cuts[-1]["cut_no"])
     info = {"mode": mode, "train_from_cut": from_cut, "train_to_cut": to_cut,
             "includes_sim": includes_sim, "metrics": metrics, "created_at": now()}
@@ -185,7 +186,7 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
     metrics = {"holdout_mae": m["mae"], "holdout_rmse": m["rmse"], "holdout_p10": m["p10"],
                "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": T - split}
     _save(cfg, db, algorithm, model, version, "candidate", "full", ctx.get("cuts", cuts),
-          metrics, "40109 历史数据初始模型", cdf)
+          metrics, f"{cfg.face.id} 历史数据初始模型", cdf)
     db.activate_version(face, version)
     db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
     log(f"模型 {version} 已上线")
@@ -250,7 +251,7 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     version = db.next_version()
     cuts_span = (_cut_at(algorithm, ctx, cuts, 0), _cut_at(algorithm, ctx, cuts, T - 1))
     used_cuts = ctx.get("cuts", cuts)
-    includes_sim = any(c["source"] == "sim" for c in used_cuts)
+    includes_sim = any(c["source"] in SYNTHETIC_SOURCES for c in used_cuts)
     if not passed:
         db.add_version(version, face, "rejected", mode, *cuts_span, includes_sim, metrics,
                        "未同时满足：不差于当前版本 2%、优于基线 3%", algorithm=algorithm)
@@ -334,7 +335,7 @@ def purge_sim(cfg: Config, db: Db, log=print) -> dict:
     保留本函数供脚本与测试直接调用。
     """
     face = cfg.face.id
-    n_cuts = db.delete_cuts_by_source(face, "sim")
+    n_cuts = sum(db.delete_cuts_by_source(face, src) for src in SYNTHETIC_SOURCES)
     gone = [v["version"] for v in db.list_versions(face) if v["includes_sim"]]
     for v in gone:
         bundle.remove(cfg.models_dir, v)

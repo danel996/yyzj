@@ -7,7 +7,7 @@ import { useScreenStore } from '@/store/modules/screen';
 export function useRealtime() {
   const store = useScreenStore();
 
-  onMounted(() => store.connect());
+  onMounted(() => void store.init());
   onUnmounted(() => store.disconnect());
 
   return store;

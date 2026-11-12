@@ -4,6 +4,7 @@ import type {
   AlertItem,
   AlgorithmSeries,
   AlgorithmStatus,
+  FaceInfo,
   HydraulicCut,
   LiveMae,
   ModelInfo,
@@ -13,7 +14,7 @@ import type {
   Snapshot,
   SurfaceData
 } from '@/api/types';
-import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, WS_URL } from '@/config';
+import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, wsUrl } from '@/config';
 import { SURFACE_WINDOW_CUTS, algorithmText } from '@/constants/screen';
 
 /** 服务端尚未推送设置时的兜底值（与 config.toml 一致，审核默认 hybrid） */
@@ -42,6 +43,9 @@ export const useScreenStore = defineStore('screen', () => {
   const connectionPaused = ref(false);
   const nSupports = ref(0);
   const source = ref('-');
+  /** 可用工作面列表与当前面 */
+  const faces = ref<FaceInfo[]>([]);
+  const faceId = ref('');
   const model = ref<ModelInfo | null>(null);
   const liveMae = ref<LiveMae | null>(null);
   const pendingCount = ref(0);
@@ -147,6 +151,49 @@ export const useScreenStore = defineStore('screen', () => {
     }
   }
 
+  // ---------- 工作面 ----------
+  async function loadFaces() {
+    const list = await api.fetchFaces();
+    faces.value = list;
+    const current = faceId.value || list.find((f) => f.default)?.id || list[0]?.id || '';
+    if (current) {
+      faceId.value = current;
+      api.setActiveFace(current);
+    }
+    return list;
+  }
+
+  /** 切换工作面：清空当前面的实时/曲面/审核缓存，重连 WebSocket。 */
+  function setFace(id: string) {
+    if (!id || id === faceId.value) return;
+    faceId.value = id;
+    api.setActiveFace(id);
+    reading.value = null;
+    prediction.value = null;
+    alerts.value = [];
+    liveMae.value = null;
+    model.value = null;
+    algorithms.value = {};
+    surface.value = null;
+    surfaceCache.clear();
+    pendingCount.value = 0;
+    pendingBacklog.value = false;
+    reviewTick.value += 1;
+    modelTick.value += 1;
+    disconnect();
+    connect();
+    void loadSurface();
+  }
+
+  async function init() {
+    try {
+      await loadFaces();
+    } catch {
+      // 旧服务端没有 /faces 时仍按默认工作面连接
+    }
+    connect();
+  }
+
   // ---------- WebSocket ----------
   let socket: WebSocket | null = null;
   let reconnectTimer: number | undefined;
@@ -181,6 +228,10 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   function applySnapshot(snapshot: Snapshot) {
+    if (snapshot.face_id && !faceId.value) {
+      faceId.value = snapshot.face_id;
+      api.setActiveFace(snapshot.face_id);
+    }
     // 优先用快照声明的支架数；旧服务端没有该字段时从最新一刀读数长度推断
     syncSupportCount(snapshot.n_supports);
     syncSupportCount(snapshot.reading?.values?.length);
@@ -254,7 +305,7 @@ export const useScreenStore = defineStore('screen', () => {
     manualClose = false;
     connectionPaused.value = false;
     if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
-    const ws = new WebSocket(WS_URL);
+    const ws = new WebSocket(wsUrl(faceId.value));
     socket = ws;
     ws.onopen = () => {
       if (socket !== ws) return;   // 已被手动断开或新连接接管
@@ -342,6 +393,11 @@ export const useScreenStore = defineStore('screen', () => {
     connectionPaused,
     nSupports,
     source,
+    faces,
+    faceId,
+    loadFaces,
+    setFace,
+    init,
     model,
     algorithms,
     algorithmOptions,

@@ -7,7 +7,9 @@
 """
 from __future__ import annotations
 
+import copy
 import os
+import re
 import sys
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -15,19 +17,32 @@ from pathlib import Path
 import tomli
 
 ROOT = Path(__file__).resolve().parent.parent
+FACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@dataclass
+class AppCfg:
+    """多工作面运行参数。"""
+
+    # 前端/API 未显式传 face 时使用的工作面 id
+    default_face: str = ""
+    # 工作面 profile 目录；相对路径基于 config.toml 所在目录
+    faces_dir: str = "configs/faces"
 
 
 @dataclass
 class FaceCfg:
     """工作面基本信息。"""
 
-    # 工作面标识，写入 cuts.face_id / model_versions.face_id；换工作面时必须修改
+    # 工作面标识，写入 cuts.face_id / model_versions.face_id；只用于 URL/WS/目录，不是支架数
     id: str = "40109"
-    # 液压支架数量；必须与对方宽表的支架列数一致，否则每刀都会被 shape 规则拦截
+    # 界面显示名称，可用中文
+    name: str = ""
+    # 液压支架数量；必须与宽表支架列数、识别模型训练时的支架数一致
     n_supports: int = 172
     # 每刀推进距离（米），用于根据上一刀位置推算下一刀目标位置
     step_m: float = 0.865
-    # 历史宽表（xlsx）路径；bootstrap 导入与仿真器统计拟合使用，相对路径基于 config.toml 所在目录
+    # 历史宽表（xlsx）路径；bootstrap 导入使用，相对路径基于 config.toml 所在目录
     history_xlsx: str = "datas/40109总推进距离矿压数据.xlsx"
 
 
@@ -35,8 +50,10 @@ class FaceCfg:
 class PathsCfg:
     """运行数据目录。"""
 
-    # 本地库 yyzj.db、模型目录 models/ 与临时文件都放在这里；相对路径基于 config.toml 所在目录
+    # 单工作面兼容模式下的运行目录；多工作面使用 workspaces_dir
     var_dir: str = "var"
+    # 每个工作面的独立工作区：<workspaces_dir>/<face_id>/
+    workspaces_dir: str = "var/faces"
 
 
 @dataclass
@@ -63,27 +80,93 @@ class AlertsCfg:
 
 @dataclass
 class SourceCfg:
-    """对方数据库（现场库/仿真库）的连接参数与字段映射。"""
+    """工作面数据源。
 
-    # SQLAlchemy 连接串。sqlite:///相对路径按 config.toml 所在目录解析；
-    # 其他数据库写完整的 SQLAlchemy URL，例如 mysql+pymysql://user:pass@host/db
-    url: str = "sqlite:///var/sim_remote.db"
-    # 对方宽表表名
-    table: str = "pressure_cuts"
-    # 刀号列名；必须是整数且单调递增，作为增量读取的水位线
-    cut_col: str = "相对刀数"
-    # 推进距离列名（米，浮点）
-    distance_col: str = "推进距离"
-    # 进刀时间列名，建议格式 YYYY-MM-DD HH:MM:SS
-    time_col: str = "进刀时间"
-    # 支架列模板；i 从 1 到 n_supports，例如 "{i}#" 展开为 "1#"、"2#"……
-    support_col: str = "{i}#"
-    # 服务进程轮询对方库的间隔（秒）
+    type = "opcua"：主项目内置 OPC UA 采集，直接进入实时流水线；
+    type = "xlsx"：轮询标准逐刀表（回放/过渡）；
+    type = "sql"：仅旧单工作面配置兼容保留，新的 profile 不允许使用。
+    """
+
+    type: str = "sql"
+    # ---- xlsx ----
+    # 标准逐刀表路径/工作表；相对路径基于 config.toml 所在目录
+    path: str = ""
+    sheet: str = ""
+    # ---- opcua ----
+    # OPC UA 服务端地址，例如 opc.tcp://192.168.54.22:60020
+    url: str = ""
+    # 自定义命名空间索引
+    namespace_index: int = 2
+    # 连接/请求超时（秒）
+    timeout_seconds: float = 15.0
+    # string / browse；现场使用字符串 NodeId
+    node_id_mode: str = "string"
+    # 字符串 NodeId 模板，支持 {namespace}/{index}/{point_id}
+    node_id_template: str = "ns={namespace};s=shields/{index}/sensor/{point_id}"
+    # 支架编号范围（含首尾）
+    index_start: int = 1
+    index_end: int = 172
+    index_step: int = 1
+    # 点位中文名列表
+    points: list = field(default_factory=lambda: ["左前立柱压力", "右前立柱压力"])
+    # 点位中文名 -> NodeId 后缀
+    point_ids: dict = field(default_factory=dict)
+    # 服务端刷新/采集周期（秒）
+    refresh_seconds: float = 60.0
+    # 仅 mock/测试：每轮给采集时间前进的秒数；0=使用真实当前时间
+    time_step_seconds: float = 0.0
+    # 每刀推进距离（米/刀）
+    advance_per_cut_m: float = 1.0
+    # ---- 通用 ----
+    # xlsx/sql 轮询间隔（秒）
     poll_seconds: float = 2.0
-    # 单次最多读取的刀数，避免一次拉取过多数据
+    # SQL 单次最多读取刀数（仅旧兼容）
     batch_limit: int = 50
-    # 数据来源标记：sim=仿真数据，remote=现场数据；写入 cuts.source，用于区分/清理
+    # 数据来源标记：opcua / mock / real / sim；写入 cuts.source
     tag: str = "sim"
+    # ---- 旧 SQL 兼容字段（新的 opcua/xlsx profile 不使用）----
+    table: str = "pressure_cuts"
+    cut_col: str = "相对刀数"
+    distance_col: str = "推进距离"
+    time_col: str = "进刀时间"
+    support_col: str = "{i}#"
+
+
+@dataclass
+class RecognizerCfg:
+    """OPC UA 切刀识别内核参数（从 Excel 版提取）。"""
+
+    # 识别模型路径；相对 config.toml 所在目录
+    model: str = ""
+    # 识别状态文件；相对 config.toml 所在目录
+    state: str = ""
+    # 判断周期（分钟），必须能整除 60，且与模型训练周期一致
+    decision_minutes: int = 5
+    # 第一条输出候选刀的相对刀号
+    start_cut: int = 1
+    # 第一条输出刀之前的累计推进距离（米）
+    base_distance_m: float = 0.0
+    # 检修时段（小时，左闭右开）
+    maintenance_start_hour: int = 8
+    maintenance_end_hour: int = 16
+    # 预处理口径：必须与模型训练时一致
+    pressure_min: float = 0.0
+    pressure_max: float = 85.0
+    fill_value: float = 30.0
+    # 判定口径：None 表示使用模型文件内置值
+    threshold: float | None = None
+    min_gap_bins: int | None = None
+    valid_ratio_min: float | None = None
+
+
+@dataclass
+class FaceProfile:
+    """一个工作面的完整配置（来自 configs/faces/<id>.toml）。"""
+
+    face: FaceCfg
+    source: SourceCfg
+    recognizer: RecognizerCfg | None = None
+    algorithms: list[str] | None = None
 
 
 @dataclass
@@ -238,6 +321,7 @@ class Config:
     # 以下分组分别对应 config.toml 的 [face] / [paths] / [clean] / [alerts] / [source] /
     # [algorithm] / [pb_hgb] / [simulator] / [review] / [train] / [server]；
     # config.toml 未写出的字段取这里各字段的默认值。
+    app: AppCfg = field(default_factory=AppCfg)
     face: FaceCfg = field(default_factory=FaceCfg)
     paths: PathsCfg = field(default_factory=PathsCfg)
     clean: CleanCfg = field(default_factory=CleanCfg)
@@ -249,6 +333,12 @@ class Config:
     review: ReviewCfg = field(default_factory=ReviewCfg)
     train: TrainCfg = field(default_factory=TrainCfg)
     server: ServerCfg = field(default_factory=ServerCfg)
+    # 配置目录扫描得到的所有工作面；legacy 单面模式也会生成一条
+    faces: dict[str, FaceProfile] = field(default_factory=dict)
+    # 默认工作面的识别内核配置（仅 OPC UA 面使用）
+    recognizer: RecognizerCfg | None = None
+    # 没有 profile 目录时保持旧的 var/ 单面布局，避免旧部署数据“消失”
+    legacy_single: bool = False
     # 配置文件所在目录；所有相对路径都以此为基准解析
     base_dir: Path = ROOT
 
@@ -271,6 +361,36 @@ class Config:
     def models_dir(self) -> Path:
         """模型版本目录：var/models/vNNNN/。"""
         return self.var_dir / "models"
+
+    @property
+    def profiles_dir(self) -> Path:
+        """工作面 profile 目录。"""
+        return self.path(self.app.faces_dir)
+
+    @property
+    def workspaces_dir(self) -> Path:
+        """每个工作面的独立工作区根目录。"""
+        return self.path(self.paths.workspaces_dir)
+
+    @property
+    def face_ids(self) -> list[str]:
+        return list(self.faces)
+
+    def for_face(self, face_id: str) -> "Config":
+        """返回某个工作面的独立 Config 副本；DB/模型/日志路径都指向该面工作区。"""
+        profile = self.faces.get(face_id)
+        if profile is None:
+            raise KeyError(f"未知工作面：{face_id}")
+        c = copy.deepcopy(self)
+        c.face = copy.deepcopy(profile.face)
+        c.source = copy.deepcopy(profile.source)
+        c.recognizer = copy.deepcopy(profile.recognizer) if profile.recognizer else None
+        if profile.algorithms is not None:
+            for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB"):
+                setattr(c.algorithm, name, name in profile.algorithms)
+        if not c.legacy_single:
+            c.paths.var_dir = str(self.workspaces_dir / face_id)
+        return c
 
     def sqlite_url(self, url: str) -> str:
         """把 sqlite:///相对路径 解析为基于 base_dir 的绝对路径。
@@ -303,12 +423,88 @@ def _fill(obj, data: dict, prefix: str = "") -> list[str]:
     return unknown
 
 
-def load_config(path: str | os.PathLike | None = None, overrides: dict | None = None) -> Config:
-    """加载配置。
+def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
+    """解析一个 configs/faces/*.toml；返回 profile 与未识别键。"""
+    face_fields = {f.name for f in fields(FaceCfg)}
+    face = FaceCfg()
+    unknown = _fill(face, {k: v for k, v in data.items() if k in face_fields}, f"{path.name}:")
+    if not face.id:
+        raise ValueError(f"{path}: 缺少工作面 id")
+    if not FACE_ID_RE.match(str(face.id)):
+        raise ValueError(f"{path}: 工作面 id 只能包含字母、数字、下划线、短横线，长度 1–64：{face.id}")
+    if int(face.n_supports) <= 0:
+        raise ValueError(f"{path}: n_supports 必须为正整数")
+    if not face.name:
+        face.name = face.id
 
-    path 为空时依次尝试环境变量 YYZJ_CONFIG、项目根目录 config.toml；
-    文件不存在时全部使用代码默认值。overrides 用于测试或临时覆盖，优先级最高。
-    返回的 Config.base_dir 始终是配置文件所在目录，相对路径据此解析。
+    source = SourceCfg()
+    source_data = data.get("source") or {}
+    if not isinstance(source_data, dict):
+        raise ValueError(f"{path}: [source] 必须是表")
+    unknown += _fill(source, source_data, f"{path.name}:source.")
+    if "type" not in source_data:
+        if str(source.url).startswith("opc.tcp"):
+            source.type = "opcua"
+        elif source.path:
+            source.type = "xlsx"
+    source.type = str(source.type).lower()
+    if source.type == "sql":
+        raise ValueError(f"{path}: 新工作面 profile 不再支持 source.type = 'sql'，请用 opcua 或 xlsx")
+    if source.type not in ("opcua", "xlsx"):
+        raise ValueError(f"{path}: source.type 只能是 opcua 或 xlsx：{source.type}")
+
+    if source.type == "opcua":
+        if not source.url:
+            raise ValueError(f"{path}: source.type=opcua 时必须配置 source.url")
+        if int(source.index_end) < int(source.index_start):
+            raise ValueError(f"{path}: source.index_end 不能小于 index_start")
+        if int(source.index_end) - int(source.index_start) + 1 != int(face.n_supports):
+            raise ValueError(f"{path}: 支架范围 {source.index_start}..{source.index_end} 与 n_supports={face.n_supports} 不一致")
+        if not source.points:
+            raise ValueError(f"{path}: source.points 不能为空")
+        if not source.tag or source.tag == "sim":
+            source.tag = "opcua"
+    else:
+        if not source.path:
+            raise ValueError(f"{path}: source.type=xlsx 时必须配置 source.path")
+        if not source.tag or source.tag == "sim":
+            source.tag = "xlsx"
+
+    recognizer = None
+    if source.type == "opcua" or "recognizer" in data:
+        recognizer = RecognizerCfg()
+        unknown += _fill(recognizer, data.get("recognizer") or {}, f"{path.name}:recognizer.")
+        if source.type == "opcua":
+            if not recognizer.model:
+                raise ValueError(f"{path}: source.type=opcua 时必须配置 recognizer.model")
+            if not recognizer.state:
+                raise ValueError(f"{path}: source.type=opcua 时必须配置 recognizer.state")
+            if int(recognizer.decision_minutes) < 1 or 60 % int(recognizer.decision_minutes):
+                raise ValueError(f"{path}: recognizer.decision_minutes 必须是能整除 60 的正整数")
+            if int(recognizer.start_cut) < 1:
+                raise ValueError(f"{path}: recognizer.start_cut 必须 >= 1")
+            if float(recognizer.base_distance_m) < 0:
+                raise ValueError(f"{path}: recognizer.base_distance_m 不能为负")
+
+    algorithms = data.get("algorithms")
+    if algorithms is not None:
+        if not isinstance(algorithms, list):
+            raise ValueError(f"{path}: algorithms 必须是数组")
+        allowed = {"RF_LSTM", "LightGBM", "PINN", "PB_HGB"}
+        bad = [a for a in algorithms if a not in allowed]
+        if bad:
+            raise ValueError(f"{path}: 未注册的算法 {bad}")
+        algorithms = list(dict.fromkeys(algorithms))
+
+    return FaceProfile(face=face, source=source, recognizer=recognizer, algorithms=algorithms), unknown
+
+
+def load_config(path: str | os.PathLike | None = None, overrides: dict | None = None,
+                faces_dir: str | os.PathLike | None = None) -> Config:
+    """加载全局配置与工作面 profile。
+
+    优先级：命令行 faces_dir > 环境变量 YYZJ_FACES_DIR > [app].faces_dir > configs/faces。
+    没有 profile 时回退旧 [face]/[source] 单工作面模式。
     """
     path = Path(path or os.environ.get("YYZJ_CONFIG") or ROOT / "config.toml")
     cfg = Config(base_dir=path.resolve().parent)
@@ -318,6 +514,48 @@ def load_config(path: str | os.PathLike | None = None, overrides: dict | None = 
             unknown += _fill(cfg, tomli.load(f))
     if overrides:
         unknown += _fill(cfg, overrides)
+
+    explicit_dir = faces_dir or os.environ.get("YYZJ_FACES_DIR")
+    if explicit_dir:
+        profiles_dir = Path(explicit_dir)
+        if not profiles_dir.is_absolute():
+            profiles_dir = Path.cwd() / profiles_dir
+    else:
+        profiles_dir = cfg.path(cfg.app.faces_dir)
+
+    profiles: dict[str, FaceProfile] = {}
+    if profiles_dir.is_dir():
+        cfg.app.faces_dir = str(profiles_dir)
+        for profile_path in sorted(profiles_dir.glob("*.toml")):
+            try:
+                with open(profile_path, "rb") as f:
+                    data = tomli.load(f)
+            except Exception as e:
+                raise ValueError(f"读取工作面 profile 失败 {profile_path}: {e}") from e
+            profile, more_unknown = _profile_from_dict(data, profile_path)
+            unknown += more_unknown
+            if profile.face.id in profiles:
+                raise ValueError(f"重复的工作面 id={profile.face.id}：{profile_path}")
+            profiles[profile.face.id] = profile
+    elif faces_dir:
+        raise FileNotFoundError(f"工作面 profile 目录不存在：{profiles_dir}")
+
+    if profiles:
+        default_face = cfg.app.default_face or next(iter(profiles))
+        if default_face not in profiles:
+            raise ValueError(f"[app].default_face={default_face} 不在工作面 profile 中：{', '.join(profiles)}")
+        cfg.faces = profiles
+        cfg.app.default_face = default_face
+        d = profiles[default_face]
+        cfg.face, cfg.source, cfg.recognizer = (
+            copy.deepcopy(d.face), copy.deepcopy(d.source), copy.deepcopy(d.recognizer))
+    else:
+        legacy_id = cfg.face.id
+        cfg.legacy_single = True
+        cfg.faces = {legacy_id: FaceProfile(copy.deepcopy(cfg.face), copy.deepcopy(cfg.source), None, None)}
+        cfg.app.default_face = legacy_id
+        cfg.recognizer = None
+
     if unknown:
         print(f"警告：{path.name} 中有未识别的配置项 {', '.join(unknown)}，已忽略；"
               f"有效项及其默认值见 yyzj/config.py", file=sys.stderr, flush=True)

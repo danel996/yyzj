@@ -69,8 +69,9 @@ def test_ingest_ws_and_review(client):
     with client.websocket_connect("/ws/realtime") as ws:
         snap = json.loads(ws.receive_text())
         assert snap["type"] == "snapshot" and snap["data"]["n_supports"] == 172
+        face_id = client.app.state.registry.default_face
         for t, d in svc.poll_source():          # 接入 12 刀（hybrid：质检通过的自动通过）
-            client.app.state.hub.publish(t, d)
+            client.app.state.hub.publish(face_id, t, d)
         types = set()
         for _ in range(30):
             types.add(json.loads(ws.receive_text())["type"])

@@ -1,6 +1,6 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios';
 import { API_BASE } from '@/config';
-import type { CutDetail, CutSummary, HistorySupport, ModelInfo, ModelList, ReviewList, Settings, SurfaceData, TrainRequest } from './types';
+import type { CutDetail, CutSummary, FaceInfo, HistorySupport, ModelInfo, ModelList, ReviewList, Settings, SurfaceData, TrainRequest } from './types';
 
 /** 服务端返回体里的 detail 可能是字符串，也可能是校验错误数组 */
 type Detail = string | { msg?: string }[] | Record<string, unknown>;
@@ -9,6 +9,19 @@ const http: AxiosInstance = axios.create({
   baseURL: API_BASE,
   timeout: 20000,
   headers: { 'Content-Type': 'application/json' }
+});
+
+/** 当前工作面：所有 API 自动带 face 参数，组件不需要逐个传。 */
+let activeFace = '';
+export function setActiveFace(faceId: string) {
+  activeFace = faceId || '';
+}
+
+http.interceptors.request.use((config) => {
+  if (activeFace) {
+    config.params = { ...(config.params || {}), face: activeFace };
+  }
+  return config;
 });
 
 function errorMessage(error: AxiosError<{ detail?: Detail }>): string {
@@ -24,6 +37,9 @@ http.interceptors.response.use(
   (response) => response,
   (error: AxiosError<{ detail?: Detail }>) => Promise.reject(new Error(errorMessage(error)))
 );
+
+// ---------- 工作面 ----------
+export const fetchFaces = () => http.get<FaceInfo[]>('/faces').then((r) => r.data);
 
 // ---------- 数据审核 ----------
 export const fetchReviewCuts = (status: string, limit = 200) =>

@@ -30,7 +30,10 @@
 6. 用真实历史表回放（40109 172 台示例）：
 
    ```bat
-   bootstrap.bat --face 40109_mock
+   rem bootstrap 每次训练一个算法；示例 profile 启用了三个，需要各跑一次
+   bootstrap.bat --face 40109_mock --algorithm LightGBM
+   bootstrap.bat --face 40109_mock --algorithm PB_HGB
+   bootstrap.bat --face 40109_mock --algorithm RF_LSTM
    sim.bat --face 40109_mock --scenario replay
    serve.bat
    ```

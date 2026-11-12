@@ -410,7 +410,10 @@ serve.bat
 
 ```bat
 copy configs\faces.example\40109_mock.toml configs\faces\40109_mock.toml
-bootstrap.bat --face 40109_mock
+rem bootstrap 每次训练一个算法；示例 profile 启用了三个，需要各跑一次
+bootstrap.bat --face 40109_mock --algorithm LightGBM
+bootstrap.bat --face 40109_mock --algorithm PB_HGB
+bootstrap.bat --face 40109_mock --algorithm RF_LSTM
 sim.bat --face 40109_mock --scenario replay
 serve.bat
 ```

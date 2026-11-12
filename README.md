@@ -462,6 +462,61 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 - 切刀识别模型（ExtraTrees）是独立的，需单独维护/重训；
 - 现场数据未到位前，不要调低阈值或改判定规则。
 
+### 1.13 Mock 验收要点
+
+现场部署前用 `opcua_mock_server.bat --scenario replay` 回放真实历史逐刀表，验证：
+
+```text
+OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数据
+```
+
+**边界**
+
+- mock/replay 只验证链路，不能判断现场计刀精度或预测准确率；
+- `time_step_seconds` 会把时间压缩，候选刀时间不是真实历史时间；
+- mock 写入 `cuts.source = "mock"`，训练器按合成数据标记；
+- 40109 示例复用 ALZ 221 台切刀模型，结构可跑，不能据此判断 172 台精度。
+
+**profile 必查**
+
+| 项 | 要点 |
+| --- | --- |
+| `id` | 一个面一个 id；切换/URL/目录都用它 |
+| `n_supports` | 必须同时等于历史表列数、OPC 点位数、切刀模型训练支架数 |
+| `source.type` | 只能是 `opcua` |
+| `source.url` | mock 用 `opc.tcp://127.0.0.1:4890`；现场用真实地址 |
+| `source.index_start/end` | 范围长度必须等于 `n_supports` |
+| `source.refresh_seconds` | mock 回放可设 `1`；现场通常 `60` |
+| `source.time_step_seconds` | mock 可设 `300`；现场必须为 `0` 或删除 |
+| `source.tag` | mock 用 `mock`；现场用 `opcua` |
+| `recognizer.model` | 必须按该面支架数训练；40109 当前复用 221 台模型 |
+| `recognizer.state` | 每个面独立路径，不能共用 |
+| `recognizer.start_cut` | 历史最后一刀 + 1；若库里已有新刀，用 `max(cut_no) + 1` |
+| `recognizer.base_distance_m` | 历史最后一刀的推进距离 |
+| `recognizer.maintenance_*` | mock 可设 `0/0`；现场必须恢复真实检修窗口 |
+| `threshold` / `min_gap_bins` / `valid_ratio_min` | 留空用模型内置值；**不要为了出刀调低** |
+
+**操作顺序**
+
+1. 复制 `configs/faces.example/40109_mock.toml` 到 `configs/faces/`；
+2. `check.bat`；
+3. 按算法逐个 bootstrap；
+4. 先启动 `serve.bat`；
+5. 再启动 `opcua_mock_server.bat --face 40109_mock --scenario replay`；
+6. 检查 `/faces`、`/status`、`/cuts/latest`、WebSocket、`/surface`、审核、训练器；
+7. 测试结束执行 `reset.bat --face 40109_mock`。
+
+**关键现象**
+
+- 422 刀按 1 秒/行回放约 7 分钟；`time_step_seconds=300` 表示每个快照前进 5 分钟。
+- 40109 实测在回放早期触发第 423 刀；没有候选刀时先查模型、`start_cut`、检修窗口、
+  `time_step_seconds`、有效支架比例，**不要调低 threshold**。
+- `serve` 在 mock 启动前会打印连接失败并自动重连，这是预期现象。
+- 只新增 1 刀时 `trainer once --mode finetune` 会提示等待 30 刀验证窗口，这是正常保护。
+- 多工作面同时在线用 `opc_mode = "all"`；只连当前面用 `serve.bat --opc-mode active`。
+
+完整操作清单见 [`docs/现场部署前Mock验收.md`](docs/现场部署前Mock验收.md)。
+
 ---
 
 ## 2. 技术思路

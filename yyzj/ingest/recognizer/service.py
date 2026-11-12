@@ -1,16 +1,9 @@
 # -*- coding: utf-8 -*-
-"""液压支架进刀识别：1分钟Excel采集、按配置判断周期（默认5分钟）判断、Excel逐刀输出。
+"""切刀识别内核：把 1 分钟压力数据转成候选逐刀事件。
 
-工作面参数（支架数、推进距离、起始刀号/距离、判断周期、检修窗口等）放在
-conversion_config.toml，换工作面只改配置和模型，不改代码。
-
-使用每个判断周期的同步压力快照进行候选活动评分，利用1分钟压力序列
-辅助估计支架压力响应传播方向。所有候选计数均需现场校核。
-
-运行：python realtime_cut_service.py --config conversion_config.toml --input pressure.xlsx
+本模块只保留识别算法本身，由 `yyzj.ingest.opcua.loop` 调用；
+配置、CLI、文件监听等运行入口在 main 项目中，不依赖任何外部目录。
 """
-import argparse
-import copy
 import json
 import os
 from pathlib import Path
@@ -21,14 +14,6 @@ from scipy.stats import spearmanr
 from .pressure_features import features
 from .spatial_features import add_features
 
-try:
-    import tomllib                    # Python 3.11+
-except ModuleNotFoundError:           # Python 3.10 需要 tomli
-    try:
-        import tomli as tomllib
-    except ModuleNotFoundError as exc:
-        raise ModuleNotFoundError('Python 3.10 读取 TOML 需要安装 tomli：pip install tomli') from exc
-
 BAD = {'异常','是','true','1','断网','未采集','网络中断','离线','缺采','通信中断'}
 COLUMNS = ['采集时间','轮次','支架编号','左前立柱压力','右前立柱压力','异常']
 
@@ -36,115 +21,6 @@ COLUMNS = ['采集时间','轮次','支架编号','左前立柱压力','右前�
 # 特征最多回看 24 个点，因此技术下限为 25。只保留 --warmup 作为调试覆盖。
 WARMUP_BINS = 36
 MIN_WARMUP_BINS = 25
-
-# 转换配置的内置默认值。现场应以 conversion_config.toml 为准；
-# 这些默认值只用于配置文件缺失时兜底，不代表其他工作面。
-DEFAULT_CONFIG = {
-    'supports': 221,
-    'advance_m_per_cut': 0.865,
-    'start_cut': 1,
-    'base_distance_m': 0.0,
-    'maintenance': {'start_hour': 8, 'end_hour': 16},
-    'initial_direction': 'unknown',
-    'anomaly_values': sorted(BAD),
-    # 模型/预处理契约：压力有效范围、缺失补齐值、判断周期必须与训练时一致；
-    # 判定阈值等留空时使用 joblib 内的值，写入则覆盖。
-    'model': {
-        'decision_minutes': 5,
-        'pressure_min': 0.0,
-        'pressure_max': 85.0,
-        'fill_value': 30.0,
-        'threshold': None,
-        'min_gap_bins': None,
-        'valid_ratio_min': None,
-    },
-    'paths': {
-        'model': 'pressure_activity_model.joblib',
-        'state': '运行状态/state.json',
-        'out': '识别输出',
-    },
-}
-
-
-def _merge_config(base, override):
-    """递归覆盖配置；只覆盖显式给出的键，未写的键保留默认值。"""
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
-            _merge_config(base[key], value)
-        else:
-            base[key] = value
-    return base
-
-
-def load_config(path=None):
-    """读取 TOML 配置。
-
-    默认读取本程序同目录的 conversion_config.toml；显式 --config 的相对路径
-    按当前工作目录解析。配置内部的 paths.* 相对路径按配置文件目录解析。
-    """
-    if path:
-        p = Path(path)
-        if not p.is_absolute():
-            p = Path.cwd() / p
-    else:
-        p = Path(__file__).resolve().parent / 'conversion_config.toml'
-    cfg = copy.deepcopy(DEFAULT_CONFIG)
-    if not p.exists():
-        if path:
-            raise FileNotFoundError(f'配置文件不存在：{p}')
-        print(f'警告：未找到 {p}，使用内置默认配置；建议复制 conversion_config.toml 后按工作面修改。')
-        return cfg, p
-    user = tomllib.loads(p.read_text(encoding='utf-8-sig'))
-    _merge_config(cfg, user)
-    # 兼容旧版顶层 decision_minutes；现在它属于模型契约，放到 [model] 段
-    if 'decision_minutes' in cfg:
-        cfg['model']['decision_minutes'] = cfg.pop('decision_minutes')
-        print('提示：decision_minutes 已迁移到 [model] 段，请更新配置文件')
-    return cfg, p
-
-
-def _config_path(value, base_dir):
-    """配置里的相对路径按配置文件目录解析；绝对路径原样返回。"""
-    p = Path(value)
-    return p if p.is_absolute() else base_dir / p
-
-
-def _validate_config(cfg):
-    n = int(cfg['supports'])
-    if n <= 0:
-        raise ValueError('supports 必须为正整数')
-    if float(cfg['advance_m_per_cut']) <= 0:
-        raise ValueError('advance_m_per_cut 必须大于 0')
-    if int(cfg['start_cut']) < 1:
-        raise ValueError('start_cut 必须 >= 1')
-    if float(cfg['base_distance_m']) < 0:
-        raise ValueError('base_distance_m 不能为负')
-    dm = int(cfg['model']['decision_minutes'])
-    if dm < 1 or 60 % dm != 0:
-        raise ValueError('decision_minutes 必须是能整除 60 的正整数（如 5、10、15）')
-    start_h = int(cfg['maintenance']['start_hour'])
-    end_h = int(cfg['maintenance']['end_hour'])
-    if not (0 <= start_h <= 24 and 0 <= end_h <= 24):
-        raise ValueError('maintenance.start_hour / end_hour 必须在 0–24')
-    if cfg['initial_direction'] not in ('unknown', 'forward', 'reverse'):
-        raise ValueError('initial_direction 只能是 unknown / forward / reverse')
-    m = cfg['model']
-    pmin, pmax = float(m['pressure_min']), float(m['pressure_max'])
-    if not (np.isfinite(pmin) and np.isfinite(pmax) and pmin < pmax):
-        raise ValueError('model.pressure_min 必须小于 model.pressure_max')
-    if not np.isfinite(float(m['fill_value'])):
-        raise ValueError('model.fill_value 必须是有限数')
-    thr = m.get('threshold')
-    if thr is not None and not 0 <= float(thr) <= 1:
-        raise ValueError('model.threshold 必须在 0–1')
-    gap = m.get('min_gap_bins')
-    if gap is not None and int(gap) < 0:
-        raise ValueError('model.min_gap_bins 不能为负')
-    vr = m.get('valid_ratio_min')
-    if vr is not None and not 0 <= float(vr) <= 1:
-        raise ValueError('model.valid_ratio_min 必须在 0–1')
-    return cfg
-
 
 def clean_value(v, pmin=0.0, pmax=85.0):
     try:
@@ -530,91 +406,3 @@ class CutService:
                             freeze_panes=(1, 3 if len(df.columns) > 30 else 0))
             os.replace(tmp_path, path)
         return len(ev)
-
-
-def read_data(path):
-    """仅接收Excel .xlsx文件，列名必须和采集接口一致。"""
-    path = Path(path)
-    if path.suffix.lower() != '.xlsx':
-        raise ValueError(f'仅支持 .xlsx 输入文件：{path}')
-    if not path.is_file():
-        raise FileNotFoundError(f'输入文件不存在：{path}')
-    return pd.read_excel(path, engine='openpyxl')
-
-
-def main():
-    ap=argparse.ArgumentParser(description='OPC/Excel 采集数据 → 标准候选逐刀表')
-    ap.add_argument('--config',default=None,
-                    help='TOML 配置文件；默认与本程序同目录的 conversion_config.toml')
-    ap.add_argument('--input',action='append',required=True,help='可重复指定多个1分钟 .xlsx Excel文件')
-    ap.add_argument('--model',default=None,help='覆盖配置 paths.model')
-    ap.add_argument('--state',default=None,help='覆盖配置 paths.state；续批次必须沿用同一路径')
-    ap.add_argument('--out',default=None,help='覆盖配置 paths.out')
-    ap.add_argument('--supports',type=int,default=None,help='覆盖配置 supports（必须与模型训练时一致）')
-    ap.add_argument('--advance',type=float,default=None,help='覆盖配置 advance_m_per_cut')
-    ap.add_argument('--start-cut',type=int,default=None,help='覆盖配置 start_cut（第一条输出刀的相对刀号）')
-    ap.add_argument('--base-distance',type=float,default=None,
-                    help='覆盖配置 base_distance_m（第一条输出刀之前的累计推进距离）')
-    ap.add_argument('--warmup',type=int,default=None,
-                    help=f'高级调试参数：预热判断周期数，默认 {WARMUP_BINS}，最低 {MIN_WARMUP_BINS}；一般不需要改')
-    ap.add_argument('--decision-minutes',type=int,default=None,
-                    help='覆盖配置 decision_minutes（默认5；必须与模型训练周期一致）')
-    ap.add_argument('--maintenance-start',type=int,default=None,help='覆盖配置 maintenance.start_hour')
-    ap.add_argument('--maintenance-end',type=int,default=None,help='覆盖配置 maintenance.end_hour')
-    ap.add_argument('--initial-direction',choices=['unknown','forward','reverse'],default=None,
-                    help='覆盖配置 initial_direction')
-    ap.add_argument('--flush',action='store_true',
-                    help='强制完成最后一条不足 supports 台的分钟记录，缺失支架留空')
-    args=ap.parse_args()
-
-    cfg, cfg_path = load_config(args.config)
-    # 命令行显式参数优先于配置文件；None 表示沿用配置文件
-    for key, value in {
-        'supports': args.supports,
-        'advance_m_per_cut': args.advance,
-        'start_cut': args.start_cut,
-        'base_distance_m': args.base_distance,
-    }.items():
-        if value is not None:
-            cfg[key] = value
-    if args.decision_minutes is not None:
-        cfg['model']['decision_minutes'] = args.decision_minutes
-    if args.maintenance_start is not None:
-        cfg['maintenance']['start_hour'] = args.maintenance_start
-    if args.maintenance_end is not None:
-        cfg['maintenance']['end_hour'] = args.maintenance_end
-    if args.initial_direction is not None:
-        cfg['initial_direction'] = args.initial_direction
-    cfg = _validate_config(cfg)
-
-    # 配置里的相对路径相对于配置文件目录；命令行路径相对于当前工作目录
-    cfg_dir = cfg_path.parent
-    model = Path(args.model) if args.model else _config_path(cfg['paths']['model'], cfg_dir)
-    state = Path(args.state) if args.state else _config_path(cfg['paths']['state'], cfg_dir)
-    out = Path(args.out) if args.out else _config_path(cfg['paths']['out'], cfg_dir)
-    direction={'unknown':0,'forward':1,'reverse':-1}[cfg['initial_direction']]
-    warmup = WARMUP_BINS if args.warmup is None else args.warmup
-
-    mcfg = cfg['model']
-    svc=CutService(
-        model, state, cfg['supports'], cfg['advance_m_per_cut'],
-        warmup, direction,
-        start_cut=cfg['start_cut'], base_distance=cfg['base_distance_m'],
-        decision_minutes=mcfg['decision_minutes'],
-        maintenance_start_hour=cfg['maintenance']['start_hour'],
-        maintenance_end_hour=cfg['maintenance']['end_hour'],
-        anomaly_values=cfg.get('anomaly_values'),
-        pressure_min=mcfg['pressure_min'], pressure_max=mcfg['pressure_max'],
-        fill_value=mcfg['fill_value'], threshold=mcfg['threshold'],
-        min_gap_bins=mcfg['min_gap_bins'], valid_ratio_min=mcfg['valid_ratio_min'],
-    )
-    for f in args.input:
-        svc.ingest(read_data(f),flush=args.flush)
-    n=svc.export(out)
-    print(f'配置 {cfg_path}')
-    print(f'已处理至 {svc.st["last_minute"]}；每{svc.decision_minutes}分钟判断次数 '
-          f'{len(svc.st["decisions"])}；候选刀数 {n}；'
-          f'起始设置：刀号从 {svc.start_cut} 开始，首刀名义距离 '
-          f'{svc.base_distance + svc.advance:.4f} m；请勿当作实际完整刀数。')
-
-if __name__=='__main__': main()

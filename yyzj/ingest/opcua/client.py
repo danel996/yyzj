@@ -1,4 +1,4 @@
-"""OPC UA 采集客户端（从 alz-opc-ua 提取，只保留主项目需要的批量读取）。"""
+"""主项目内置 OPC UA 采集客户端（只保留批量读取）。"""
 from __future__ import annotations
 
 import logging

@@ -134,7 +134,7 @@ class SourceCfg:
 
 @dataclass
 class RecognizerCfg:
-    """OPC UA 切刀识别内核参数（从 Excel 版提取）。"""
+    """OPC UA 切刀识别内核参数（历史交付模型）。"""
 
     # 识别模型路径；相对 config.toml 所在目录
     model: str = ""

@@ -3,7 +3,7 @@
 日期：2026-11-11  
 状态：待确认  
 范围：`yyzj/` 服务端、训练器、模拟器、`web/` 前端  
-不涉及：算法模型结构、预测公式、Excel 版转换程序
+不涉及：算法模型结构、预测公式、外部转换程序
 
 ## 1. 目标
 
@@ -26,7 +26,7 @@
 - 不做跨工作面的汇总统计、对比大屏；
 - 不做用户登录与工作面级权限；
 - 不把训练放进服务进程，训练仍由 trainer 独立进程完成；
-- 不为 Excel 版程序增加新功能，Excel 版只作为转换规则参考。
+- 不为外部参考程序增加新功能，外部参考实现只作为转换规则参考。
 
 ## 3. 现状
 
@@ -191,7 +191,7 @@ tag = "opcua"
 "右前立柱压力" = "right_pressure1"
 
 # =============================================================================
-# 切刀识别内核（从 Excel 版提取）
+# 内置切刀识别内核
 # 仅 source.type = "opcua" 时需要；其他数据源已有逐刀表，不需要识别。
 # =============================================================================
 [recognizer]
@@ -256,7 +256,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
   允许首行是标题行、第二行才是列名（兼容 40109 历史表），也允许只有一行列名（兼容 Excel 转换程序输出）。
   `data.load_history` 改为按列名识别表头，不再固定跳过前两行。
 - **实时数据（现场主路径）**：`source.type = "opcua"`。主项目内置 OPC UA 采集与切刀识别：
-  OPC UA → 每 60 秒快照 → Excel 版 `CutService` 识别候选刀 → 直接调用 `Service.ingest_cut` 入该面数据库
+  OPC UA → 每 60 秒快照 → 内置 `CutService` 识别候选刀 → 直接调用 `Service.ingest_cut` 入该面数据库
   → 前端 WebSocket 收到读数/预测/评分 → trainer 从同一数据库读取审核通过数据训练预测模型。
   实时链路不依赖 xlsx 文件落盘。
 - **标准 xlsx（审计/回放/兼容路径）**：`source.type = "xlsx"` 仍保留。外部转换程序按规则生成标准逐刀表时，
@@ -328,7 +328,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 
 新增 `OpcUaCutSource`（现场主路径）：
 
-- 代码从外部 `alz-opc-ua` 和 Excel 版提取到主项目，不跨路径 import；
+- 代码从外部参考实现提取到主项目，不跨路径 import；
 - 位置建议：`yyzj/ingest/opcua/`（OPC 客户端/节点映射）、`yyzj/ingest/recognizer/`（CutService/特征/模型）、`models/activity/221/`（221 台活动识别模型）；
 - 每个 OPC 面一个异步采集任务：连接/重连 OPC UA，每 `refresh_seconds` 读取 221×2 点位；
 - 把一轮数据构造成 Excel 内核要求的 DataFrame（`采集时间/轮次/支架编号/左前/右前/异常`）；
@@ -465,14 +465,14 @@ python run.py migrate-faces
 
 ### 6.10 外部代码提取与内置 OPC 采集
 
-`alz-opc-ua`、Excel 版程序和主项目目前不在同一路径。生产运行不能依赖跨目录相对 import，需要把所需代码提取进主项目：
+外部参考实现和主项目目前不在同一路径。生产运行不能依赖跨目录相对 import，需要把所需代码提取进主项目：
 
 ```text
 yyzj/ingest/opcua/
-  client.py          # 从 alz-opc-ua 提取：配置、Target、NodeId、批量读、重连
+  client.py          # 从外部参考实现提取：配置、Target、NodeId、批量读、重连
   loop.py            # 每个 OPC 面的异步采集 → 识别 → Service.ingest_cut
 yyzj/ingest/recognizer/
-  service.py         # 从 Excel 版提取的 CutService
+  service.py         # 内置 CutService
   pressure_features.py
   spatial_features.py
 models/activity/alz/pressure_activity_model.joblib
@@ -481,11 +481,11 @@ models/activity/alz/pressure_activity_model.joblib
 提取原则：
 
 - 只提取运行必需的采集、识别、特征和模型代码，不搬运 CLI、bat、Excel 输入输出批处理；
-- 保留原 `alz-opc-ua`、Excel 版作为参考实现；生产以主项目内副本为准；
+- 保留原外部参考实现；生产以主项目内副本为准；
 - `CutService` 的 `read_data()`/CLI 不参与生产链路，生产直接调用 `ingest(DataFrame)`；
 - 为识别内核增加 `take_new_events()`（或等价方法），只返回上次消费之后的新候选刀；
 - 每个 OPC 面独立配置、`state.json`、模型和可选 xlsx 审计输出；
-- 现场数据未到位前，用 `alz-opc-ua` 的 `history_*.csv` 做回放测试，不调阈值、不改判定规则；
+- 现场数据未到位前，用历史采集 CSV 做回放测试，不调阈值、不改判定规则；
 - 现场数据到位后做影子运行，核对候选刀与人工计刀，必要时重训 221 台活动识别模型。
 
 运行时序：
@@ -597,7 +597,7 @@ poll_source 按该面 source.type：
 
 ## 13. 已确认的数据与算法口径
 
-1. **数据来源**：每个工作面提供一份标准逐刀历史 `.xlsx`；现场实时数据来自 OPC UA，主项目内置 `OpcUaCutSource` 直接采集并调用从 Excel 版提取的切刀识别内核，实时更新前端、数据库和训练数据。`source.type = "sql"` 已删除；本地演示由 `sim --face` 启动 OPC UA mock 服务器，走同一条 `source.type = "opcua"` 链路。  
+1. **数据来源**：每个工作面提供一份标准逐刀历史 `.xlsx`；现场实时数据来自 OPC UA，主项目内置 `OpcUaCutSource` 直接采集并调用内置切刀识别内核，实时更新前端、数据库和训练数据。`source.type = "sql"` 已删除；本地演示由 `sim --face` 启动 OPC UA mock 服务器，走同一条 `source.type = "opcua"` 链路。  
    `.xlsx` 源仅用于回放、人工核对和过渡；仓库里的 `datas/40201...` 原始 10 分钟采样文件用于反推转换规则，不属于主项目运行时输入。
 
 2. **算法启用**：工作面级 `algorithms` 覆盖全局 `[algorithm]`。新工作面默认 `RF_LSTM`、`LightGBM`、`PB_HGB`；`PINN` 只有提供该面匹配的预训练包时才启用。缺少 PINN 包时 bootstrap 跳过该算法，其他算法继续，不阻塞该面上线。

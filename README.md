@@ -396,7 +396,7 @@ sim.bat --face alz_mock
 serve.bat
 ```
 
-`sim` 启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用从 Excel 版提取的切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
+`sim` 启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用内置切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
 
 **前端**：顶栏增加工作面选择器；所有 API 自动带 `face` 参数，WebSocket 使用 `/ws/realtime?face=<id>`；切换工作面会清空当前缓存并重连。
 

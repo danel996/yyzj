@@ -1,6 +1,7 @@
 """OPC UA mock 服务器：本地演示/测试，替代旧的 SQL 仿真库。
 
 python run.py sim --face alz_mock
+python run.py sim --face 40109_mock --scenario replay
 """
 from __future__ import annotations
 
@@ -55,6 +56,39 @@ class MockGenerator:
         return {"cut_no": self.cut_no, "distance_m": self.distance,
                 "cut_time": self.time.strftime("%Y-%m-%d %H:%M:%S"),
                 "values": values.tolist()}
+
+
+class HistoryReplay:
+    """把工作面标准逐刀表按顺序写到 OPC UA 点位，用于回放验证。
+
+    逐刀表只有每刀的压力快照，没有1分钟时序；回放时每个快照占用一个
+    `time_step_seconds` 判断周期，用于验证“OPC → 识别 → 入库/推送”链路，
+    不代表现场真实时间间隔。
+    """
+
+    def __init__(self, cfg: Config):
+        tb = core_data.load_history(cfg)
+        self.total = len(tb)
+        if not self.total:
+            raise ValueError(f"工作面 {cfg.face.id} 的历史表为空，无法回放")
+        if tb.values.shape[1] != int(cfg.face.n_supports):
+            raise ValueError(
+                f"历史表支架列数 {tb.values.shape[1]} 与 n_supports={cfg.face.n_supports} 不一致，无法回放")
+        self.cut_no = [int(x) for x in tb.cut_no]
+        self.distance = [float(x) for x in tb.distance_m]
+        self.times = list(tb.cut_time)
+        self.values = tb.values
+        self.index = 0
+
+    def next(self) -> dict | None:
+        if self.index >= self.total:
+            return None
+        i = self.index
+        self.index += 1
+        row = self.values[i]
+        values = [None if not np.isfinite(v) else float(v) for v in row]
+        return {"cut_no": self.cut_no[i], "distance_m": self.distance[i],
+                "cut_time": self.times[i], "values": values}
 
 
 def _start_point(cfg: Config) -> dict | None:
@@ -112,19 +146,26 @@ async def serve(cfg: Config, interval: float, count: int, port: int | None,
                                           ua.Variant("0", ua.VariantType.String))
             variables[index][point] = node
 
-    gen = MockGenerator(n, cfg.face.step_m, seed=seed, start=_start_point(cfg))
-    if scenario == "faulty":
-        # 简化：faulty 场景只提高异常概率，在 step_cut 后额外注入
-        pass
+    replay = HistoryReplay(cfg) if scenario == "replay" else None
+    gen = None if replay else MockGenerator(n, cfg.face.step_m, seed=seed,
+                                             start=_start_point(cfg))
 
     await server.start()
+    mode = f"replay={replay.total} rows" if replay else f"scenario={scenario}"
     print(f"[mock] face={cfg.face.id} endpoint={endpoint} ns={ns} "
-          f"supports={source.index_start}..{source.index_end} interval={interval}s", flush=True)
+          f"supports={source.index_start}..{source.index_end} interval={interval}s {mode}",
+          flush=True)
     cycle = 0
     try:
         while not count or cycle < count:
             cycle += 1
-            cut = gen.step_cut()
+            if replay is not None:
+                cut = replay.next()
+                if cut is None:
+                    print(f"[mock] 历史回放完成：{replay.total} 刀", flush=True)
+                    break
+            else:
+                cut = gen.step_cut()
             values = cut["values"]
             if scenario == "faulty" and cycle % 7 == 0:
                 values[0] = -1.0
@@ -147,7 +188,8 @@ def main(argv=None) -> int:
     ap.add_argument("--interval", type=float, default=None, help="每轮秒数；默认取 source.refresh_seconds")
     ap.add_argument("--count", type=int, default=0, help="生成 N 轮后退出；0=一直运行")
     ap.add_argument("--port", type=int, default=None, help="本地监听端口；默认从 source.url 提取")
-    ap.add_argument("--scenario", choices=["normal", "faulty"], default="normal")
+    ap.add_argument("--scenario", choices=["normal", "faulty", "replay"], default="normal",
+                    help="normal=合成压力；faulty=注入异常；replay=回放 history_xlsx 逐刀快照")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args(argv)
 

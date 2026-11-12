@@ -398,6 +398,27 @@ serve.bat
 
 `sim` 启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用内置切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
 
+`sim` 支持三种场景：
+
+| `--scenario` | 数据 | 用途 |
+| --- | --- | --- |
+| `normal` | 合成压力随机游走 | 演示连接、前端刷新；不保证触发候选刀 |
+| `faulty` | 合成压力 + 周期异常值 | 演示质检/异常处理 |
+| `replay` | 回放 profile 的 `history_xlsx` 逐刀快照 | 用真实历史压力验证“OPC → 识别 → 入库/推送”链路 |
+
+`replay` 示例（40109，172 台）：
+
+```bat
+copy configs\faces.example\40109_mock.toml configs\faces\40109_mock.toml
+bootstrap.bat --face 40109_mock
+sim.bat --face 40109_mock --scenario replay
+serve.bat
+```
+
+> `replay` 把逐刀表每个快照当作一个判断周期，时间是压缩的，只用于链路验收，
+> 不能用于评估真实进刀时刻或模型精度。40109 示例复用 221 台切刀模型，现场
+> 必须换成 172 台专用模型。
+
 **前端**：顶栏增加工作面选择器；所有 API 自动带 `face` 参数，WebSocket 使用 `/ws/realtime?face=<id>`；切换工作面会清空当前缓存并重连。
 
 **训练器**：

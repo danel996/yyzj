@@ -11,6 +11,40 @@ def _free_port() -> int:
     return port
 
 
+def test_history_replay_reads_standard_wide_table(tmp_path):
+    import pandas as pd
+
+    from yyzj.config import load_config
+    from yyzj.ingest.mock_opcua import HistoryReplay
+
+    history = tmp_path / "history.xlsx"
+    pd.DataFrame([
+        ["相对刀数", "推进距离/m", "进刀时间", "1#", "2#"],
+        [1, 0.865, "2025-11-07 02:00:00", 30.0, 31.0],
+        [2, 1.73, "2025-11-07 03:00:00", 32.0, None],
+    ]).to_excel(history, header=False, index=False)
+    profile = tmp_path / "r.toml"
+    profile.write_text(f'''
+id = "r"
+n_supports = 2
+step_m = 0.865
+history_xlsx = "{history.as_posix()}"
+[source]
+type = "xlsx"
+path = "{history.as_posix()}"
+''', encoding="utf-8")
+    cfg = load_config(faces_dir=tmp_path).for_face("r")
+    replay = HistoryReplay(cfg)
+    assert replay.total == 2
+    first = replay.next()
+    assert first["cut_no"] == 1
+    assert first["values"] == [30.0, 31.0]
+    second = replay.next()
+    assert second["cut_no"] == 2
+    assert second["values"] == [32.0, None]
+    assert replay.next() is None
+
+
 def test_mock_server_exposes_string_node_ids(tmp_path):
     asyncio.run(_run(tmp_path))
 

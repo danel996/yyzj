@@ -5,6 +5,7 @@
    ```bat
    copy configs\faces.example\alz.toml configs\faces\alz.toml
    copy configs\faces.example\alz_mock.toml configs\faces\alz_mock.toml
+   copy configs\faces.example\40109_mock.toml configs\faces\40109_mock.toml
    ```
 
 2. 修改现场参数：`id`、`name`、`n_supports`、`step_m`、`history_xlsx`、`[source]`、`[recognizer]`。
@@ -26,4 +27,17 @@
 
    注意：`alz_mock` 与 `alz` 使用不同 id，数据互不影响。
 
-6. 现场数据未到位前，切刀识别模型只能做回放/合成验证；不要为了“有输出”而调低阈值或改判定规则。
+6. 用真实历史表回放（40109 172 台示例）：
+
+   ```bat
+   bootstrap.bat --face 40109_mock
+   sim.bat --face 40109_mock --scenario replay
+   serve.bat
+   ```
+
+   `replay` 把 `history_xlsx` 的每一刀快照按 `time_step_seconds` 推进，
+   用于验证 OPC → 识别 → 入库/推送链路；时间被压缩，不能用于评估真实
+   进刀时刻或模型精度。
+
+7. 现场数据未到位前，切刀识别模型只能做回放/合成验证；不要为了“有输出”而调低阈值或改判定规则。
+   40109 示例当前复用 ALZ 221 台切刀模型，现场必须换成 172 台专用模型。

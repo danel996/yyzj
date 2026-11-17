@@ -28,6 +28,8 @@ packages/
 
 # PINN 运行输出（预测结果，可重新生成）
 PINN/outputs/
+# PINN 预处理缓存（键含数据文件 stat，可重新生成）
+PINN/artifacts/cache/preproc_*.npz
 
 # ===== 工具 / 系统 =====
 # Reasonix 会话元数据
@@ -44,3 +46,6 @@ PB_HGB/models/*.joblib
 
 # PB_HGB 演示/导出的中间输出
 PB_HGB/*.csv
+
+# 中心配置库（运行时生成）
+config/

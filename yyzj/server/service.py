@@ -15,8 +15,9 @@ import numpy as np
 
 from yyzj.config import Config
 from yyzj.core import bundle as core_bundle, data
-from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
-                                 load_predictor, title)
+from yyzj.core.algorithm_spec import validity_report
+from yyzj.core.algorithms import (ALGORITHMS, enabled_algorithms, load_predictor,
+                                  primary_algorithm, title)
 from yyzj.core.evaluate import metrics
 from yyzj.core.quality import BLOCKING, check_cut
 from yyzj.storage.db import Db, now, to_json_values
@@ -79,7 +80,12 @@ class Service:
         self.model_meta: dict | None = None
         self.model_lock = threading.Lock()
         self.ingest_lock = threading.Lock()
-        self.alerts: deque = deque(maxlen=50)
+        # 告警重启后仍可在快照里看到：只恢复已持久化的 level>=1 记录。
+        try:
+            recent_alerts = db.recent_alerts(50)
+        except Exception:
+            recent_alerts = []
+        self.alerts: deque = deque(recent_alerts, maxlen=50)
         self.latest_prediction: dict | None = None
         self.last_event_id = db.last_event_id()
         self._backlog_on = False      # 积压告警只在越过阈值时发一次，避免每刀重复
@@ -98,6 +104,10 @@ class Service:
     # ---------- 设置 ----------
     def settings(self) -> dict:
         return load_settings(self.cfg, self.db)
+
+    def primary_alg(self) -> str:
+        """当前顶层预测/告警/评分使用的主算法。"""
+        return primary_algorithm(self.cfg)
 
     def put_settings(self, values: dict) -> dict:
         """写入运行设置并返回合并后的完整设置；review_mode 只接受 hybrid / manual。"""
@@ -120,7 +130,7 @@ class Service:
             rec = self.models.get(alg)
             active = self.db.active_version(self.face, alg)
             if active is None:
-                self.unavailable[alg] = "无可用模型，需先执行 trainer bootstrap（PINN 会导入预训练版本）"
+                self.unavailable[alg] = "无可用模型，需先执行 trainer bootstrap"
                 self.failed.pop(alg, None)
                 continue
             if rec is not None and rec["version"] == active["version"] and not force:
@@ -139,7 +149,18 @@ class Service:
                 self.unavailable[alg] = reason
                 self._pending_msgs.append(("alert", self._push_alert(
                     1, "model", f"【模型文件缺失】{title(alg)} {active['version']}，该算法已禁用；"
-                                f"请重新执行 trainer bootstrap --algorithm {alg}")))
+                                f"请重新执行 trainer bootstrap --algorithm {alg}", persist=True)))
+                continue
+            ok, reason = core_bundle.validate(self.cfg.models_dir, active["version"], self.cfg, alg)
+            if not ok:
+                changed = True
+                if self.failed.get(alg) != (active["version"], reason):
+                    log.warning("%s 的 active 版本 %s 校验失败（%s）", title(alg), active["version"], reason)
+                self.failed[alg] = (active["version"], reason)
+                self.unavailable[alg] = reason
+                self._pending_msgs.append(("alert", self._push_alert(
+                    1, "model", f"【模型校验失败】{title(alg)} {active['version']}：{reason}，该算法已禁用",
+                    persist=True)))
                 continue
             # 同一版本的加载失败只重试一次，不每 2 秒重读权重、不重复告警
             failed = self.failed.get(alg)
@@ -157,7 +178,8 @@ class Service:
                 log.warning("加载算法 %s %s 失败（%.0f ms）：%s", title(alg), active["version"],
                             _elapsed_ms(t0), e)
                 self._pending_msgs.append(("alert", self._push_alert(
-                    1, "model", f"【模型加载失败】{title(alg)} {active['version']}：{e}，该算法已禁用")))
+                    1, "model", f"【模型加载失败】{title(alg)} {active['version']}：{e}，该算法已禁用",
+                    persist=True)))
                 continue
             log.info("加载算法 %s %s 完成，用时 %.0f ms", title(alg), active["version"], _elapsed_ms(t0))
             new[alg] = {"predictor": predictor, "meta": {**meta, "status": active["status"]},
@@ -171,7 +193,7 @@ class Service:
             return False
         with self.model_lock:
             self.models = new
-            main = new.get(DEFAULT_MAIN) or next(iter(new.values()), None)
+            main = new.get(self.primary_alg()) or next(iter(new.values()), None)
             self.model = main["predictor"] if main else None
             self.model_meta = main["meta"] if main else None
         loaded = "，".join(f"{a} {r['version']}" for a, r in new.items()) or "无"
@@ -202,15 +224,9 @@ class Service:
     def model_info(self, algorithm: str | None = None) -> dict | None:
         """主算法（或指定算法）的版本信息；保留原字段名，前端顶栏与训练器都在用。"""
         if algorithm is None:
-            if self.model_meta is None:
-                return None
-            algorithm = self._alg_of({"meta": self.model_meta})
+            algorithm = self.primary_alg()
         rec = self.models.get(algorithm)
         return self._info(algorithm, rec) if rec else None
-
-    @staticmethod
-    def _alg_of(rec: dict) -> str:
-        return (rec["meta"] or {}).get("algorithm") or DEFAULT_MAIN
 
     def algorithms_info(self) -> dict:
         """启用集合的算法状态；未加载的也列出，方便大屏提示“缺版本/缺数据”。"""
@@ -218,23 +234,26 @@ class Service:
         for alg in enabled_algorithms(self.cfg):
             rec = self.models.get(alg)
             if rec is None:
-                entry = {"algorithm": alg, "title": title(alg), "version": None, "enabled": False,
+                entry = {"algorithm": alg, "title": title(alg), "version": None,
+                         "enabled": True, "loaded": False,
                          "metrics": None, "age_hours": None, "behind_cuts": None,
                          "reason": self.unavailable.get(alg)}
             else:
-                entry = {**self._info(alg, rec), "reason": None}
+                entry = {**self._info(alg, rec), "loaded": True, "reason": None}
             out[alg] = entry
         return out
 
-    def _require_model(self, algorithm: str = DEFAULT_MAIN):
+    def _require_model(self, algorithm: str | None = None):
+        algorithm = algorithm or self.primary_alg()
         rec = self.models.get(algorithm)
         if rec is None:
             raise RuntimeError(f"{title(algorithm)} 未加载（缺少可用版本）")
         return rec["predictor"], rec["version"]
 
     # ---------- 预测 ----------
-    def predict_from_db(self, algorithm: str = DEFAULT_MAIN, horizon: int = 1):
+    def predict_from_db(self, algorithm: str | None = None, horizon: int = 1):
         """按算法预测下一刀；返回 (y[1,S], 最后一刀, 版本, lo|None, hi|None)。"""
+        algorithm = algorithm or self.primary_alg()
         predictor, ver = self._require_model(algorithm)
         cuts = self.db.recent_cuts(self.face, 1)
         if not cuts:
@@ -252,9 +271,10 @@ class Service:
             raise RuntimeError(f"{title(algorithm)} 返回 {y.shape[1]} 个支架，与配置不一致")
         return y, cuts[0], ver, lo, hi
 
-    def predict_from_history(self, history: list[dict], algorithm: str = DEFAULT_MAIN,
+    def predict_from_history(self, history: list[dict], algorithm: str | None = None,
                              horizon: int = 1) -> tuple[np.ndarray, str]:
         """history 入参推理；只有实现了 predict_history 的算法可用（当前 RF_LSTM、PB_HGB）。"""
+        algorithm = algorithm or self.primary_alg()
         predictor, ver = self._require_model(algorithm)
         if not hasattr(predictor, "predict_history"):
             raise ValueError(f"{title(algorithm)} 不支持 history 入参，请使用库中历史数据")
@@ -270,7 +290,7 @@ class Service:
     def refresh_prediction(self) -> list:
         """对每个已加载算法各预测一次下一刀，缓存并返回推送消息。
 
-        顶层 model_version / values 取 DEFAULT_MAIN 那一条（不是 series[0]，避免遍历顺序变化时静默改口径）。
+        顶层 model_version / values 取主算法那一条（不是 series[0]，避免遍历顺序变化时静默改口径）。
         某个算法预测失败时只把该曲线置空，不阻塞其他算法。
         """
         t_all = time.perf_counter()
@@ -314,7 +334,7 @@ class Service:
                 "hi": None if hi is None else to_json_values(hi),
             })
         # 顶层只认主算法：主算法没产出时留空，绝不拿 series[0] 顶替
-        primary = next((s for s in series if s["algorithm"] == DEFAULT_MAIN), None)
+        primary = next((s for s in series if s["algorithm"] == self.primary_alg()), None)
         self.latest_prediction = {
             "model_version": primary["version"] if primary else None,
             "base_cut": last["cut_no"], "target_cut": target,
@@ -358,16 +378,19 @@ class Service:
         s = "、".join(f"#{i} {v:.1f}" for i, v in top)
         return s + (" 等" if len(items) > k else "")
 
-    def _push_alert(self, level, source, msg) -> dict:
+    def _push_alert(self, level, source, msg, persist: bool = False) -> dict:
         a = {"time": now()[11:], "level": level, "source": source, "msg": msg}
         self.alerts.appendleft(a)
+        if persist and int(level) >= 1:
+            # 只持久化需要跨重启保留的告警；level 0 的提示继续只放内存。
+            # 不推进 last_event_id：让 poll_events 自己读到并跳过这条 alert，
+            # 避免把期间训练器写入的、id 更小的事件一起跳过。
+            self.db.add_event("alert", a)
         return a
 
     def _alert(self, level, source, msg) -> list:
-        a = self._push_alert(level, source, msg)
-        # 写入 events 供其他进程/事后核对；poll_events 会跳过自己写的 alert，避免重复推送。
-        # 水位线只推进到自己写入的这条，不跳过期间训练器写入的事件。
-        self.last_event_id = max(self.last_event_id, self.db.add_event("alert", a))
+        a = self._push_alert(level, source, msg, persist=int(level) >= 1)
+        # level>=1 已写入 events；poll_events 会跳过自己写的 alert，避免重复推送。
         return [("alert", a)]
 
     # ---------- 接入 ----------
@@ -385,11 +408,18 @@ class Service:
         qc = check_cut(cut["values"], prev, cut, self.cfg)
         status, review_reason = self._status_for(qc, s["review_mode"], cut_no)
         qc["review_reason"] = review_reason
+        # 只读口径：同一刀在不同算法里的有效/无效支架不同，写进 qc 便于审计。
+        qc["algorithm_validity"] = {
+            alg: validity_report(cut["values"], alg) for alg in enabled_algorithms(self.cfg)
+        }
+        log.debug("第 %s 刀分算法有效支架：%s", cut_no, "；".join(
+            f"{alg} {v['valid']}/{v['total']}" for alg, v in qc["algorithm_validity"].items()))
         excluded = qc["excluded"] if status != "rejected" else []
         qc_ms = _elapsed_ms(t0)
         t0 = time.perf_counter()
         inserted = self.db.insert_cut(self.face, cut_no, cut["distance_m"], cut["cut_time"], cut["values"],
-                                      source_tag, status, qc, excluded)
+                                      source_tag, status, qc, excluded,
+                                      time_source=cut.get("time_source"))
         insert_ms = _elapsed_ms(t0)
         if not inserted:
             log.info("第 %s 刀已存在，忽略重复接入（来源 %s，判定 %.0f ms）", cut_no, source_tag, qc_ms)
@@ -414,7 +444,8 @@ class Service:
                 self.db.score_prediction(self.face, cut["cut_no"], m["mae"], base["mae"], algorithm=alg)
                 scored[alg] = {"mae": m["mae"], "baseline_mae": base["mae"],
                                "model_version": pred["model_version"], "values": p}
-            main_alg = DEFAULT_MAIN if DEFAULT_MAIN in scored else (next(iter(scored)) if scored else None)
+            main_alg = self.primary_alg() if self.primary_alg() in scored else (
+                next(iter(scored)) if scored else None)
             if main_alg:
                 main = scored[main_alg]
                 live = self.db.live_mae(self.face, algorithm=main_alg)
@@ -599,14 +630,14 @@ class Service:
         return msgs
 
     # ---------- 状态 ----------
-    def surface_forecast(self, algorithm: str = "RF_LSTM",
+    def surface_forecast(self, algorithm: str | None = None,
                          horizons: tuple[int, ...] = tuple(range(1, 31))) -> dict:
         """工作面压力分布的未来预测；按 algorithm 选择 RF_LSTM / LightGBM / PINN。
 
         默认返回未来 1–30 刀的连续递推，包含 10/20/30 刀：预测曲面必须从当前
         推进位置紧接实测末端，只给 10/20/30 三条会留下 9 刀的空档。
         """
-        algorithm = algorithm or DEFAULT_MAIN
+        algorithm = algorithm or self.primary_alg()
         latest = self.db.recent_cuts(self.face, 1)
         if not latest:
             return {"algorithm": algorithm, "items": [], "reason": "暂无数据"}

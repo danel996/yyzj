@@ -11,8 +11,16 @@ from yyzj.config import Config
 from yyzj.core import bundle, data, evaluate
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.algorithm_spec import spec_of
+from yyzj.core.cancel import Cancelled
 from yyzj.core.quality import check_cut
+from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
+                                           RECOGNIZER_WARMUP_BINS)
 from yyzj.storage.db import APPROVED, Db, now
+
+
+def _check_cancel(cancel=None):
+    if cancel is not None and cancel():
+        raise Cancelled("任务已请求取消")
 
 
 REVIEW_MODES = ("hybrid", "manual")
@@ -101,7 +109,23 @@ def _save(cfg, db, algorithm, model, version, status, mode, cuts, metrics, note,
     includes_sim = any(c["source"] in SYNTHETIC_SOURCES for c in cuts)
     from_cut, to_cut = span or (cuts[0]["cut_no"], cuts[-1]["cut_no"])
     info = {"mode": mode, "train_from_cut": from_cut, "train_to_cut": to_cut,
-            "includes_sim": includes_sim, "metrics": metrics, "created_at": now()}
+            "includes_sim": includes_sim, "metrics": metrics, "created_at": now(),
+            "face_id": cfg.face.id, "n_supports": int(cfg.face.n_supports),
+            "support_spacing_m": (float(cfg.face.support_spacing_m)
+                                  if cfg.face.support_spacing_m is not None else None),
+            "advance_step_m": float(cfg.face.step_m),
+            "feature_version": bundle.FEATURE_VERSION}
+    # 记录切刀生成口径：旧模型没有这些键时加载仍兼容，新模型必须与当前面一致。
+    recognizer = getattr(cfg, "recognizer", None)
+    if recognizer is not None:
+        info.update({
+            "decision_minutes": int(getattr(recognizer, "decision_minutes", 5)),
+            "pressure_min": float(getattr(recognizer, "pressure_min", 0.0)),
+            "pressure_max": float(getattr(recognizer, "pressure_max", 85.0)),
+            "fill_value": float(getattr(recognizer, "fill_value", 30.0)),
+            "warmup_bins": int(RECOGNIZER_WARMUP_BINS),
+            "bins_window": int(RECOGNIZER_BINS_WINDOW),
+        })
     _plugin(algorithm).save(model, cfg.models_dir, version, info, files)
     for f in files.values():
         try:
@@ -112,8 +136,13 @@ def _save(cfg, db, algorithm, model, version, status, mode, cuts, metrics, note,
                    metrics, note, algorithm=algorithm)
 
 
-def _promote_state(cfg, db, algorithm) -> dict:
-    state = load_settings(cfg, db).get("promote_state") or {}
+def _promote_key(algorithm: str) -> str:
+    return f"promote_state:{algorithm}"
+
+
+def _legacy_promote_state(db: Db, algorithm: str) -> dict:
+    """读取旧版单个 promote_state 字典；并发训练后不再写回这个 key。"""
+    state = db.get_settings({"promote_state": {}}).get("promote_state") or {}
     if "version" in state:          # 旧格式（只有 RF_LSTM）
         state = {"RF_LSTM": state}
     elif "rf_lstm" in state:        # 旧算法标识，归一化到 RF_LSTM
@@ -121,46 +150,119 @@ def _promote_state(cfg, db, algorithm) -> dict:
     return state.get(algorithm) or {}
 
 
+def _promote_state(cfg, db, algorithm) -> dict:
+    key = _promote_key(algorithm)
+    raw = db.get_settings({key: None}).get(key)
+    if raw is not None:
+        return raw or {}
+    return _legacy_promote_state(db, algorithm)
+
+
 def _put_promote_state(cfg, db, algorithm, value: dict | None):
-    state = load_settings(cfg, db).get("promote_state") or {}
-    if "version" in state:
-        state = {"RF_LSTM": state}
-    elif "rf_lstm" in state:
-        state = {("RF_LSTM" if k == "rf_lstm" else k): v for k, v in state.items()}
-    if value is None:
-        state.pop(algorithm, None)
-    else:
-        state[algorithm] = value
-    db.put_settings({"promote_state": state})
+    # 每个算法独立 key，避免四个训练进程同时读改写同一个 JSON 时丢更新。
+    # 用空字典表示“已清零”，不要删除 key，否则会回退到旧版 promote_state。
+    key = _promote_key(algorithm)
+    db.put_settings({key: value or {}})
 
 
-def _import_history(cfg: Config, db: Db, log=print) -> None:
-    tb = data.load_history(cfg)
-    inserted, prev = 0, []
-    for i in range(len(tb)):
-        cut = {"cut_no": int(tb.cut_no[i]), "distance_m": float(tb.distance_m[i]), "cut_time": tb.cut_time[i],
-               "values": [None if not np.isfinite(x) else float(x) for x in tb.values[i]]}
-        qc = check_cut(cut["values"], prev[-5:], cut, cfg)
-        inserted += db.insert_cut(cfg.face.id, cut["cut_no"], cut["distance_m"], cut["cut_time"], cut["values"],
-                                  "real", "auto_approved", qc)
+def _import_history(cfg: Config, db: Db, log=print, *, trust_history: bool = False,
+                    reimport: bool = False, cancel=None) -> dict:
+    """读取并导入历史表；返回 HistoryInfo 字典。
+
+    - 默认按 check_cut() 结果写 auto_approved / pending；
+    - trust_history=True 时全部 auto_approved；
+    - reimport=True 时按刀号覆盖旧记录。
+    """
+    table, info = data.load_history_file(
+        cfg.path(cfg.face.history_xlsx),
+        n_supports=int(cfg.face.n_supports),
+        support_spacing_m=cfg.face.support_spacing_m,
+    )
+    errors = [i for i in info.issues if i.get("level") == "error"]
+    if errors:
+        raise ValueError("历史数据体检未通过：" + "；".join(i["message"] for i in errors))
+    if (info.support_spacing_m is not None and cfg.face.support_spacing_m is not None
+            and abs(float(info.support_spacing_m) - float(cfg.face.support_spacing_m))
+            > max(0.02, float(cfg.face.support_spacing_m) * 0.02)):
+        raise ValueError(f"历史支架间距 {info.support_spacing_m:g} 与工作面 "
+                         f"{float(cfg.face.support_spacing_m):g} 不一致")
+    if (info.step_m is not None
+            and abs(float(info.step_m) - float(cfg.face.step_m))
+            > max(0.05, float(cfg.face.step_m) * 0.05)):
+        raise ValueError(f"历史推进步距 {info.step_m:g} 与工作面 {float(cfg.face.step_m):g} 不一致")
+
+    inserted, approved = 0, 0
+    prev = []
+    for i in range(len(table)):
+        if i % 50 == 0:
+            _check_cancel(cancel)
+        values = [None if not np.isfinite(x) else float(x) for x in table.values[i]]
+        distance = float(table.distance_m[i]) if np.isfinite(table.distance_m[i]) else None
+        cut = {"cut_no": int(table.cut_no[i]), "distance_m": distance,
+               "cut_time": table.cut_time[i], "values": values}
+        qc = check_cut(values, prev[-5:], cut, cfg)
+        status = "auto_approved" if (trust_history or qc["ok"]) else "pending"
+        if status in APPROVED:
+            approved += 1
+        if reimport:
+            existing = db.get_cut(cfg.face.id, cut["cut_no"])
+            if existing is not None and existing.get("reviewer"):
+                # 已人工审核的刀默认不覆盖，避免重导入破坏审核结论
+                log(f"跳过已人工审核的第 {cut['cut_no']} 刀（重导入不覆盖）")
+                prev.append(cut)
+                continue
+            db.upsert_cut(cfg.face.id, cut["cut_no"], distance, cut["cut_time"], values,
+                          "real", status, qc, qc.get("excluded"))
+        else:
+            inserted += db.insert_cut(cfg.face.id, cut["cut_no"], distance, cut["cut_time"], values,
+                                      "real", status, qc, qc.get("excluded"))
         prev.append(cut)
-    log(f"导入历史 {len(tb)} 刀（新增 {inserted}）")
+    meta = info.as_dict()
+    meta["approved_cut_count"] = approved
+    store = getattr(cfg, "store", None)
+    if store is not None:
+        store.set_history_meta(cfg.face.id, meta)
+    log(f"导入历史 {len(table)} 刀（新增 {inserted}，通过 {approved}）")
+    return meta
 
 
-def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: str = DEFAULT_MAIN) -> str | None:
-    """导入历史数据并训练/导入初始版本。PINN 直接导入交付包预训练权重。"""
+def prepare_history(cfg: Config, db: Db, log=print, *, trust_history: bool = False,
+                    reimport: bool = False, cancel=None) -> dict | None:
+    """导入历史数据；已有数据时跳过。
+
+    bootstrap 任务在父进程里只调用一次，随后四个算法 worker 只训练、不再导入；
+    避免并发重复插入和多个进程同时读大 xlsx。
+    """
+    _check_cancel(cancel)
+    face = cfg.face.id
+    if db.max_cut(face) == 0 or reimport:
+        return _import_history(cfg, db, log, trust_history=trust_history,
+                               reimport=reimport, cancel=cancel)
+    log(f"本地库已有 {db.max_cut(face)} 刀，跳过历史导入")
+    return None
+
+
+def train_initial(cfg: Config, db: Db, algorithm: str = DEFAULT_MAIN, *,
+                  force: bool = False, progress=None, cancel=None,
+                  log=print) -> str | None:
+    """在历史数据已导入的前提下训练一个算法的初始版本。
+
+    这个函数不导入历史，可以在独立 worker 子进程中调用；bootstrap 和并行
+    调度共用它。PINN 默认按面训练，只有显式迁移时才导入旧包。
+    """
+    _check_cancel(cancel)
     face = cfg.face.id
     if db.active_version(face, algorithm) and not force:
         log(f"{title(algorithm)} 已存在 active 模型，跳过（--force 可重新训练）")
         return None
-    if db.max_cut(face) == 0:
-        _import_history(cfg, db, log)
-    else:
-        log(f"本地库已有 {db.max_cut(face)} 刀，跳过历史导入")
+    if algorithm == "PINN":
+        approved = int(db.count_status(face, APPROVED))
+        if approved < int(cfg.pinn.min_cuts):
+            raise RuntimeError(f"PINN 至少需要 {cfg.pinn.min_cuts} 刀审核通过数据，当前 {approved}")
 
     cuts = _algo_cuts(algorithm, db.all_cuts(face))
     plugin = _plugin(algorithm)
-    if hasattr(plugin, "bootstrap_import"):
+    if hasattr(plugin, "bootstrap_import") and getattr(cfg.pinn, "migrate_pretrained", False):
         version = db.next_version()
         bundle, info = plugin.bootstrap_import(cfg, db, cfg.models_dir, version, log=log)
         metrics = info.get("metrics") or {}
@@ -173,15 +275,22 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
         return version
 
     ctx = _ctx(cfg, db, algorithm, cuts)
+    if progress is not None:
+        ctx["progress"] = progress
+    if cancel is not None:
+        ctx["cancel"] = cancel
     T = ctx["n"]
     split = int(T * (1 - cfg.train.bootstrap_holdout_ratio))
     log(f"离线评估：前 {split} 刀训练，后 {T - split} 刀测试")
     model = _train(cfg, algorithm, ctx, split, "full", None, log)
+    _check_cancel(cancel)
     m, b, cdf = _score(algorithm, model, ctx, split, cfg)
+    _check_cancel(cancel)
     log(f"测试集 MAE {m['mae']:.3f}（沿用上一刀基线 {b['mae']:.3f}），RMSE {m['rmse']:.3f}，"
         f"相对误差<10% {m['p10']:.1f}%")
     log("用全部历史数据补训")
     model = _refit(cfg, algorithm, model, ctx, log)
+    _check_cancel(cancel)
     version = db.next_version()
     metrics = {"holdout_mae": m["mae"], "holdout_rmse": m["rmse"], "holdout_p10": m["p10"],
                "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": T - split}
@@ -193,8 +302,22 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
     return version
 
 
+def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: str = DEFAULT_MAIN,
+              *, trust_history: bool = False, reimport: bool = False, progress=None,
+              cancel=None) -> str | None:
+    """导入历史数据并训练/导入初始版本（单算法兼容入口）。
+
+    UI 的并行 bootstrap 会先调用 prepare_history，再对每个算法调用
+    train_initial；本函数保留给 CLI 和旧的单算法调用。
+    """
+    prepare_history(cfg, db, log, trust_history=trust_history,
+                    reimport=reimport, cancel=cancel)
+    return train_initial(cfg, db, algorithm, force=force, progress=progress,
+                         cancel=cancel, log=log)
+
+
 def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: str = DEFAULT_MAIN,
-               log=print) -> dict:
+               log=print, cancel=None) -> dict:
     """训练一个挑战者并与同一算法的当前版本比较。mode: finetune | full。
 
     验证窗口固定为最近 holdout_cuts 刀，训练只用其之前的数据；窗口内必须全部是当前版本
@@ -216,6 +339,8 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
         cuts = cuts[-tc.train_window_cuts:]
     cuts = _algo_cuts(algorithm, cuts)
     ctx = _ctx(cfg, db, algorithm, cuts)
+    if cancel is not None:
+        ctx["cancel"] = cancel
     T = ctx["n"]
     H = tc.holdout_cuts
     if T - H < 50:
@@ -234,7 +359,9 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     if mode == "finetune":
         base = _load_model(cfg, algorithm, active["version"])
     ch = _train(cfg, algorithm, ctx, first, mode, base, log)
+    _check_cancel(cancel)
     mc, mb, cdf = _score(algorithm, ch, ctx, first, cfg)
+    _check_cancel(cancel)
     ma, _, _ = _score(algorithm, champ, ctx, first, cfg)
     vs_champion = mc["mae"] <= ma["mae"] * (1 + tc.promote_tolerance)
     vs_baseline = mc["mae"] <= mb["mae"] * (1 - tc.baseline_margin)
@@ -259,6 +386,7 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
         return {"version": version, "status": "rejected", "metrics": metrics, "algorithm": algorithm}
 
     ch = _refit(cfg, algorithm, ch, ctx, log)
+    _check_cancel(cancel)
     _save(cfg, db, algorithm, ch, version, "candidate", mode, used_cuts, metrics, None, cdf)
 
     # 连续通过计数：每轮都是新版本号，所以按“同一冠军 + 同一训练方式”计数——
@@ -287,7 +415,7 @@ def prune_versions(cfg: Config, db: Db, log=print, algorithm: str | None = None)
     """清理旧版本目录：保留最近 KEEP_VERSIONS 个 + 所有非仿真版本 + 当前 active 版本。
 
     传 algorithm 时只在该算法的版本内计算保留集（冠军/挑战者各自独立）；
-    只删模型文件，meta.json 与 train_requests 记录保留；已清理的版本不能被重新上线。
+    只删模型文件，meta.json 记录保留；已清理的版本不能被重新上线。
     """
     face, md = cfg.face.id, cfg.models_dir
     versions = db.list_versions(face, algorithm)          # 按版本号倒序

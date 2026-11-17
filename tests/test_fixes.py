@@ -5,7 +5,6 @@ from pathlib import Path
 
 from tests._util import load_test_config
 from yyzj.storage.db import Db
-from yyzj.trainer import __main__ as trainer_main
 from yyzj.trainer import core
 
 
@@ -17,8 +16,6 @@ def _old_db(path: Path, rows: int = 10) -> None:
         vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL, PRIMARY KEY (face_id, target_cut));
     CREATE TABLE model_versions (version TEXT PRIMARY KEY, face_id TEXT, status TEXT, mode TEXT, created_at TEXT,
         activated_at TEXT, train_from_cut INTEGER, train_to_cut INTEGER, includes_sim INTEGER, metrics TEXT, note TEXT);
-    CREATE TABLE train_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT, status TEXT, requested_by TEXT,
-        requested_at TEXT, started_at TEXT, finished_at TEXT, message TEXT);
     """)
     for i in range(1, rows + 1):
         c.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?)",
@@ -65,18 +62,15 @@ def test_legacy_algorithm_is_renamed_to_RF_LSTM(tmp_path):
     CREATE TABLE predictions (face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'rf_lstm',
         base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL,
         PRIMARY KEY (face_id, target_cut, algorithm));
-    CREATE TABLE train_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT, status TEXT, requested_by TEXT,
-        algorithm TEXT NOT NULL DEFAULT 'rf_lstm', requested_at TEXT, started_at TEXT, finished_at TEXT, message TEXT);
     INSERT INTO model_versions (version, face_id, status, algorithm) VALUES ('v0001', '40109', 'active', 'rf_lstm');
     INSERT INTO predictions (face_id, target_cut, algorithm) VALUES ('40109', 1, 'rf_lstm');
-    INSERT INTO train_requests (mode, status, requested_by, algorithm) VALUES ('full', 'done', 'test', 'rf_lstm');
     """)
     c.commit()
     c.close()
 
     db = Db(path)
     with db.conn() as c:
-        for table in ("model_versions", "predictions", "train_requests"):
+        for table in ("model_versions", "predictions"):
             assert [r[0] for r in c.execute(f"SELECT algorithm FROM {table}")] == ["RF_LSTM"]
     assert db.active_version("40109")["version"] == "v0001"
 
@@ -103,25 +97,3 @@ def test_due_mode_accepts_isoformat_and_space(tmp_path):
         c.execute("UPDATE model_versions SET created_at=? WHERE version=?",
                   (recent, "v9001"))
     assert core.due_mode(cfg, db, {"train_every_n_cuts": 1}, algorithm="RF_LSTM") == "finetune"
-
-
-def test_bootstrap_enabled_rebuilds_missing_model_files(tmp_path, monkeypatch):
-    """active 版本记录还在、权重目录被清理时，训练器启动应强制重建而不是跳过。"""
-    cfg = load_test_config(tmp_path, overrides={
-        "algorithm": {"RF_LSTM": True, "LightGBM": False, "PINN": False, "PB_HGB": False},
-    })
-    db = Db(cfg.db_path)
-    face = cfg.face.id
-    db.add_version("v0001", face, "active", "full", 1, 422, False, {})
-    db.activate_version(face, "v0001")
-
-    calls = []
-
-    def fake_bootstrap(cfg, db, log=print, force=False, algorithm="RF_LSTM"):
-        calls.append((algorithm, force))
-        return "v0002"
-
-    monkeypatch.setattr(core, "bootstrap", fake_bootstrap)
-    started, skipped = trainer_main.bootstrap_enabled(cfg, db, log=lambda *_: None)
-    assert calls == [("RF_LSTM", True)]
-    assert started == ["RF_LSTM"] and skipped == []

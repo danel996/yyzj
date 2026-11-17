@@ -30,28 +30,15 @@
       <div ref="chartEl" class="module-chart"></div>
       <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
     </div>
-    <!-- 各算法的训练留出 MAE：固定显示，便于切换前对比；加粗为最优 -->
-    <div v-if="!isActual && maeRows.length" class="mae-row" title="训练留出集 MAE（MPa）；加粗为最优，当前曲面算法见上方单选">
-      <span class="mae-label">MAE</span>
-      <span
-        v-for="row in maeRows"
-        :key="row.name"
-        class="mae-item"
-        :class="{ best: row.best }"
-      >
-        <span class="mae-dot" :style="{ background: row.color }"></span>
-        {{ row.short }} {{ row.maeText }}
-      </span>
-    </div>
   </ModulePanel>
 </template>
 
 <script setup lang="ts">
-import 'echarts-gl';
+import '@/utils/echarts-gl';
 import ModulePanel from '@/components/ModulePanel.vue';
 import StatBox from '@/components/StatBox.vue';
 import { useECharts } from '@/composables/useECharts';
-import { HYDRAULIC, SURFACE_WINDOW_CUTS, algorithmColor, algorithmShort } from '@/constants/screen';
+import { HYDRAULIC, SURFACE_WINDOW_CUTS, algorithmShort } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
 import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
@@ -107,32 +94,6 @@ const selectedAlgorithm = computed({
   set: (value: string) => {
     void store.loadSurface(SURFACE_WINDOW_CUTS, value);
   }
-});
-
-/** 训练留出集 MAE（/status.algorithms[x].metrics.holdout_mae），与预测面板、设置抽屉同口径 */
-function holdoutMae(name: string): number | null {
-  const metrics = store.algorithms?.[name]?.metrics as Record<string, unknown> | null | undefined;
-  const value = metrics?.holdout_mae;
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-/** 所有已启用算法的 MAE：曲面为单选，但 MAE 全部列出，切换前可直接对比 */
-const maeRows = computed(() => {
-  const rows = store.algorithmOptions.map((name, index) => {
-    const mae = holdoutMae(name);
-    return {
-      name,
-      short: algorithmShort(name),
-      color: algorithmColor(name, index),
-      maeText: mae === null ? '—' : fmt(mae, 2),
-      mae
-    };
-  });
-  const scored = rows.filter((row) => row.mae !== null);
-  const best = scored.length >= 2
-    ? scored.reduce((a, b) => ((b.mae as number) < (a.mae as number) ? b : a)).name
-    : null;
-  return rows.map((row) => ({ ...row, best: row.name === best }));
 });
 
 const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
@@ -477,41 +438,5 @@ onMounted(() => render());
 .window-picker :deep(.el-segmented__item) {
   padding: 0 7px;
   font-size: 11px;
-}
-
-/* 各算法 MAE：色点与曲线算法配色一致，固定展示；最优项加粗 */
-.mae-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 2px 4px 0;
-  font-size: 10px;
-  color: #90caf9;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.mae-label {
-  color: #78909c;
-  letter-spacing: 0.5px;
-}
-
-.mae-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.mae-item.best {
-  color: #fff;
-  font-weight: 600;
-}
-
-.mae-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 </style>

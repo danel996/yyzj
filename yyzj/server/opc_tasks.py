@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
+
+log = logging.getLogger("yyzj")
 
 
 class OpcTasks:
@@ -23,6 +26,10 @@ class OpcTasks:
     def active_ids(self) -> list[str]:
         return [fid for fid, task in self._tasks.items() if not task.done()]
 
+    def is_running(self, face_id: str) -> bool:
+        task = self._tasks.get(face_id)
+        return task is not None and not task.done()
+
     async def start(self, face_id: str) -> None:
         task = self._tasks.get(face_id)
         if task is not None and not task.done():
@@ -33,6 +40,18 @@ class OpcTasks:
             loop_fn = opcua_face_loop
 
         rt = self.registry.get(face_id)
+        source = getattr(getattr(rt, "cfg", None), "source", None)
+        if source is not None and (not bool(getattr(source, "configured", True))
+                                   or not bool(getattr(source, "enabled", True))):
+            rt.opc_update(task_running=False, connected=False, startup_ok=True,
+                          startup_error=None, last_error=None, last_error_at=None)
+            event = getattr(rt, "startup_event", None)
+            if event is not None:
+                event.set()
+            return
+        event = getattr(rt, "startup_event", None)
+        if event is not None:
+            event.clear()
         self._tasks[face_id] = asyncio.create_task(
             loop_fn(rt, self.registry, self.hub, self.publish, self.run))
 
@@ -40,9 +59,58 @@ class OpcTasks:
         task = self._tasks.pop(face_id, None)
         if task is None:
             return
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        rt = self.registry.get(face_id)
+        lock = getattr(rt, "ingest_lock", None)
+        acquired = False
+        if lock is not None:
+            # 等当前 recognizer.ingest 线程结束再 cancel，避免旧线程在新任务启动后
+            # 继续写 state。ingest 在线程中执行，单靠 task.cancel() 停不下来。
+            try:
+                await asyncio.wait_for(lock.acquire(), timeout=10.0)
+                acquired = True
+            except asyncio.TimeoutError:
+                log.warning("face=%s OPC 停止等待 ingest 超时，仍继续取消任务", face_id)
+        try:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        finally:
+            if acquired:
+                lock.release()
+
+    async def restart(self, face_id: str) -> dict:
+        """停止并重新启动该面 OPC 任务；等待识别内核初始化握手。"""
+        rt = self.registry.get(face_id)
+        event = getattr(rt, "startup_event", None)
+        async with self._lock:
+            await self.stop(face_id)
+            if event is not None:
+                event.clear()
+            await self.start(face_id)
+        if event is not None:
+            try:
+                await asyncio.wait_for(event.wait(), timeout=30.0)
+            except asyncio.TimeoutError:
+                return {"restarted": True, "connected": False, "error": "识别内核初始化超时"}
+        snap = rt.opc_snapshot() if hasattr(rt, "opc_snapshot") else {}
+        error = snap.get("startup_error") or snap.get("last_error")
+        return {
+            "restarted": True,
+            "connected": bool(snap.get("connected")),
+            "error": error,
+            "startup_ok": snap.get("startup_ok"),
+        }
+
+    async def reconnect(self, face_id: str) -> dict:
+        """让该面 OPC 循环立即重连；不重启识别内核。"""
+        rt = self.registry.get(face_id)
+        if not self.is_running(face_id):
+            await self.start(face_id)
+            return {"requested": True, "started": True}
+        event = getattr(rt, "reconnect_event", None)
+        if event is not None:
+            event.set()
+        return {"requested": True, "started": False}
 
     async def start_all(self, face_ids: list[str]) -> None:
         for face_id in face_ids:

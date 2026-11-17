@@ -1,0 +1,36 @@
+/**
+ * ECharts 按需注册。
+ *
+ * 大屏只用到折线、散点、markLine、visualMap、tooltip、legend 与 graphic；
+ * 3D 曲面在 InversionPanel 里通过 utils/echarts-gl 单独注册。这样避免把
+ * 完整的 echarts（含 map/bar/pie/gauge 等）打进大屏 chunk。
+ */
+import * as echarts from 'echarts/core';
+import { LineChart, ScatterChart } from 'echarts/charts';
+import {
+  AxisPointerComponent,
+  DatasetComponent,
+  GraphicComponent,
+  GridComponent,
+  LegendComponent,
+  MarkLineComponent,
+  TooltipComponent,
+  VisualMapComponent
+} from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
+
+echarts.use([
+  LineChart,
+  ScatterChart,
+  AxisPointerComponent,
+  DatasetComponent,
+  GraphicComponent,
+  GridComponent,
+  LegendComponent,
+  MarkLineComponent,
+  TooltipComponent,
+  VisualMapComponent,
+  CanvasRenderer
+]);
+
+export default echarts;

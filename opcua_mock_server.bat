@@ -1,9 +1,13 @@
 @echo off
-rem OPC UA mock server for local demo. Uses the bundled interpreter only. ASCII, no labels/goto.
-rem Example: opcua_mock_server.bat --face alz_mock
+rem OPC UA mock: replay the bundled 40109 history as live pressure data.
+rem Start it first, then configure the face's OPC endpoint as opc.tcp://127.0.0.1:4890
+rem (namespace 2, supports 1..172, default NodeId template).
+rem The address tree mirrors the site: Alz液压支架/<index>/传感器/<point>.
+rem Optional overrides: --port 4891 / --host 0.0.0.0
+rem Default: 40109 history, 172 supports, fixed 1s per cut, replay.
 chcp 65001 >nul
 cd /d "%~dp0"
-title yyzj - opcua-mock
+title yyzj - OPC UA mock
 set "PY=.pixi\envs\default\python.exe"
 if not exist "%PY%" (
   echo [ERROR] Bundled interpreter not found: %PY%
@@ -11,9 +15,8 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-rem Run through scripts\launch.py. Python stays in the foreground of THIS console;
-rem the launcher's job object kills the whole tree on Ctrl+C or console close.
-"%PY%" scripts\launch.py run.py sim %*
+set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%"
+"%PY%" -m yyzj.ingest.mock_opcua %*
 echo.
 echo OPC UA mock stopped.
 pause

@@ -1,21 +1,22 @@
-"""读取全局 config.toml 与工作面 configs/faces/*.toml。
+"""从中心配置库构造运行配置。
 
 配置优先级（后者覆盖前者）：
-    代码默认值（本文件各 dataclass） < config.toml 中的同名分组 < load_config(overrides=...)
-    工作面字段由 profile 覆盖；profile 目录可用 --faces-dir / YYZJ_FACES_DIR 指定。
+    代码默认值（本文件各 dataclass） < `config/yyzj.db` 的 global_config < load_config(overrides=...)
+    工作面字段来自 `faces` 表。
 
-只有本文件中存在的键才会被读取；写错键名会在启动时打印“未识别的配置项”警告。
+开发阶段不再读取任何 TOML 文件。
 """
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import sys
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from pathlib import Path
 
-import tomli
+from yyzj.config_store import ConfigStore, default_config_db
 
 ROOT = Path(__file__).resolve().parent.parent
 FACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -25,10 +26,8 @@ FACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 class AppCfg:
     """多工作面运行参数。"""
 
-    # 前端/API 未显式传 face 时使用的工作面 id
+    # 前端/API 未显式传 face 时使用的工作面 id；空=排序后的第一个
     default_face: str = ""
-    # 工作面 profile 目录；相对路径基于 config.toml 所在目录
-    faces_dir: str = "configs/faces"
     # OPC 连接模式：all=启动时连接所有工作面；active=只连接当前工作面，
     # 切换工作面时由 /faces/activate 停止旧连接、启动新连接。
     opc_mode: str = "all"
@@ -36,18 +35,24 @@ class AppCfg:
 
 @dataclass
 class FaceCfg:
-    """工作面基本信息。"""
+    """工作面基本信息与几何参数。"""
 
-    # 工作面标识，写入 cuts.face_id / model_versions.face_id；只用于 URL/WS/目录，不是支架数
-    id: str = "40109"
+    # 工作面标识，写入 cuts.face_id / model_versions.face_id；只用于 URL/WS/目录
+    id: str = ""
     # 界面显示名称，可用中文
     name: str = ""
-    # 液压支架数量；必须与宽表支架列数、识别模型训练时的支架数一致
-    n_supports: int = 172
+    # 液压支架数量；创建时必须 > 0，且与宽表支架列数、OPC index 范围一致
+    n_supports: int = 0
     # 每刀推进距离（米），用于根据上一刀位置推算下一刀目标位置
-    step_m: float = 0.865
-    # 历史宽表（xlsx）路径；bootstrap 导入使用，相对路径基于 config.toml 所在目录
-    history_xlsx: str = "datas/40109总推进距离矿压数据.xlsx"
+    step_m: float = 0.0
+    # 相邻支架间距（米/架）；宽表无法推断，长表可推断，训练前必须解析完成
+    support_spacing_m: float | None = None
+    # 工作面长度（米）；为空时由 n_supports * support_spacing_m 推导
+    face_length_m: float | None = None
+    # 历史宽表（xlsx）路径；bootstrap 导入使用，相对路径基于项目根目录
+    history_xlsx: str = ""
+    # 名义单刀周期（分钟）；历史表缺少进刀时间时用它计算 dt，替代“中位数兜底”
+    nominal_cut_minutes: float = 90.0
 
 
 @dataclass
@@ -113,10 +118,17 @@ class SourceCfg:
     refresh_seconds: float = 60.0
     # 仅 mock/测试：每轮给采集时间前进的秒数；0=使用真实当前时间
     time_step_seconds: float = 0.0
-    # 每刀推进距离（米/刀）
-    advance_per_cut_m: float = 1.0
     # 数据来源标记：opcua / mock；写入 cuts.source
     tag: str = "opcua"
+    # 是否启用该面的 OPC 采集任务
+    enabled: bool = True
+    # OPC 安全策略：None / Basic128Rsa15 / Basic256 / Basic256Sha256 ...
+    security_policy: str = "None"
+    # OPC 用户名/密码（仅用于客户端身份认证；密码不在接口中回显）
+    username: str = ""
+    password: str = ""
+    # 是否已完成首页的“配置 OPC”步骤；旧配置缺少该字段时按已完成处理
+    configured: bool = True
 
 
 @dataclass
@@ -148,12 +160,19 @@ class RecognizerCfg:
 
 @dataclass
 class FaceProfile:
-    """一个工作面的完整配置（来自 configs/faces/<id>.toml）。"""
+    """一个工作面的完整配置（来自配置库 faces + face_config 表）。"""
 
     face: FaceCfg
     source: SourceCfg
     recognizer: RecognizerCfg | None = None
     algorithms: list[str] | None = None
+    # 按面算法参数覆盖：clean/train/lightgbm/pinn/pb_hgb
+    overrides: dict[str, dict] = field(default_factory=dict)
+    # 创建闭环状态：draft/configuring/history_ready/training/ready/failed
+    onboarding: str = "draft"
+    onboarding_reason: str = ""
+    history_meta: dict = field(default_factory=dict)
+    revision: int = 0
 
 
 @dataclass
@@ -171,11 +190,63 @@ class AlgorithmCfg:
     PINN: bool = True
     # 物理基线（EWMA）+ HGB 残差修正模型
     PB_HGB: bool = True
+    # 顶层预测/告警/评分使用的主算法；未启用时自动回退到第一个启用算法
+    primary: str = "RF_LSTM"
 
     def resolved(self) -> list[str]:
         """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
         return [name for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB")
                 if getattr(self, name, False)]
+
+
+@dataclass
+class LightGbmCfg:
+    """LightGBM 按工作面可覆盖参数。"""
+
+    # 时序滞后步数；默认 30
+    lag_steps: int = 30
+    # 原始压力有效下限（MPa）；低于该值视为无效
+    valid_min: float = 10.0
+    # 滚动统计窗口（刀）
+    roll_windows: list[int] = field(default_factory=lambda: [5, 10, 20, 50])
+
+
+@dataclass
+class PinnCfg:
+    """PINN 按工作面可覆盖参数。"""
+
+    # 历史窗口刀数；首版保持 8
+    history: int = 8
+    # 横向半窗口（支架数）；首版保持 2
+    half_w: int = 2
+    # 集成成员数；默认 1（CPU 上优先速度，可在工作面算法参数中调大）
+    members: int = 1
+    # 每个成员的训练轮数；默认 50
+    epochs: int = 50
+    # Adam 早停耐心（轮）；默认 20
+    patience: int = 20
+    # finetune 时从冠军权重微调的轮数
+    finetune_epochs: int = 8
+    # PDE 配点数（Adam 与 L-BFGS 共用）
+    n_pde: int = 128
+    # PDE 残差每多少步计算一次（1=每步都算）
+    pde_every: int = 2
+    # 训练批大小
+    batch: int = 1024
+    # 学习率；batch 翻倍时按线性缩放
+    lr: float = 8e-4
+    # L-BFGS 外层轮数；finetune 时自动降到 2
+    lbfgs_outer: int = 5
+    # 训练通过后的补训策略：none=不补训（默认，省一半时间），light=全量补几轮
+    refit: str = "none"
+    # light 补训轮数
+    refit_epochs: int = 3
+    # 按面训练最低审核通过刀数
+    min_cuts: int = 100
+    # 训练设备：cpu / cuda / auto
+    device: str = "cpu"
+    # 仅迁移旧 40109 预训练包时置 True；新工作面必须按面训练
+    migrate_pretrained: bool = False
 
 
 @dataclass
@@ -271,8 +342,18 @@ class TrainCfg:
     rf_trees: int = 150
     # 随机森林最大深度
     rf_max_depth: int = 14
-    # 训练器守护进程轮询“手动训练请求 / 自动触发条件”的间隔（秒）
+    # 训练器守护进程轮询任务队列/自动触发条件的间隔（秒）
     poll_seconds: float = 5.0
+    # serve 启动时是否自动拉起 trainer 子进程
+    auto_start_trainer: bool = True
+    # 全局同时训练的算法进程上限（2 个面 × 4 个算法 = 8）
+    max_parallel_algorithms: int = 8
+    # 同时执行的面级任务数；每个任务内部再按算法并行
+    max_parallel_jobs: int = 4
+    # 按 CPU 核数和可用内存自适应下调实际并发；False 时强制使用上面两项
+    parallel_adaptive: bool = True
+    # True=算法并行；False=同一任务内算法逐个串行训练（默认串行）
+    parallel_training: bool = False
 
 
 @dataclass
@@ -301,6 +382,8 @@ class Config:
     alerts: AlertsCfg = field(default_factory=AlertsCfg)
     source: SourceCfg = field(default_factory=SourceCfg)
     algorithm: AlgorithmCfg = field(default_factory=AlgorithmCfg)
+    lightgbm: LightGbmCfg = field(default_factory=LightGbmCfg)
+    pinn: PinnCfg = field(default_factory=PinnCfg)
     pb_hgb: PbHgbCfg = field(default_factory=PbHgbCfg)
     review: ReviewCfg = field(default_factory=ReviewCfg)
     train: TrainCfg = field(default_factory=TrainCfg)
@@ -309,8 +392,10 @@ class Config:
     faces: dict[str, FaceProfile] = field(default_factory=dict)
     # 当前工作面的识别内核配置（仅 OPC UA 面使用）
     recognizer: RecognizerCfg | None = None
-    # 配置文件所在目录；所有相对路径都以此为基准解析
+    # 项目根目录；所有相对路径都以此为基准解析
     base_dir: Path = ROOT
+    # 中心配置库路径；由 load_config 写入
+    config_db: Path | None = None
 
     def path(self, rel: str) -> Path:
         """把相对路径解析为基于 base_dir 的绝对路径；已是绝对路径则原样返回。"""
@@ -333,11 +418,6 @@ class Config:
         return self.var_dir / "models"
 
     @property
-    def profiles_dir(self) -> Path:
-        """工作面 profile 目录。"""
-        return self.path(self.app.faces_dir)
-
-    @property
     def workspaces_dir(self) -> Path:
         """每个工作面的独立工作区根目录。"""
         return self.path(self.paths.workspaces_dir)
@@ -358,6 +438,24 @@ class Config:
         if profile.algorithms is not None:
             for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB"):
                 setattr(c.algorithm, name, name in profile.algorithms)
+        # 按面算法参数覆盖：全局默认值 < face_config
+        for section in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):
+            data = (profile.overrides or {}).get(section)
+            if section == "review" and isinstance(data, dict):
+                # 只允许现场噪声/制度类阈值下沉；阻塞类安全阈值保持全局。
+                data = {key: value for key, value in data.items()
+                        if key in FACE_REVIEW_KEYS}
+            if isinstance(data, dict) and data:
+                unknown = _fill(getattr(c, section), data, f"{face_id}:{section}.")
+                if unknown:
+                    print(f"警告：工作面 {face_id} 的按面配置包含未识别项 {', '.join(unknown)}，已忽略",
+                          file=sys.stderr, flush=True)
+        if int(c.face.n_supports) <= 0:
+            raise ValueError(f"工作面 {face_id} 的 n_supports 未配置")
+        if float(c.face.step_m) <= 0:
+            raise ValueError(f"工作面 {face_id} 的 step_m 未配置")
+        if c.face.face_length_m is None and c.face.support_spacing_m is not None:
+            c.face.face_length_m = round(float(c.face.n_supports) * float(c.face.support_spacing_m), 3)
         c.paths.var_dir = str(self.workspaces_dir / face_id)
         return c
 
@@ -392,6 +490,10 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
         raise ValueError(f"{path}: 工作面 id 只能包含字母、数字、下划线、短横线，长度 1–64：{face.id}")
     if int(face.n_supports) <= 0:
         raise ValueError(f"{path}: n_supports 必须为正整数")
+    if face.support_spacing_m is not None and float(face.support_spacing_m) <= 0:
+        raise ValueError(f"{path}: support_spacing_m 必须大于 0")
+    if face.face_length_m is not None and float(face.face_length_m) <= 0:
+        raise ValueError(f"{path}: face_length_m 必须大于 0")
     if not face.name:
         face.name = face.id
 
@@ -407,8 +509,12 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
         raise ValueError(f"{path}: 必须配置 source.url")
     if int(source.index_end) < int(source.index_start):
         raise ValueError(f"{path}: source.index_end 不能小于 index_start")
-    if int(source.index_end) - int(source.index_start) + 1 != int(face.n_supports):
-        raise ValueError(f"{path}: 支架范围 {source.index_start}..{source.index_end} 与 n_supports={face.n_supports} 不一致")
+    if int(source.index_step) < 1:
+        raise ValueError(f"{path}: source.index_step 必须 >= 1")
+    count = len(range(int(source.index_start), int(source.index_end) + 1, int(source.index_step)))
+    if count != int(face.n_supports):
+        raise ValueError(f"{path}: 支架范围 {source.index_start}..{source.index_end}（步长 {source.index_step}）"
+                         f"实际 {count} 个，与 n_supports={face.n_supports} 不一致")
     if not source.points:
         raise ValueError(f"{path}: source.points 不能为空")
     if not source.tag or source.tag == "sim":
@@ -440,75 +546,95 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
     return FaceProfile(face=face, source=source, recognizer=recognizer, algorithms=algorithms), unknown
 
 
-def load_config(path: str | os.PathLike | None = None, overrides: dict | None = None,
-                faces_dir: str | os.PathLike | None = None,
-                require_profiles: bool = True) -> Config:
-    """加载全局配置与工作面 profile。
+GLOBAL_SECTIONS = ("app", "paths", "clean", "alerts", "algorithm", "lightgbm",
+                   "pinn", "pb_hgb", "review", "train", "server")
 
-    优先级：命令行 faces_dir > 环境变量 YYZJ_FACES_DIR > [app].faces_dir > configs/faces。
-    工作面 profile 是必需的；只有 reset/migrate 等不需要面信息的命令可以传
-    ``require_profiles=False``。
-    """
-    path = Path(path or os.environ.get("YYZJ_CONFIG") or ROOT / "config.toml")
-    cfg = Config(base_dir=path.resolve().parent)
+# 允许按工作面覆盖的审核参数：现场噪声/制度类。
+# max_invalid_ratio / max_over_range / max_excluded_ratio / pending_block_alert
+# 属于数据质量底线，保持全局，避免某个面悄悄放宽。
+FACE_REVIEW_KEYS = {"jump_mpa", "stuck_cuts", "sample_rate",
+                    "upgrade_excluded_ratio", "dev_mpa", "dev_supports"}
+
+# 已移除的旧配置项：读取和设置页展示时静默丢弃，避免旧配置库反复告警。
+REMOVED_GLOBAL_KEYS = {
+    "train": {"worker_threads", "worker_memory_mb", "train_worker_priority"},
+}
+
+
+def default_global_sections() -> dict[str, dict]:
+    """代码默认值；首次建库时写入 global_config。"""
+    cfg = Config()
+    return {name: asdict(getattr(cfg, name)) for name in GLOBAL_SECTIONS}
+
+
+def load_config(config_db: str | os.PathLike | None = None,
+                overrides: dict | None = None,
+                require_faces: bool = False,
+                store: ConfigStore | None = None) -> Config:
+    """从中心配置库构造 Config；不读取 TOML。"""
+    store = store or ConfigStore(config_db or default_config_db())
+    store.ensure_global_defaults(default_global_sections())
+    cfg = Config(base_dir=ROOT, config_db=store.path)
     unknown: list[str] = []
-    if path.exists():
-        with open(path, "rb") as f:
-            unknown += _fill(cfg, tomli.load(f))
+    for section, item in store.list_global().items():
+        if hasattr(cfg, section) and is_dataclass(getattr(cfg, section)):
+            data = dict(item["data"])
+            for key in REMOVED_GLOBAL_KEYS.get(section, ()):
+                data.pop(key, None)
+            unknown += _fill(getattr(cfg, section), data, f"{section}.")
     if overrides:
         unknown += _fill(cfg, overrides)
 
-    explicit_dir = faces_dir or os.environ.get("YYZJ_FACES_DIR")
-    if explicit_dir:
-        profiles_dir = Path(explicit_dir)
-        if not profiles_dir.is_absolute():
-            profiles_dir = Path.cwd() / profiles_dir
-    else:
-        profiles_dir = cfg.path(cfg.app.faces_dir)
-
     profiles: dict[str, FaceProfile] = {}
-    if profiles_dir.is_dir():
-        cfg.app.faces_dir = str(profiles_dir)
-        for profile_path in sorted(profiles_dir.glob("*.toml")):
+    for row in store.list_faces():
+        try:
+            profile, more_unknown = _profile_from_dict(row, Path(row["id"]))
+        except Exception as exc:
+            print(f"警告：配置库中的工作面 {row.get('id')} 无法加载：{exc}",
+                  file=sys.stderr, flush=True)
+            continue
+        unknown += more_unknown
+        profile.revision = int(row.get("revision") or 0)
+        profile.onboarding = str(row.get("onboarding") or "draft")
+        profile.onboarding_reason = str(row.get("onboarding_reason") or "")
+        meta = row.get("history_meta")
+        if isinstance(meta, str):
             try:
-                with open(profile_path, "rb") as f:
-                    data = tomli.load(f)
-            except Exception as e:
-                raise ValueError(f"读取工作面 profile 失败 {profile_path}: {e}") from e
-            profile, more_unknown = _profile_from_dict(data, profile_path)
-            unknown += more_unknown
-            if profile.face.id in profiles:
-                raise ValueError(f"重复的工作面 id={profile.face.id}：{profile_path}")
-            profiles[profile.face.id] = profile
-    elif require_profiles:
-        raise FileNotFoundError(
-            f"未找到工作面 profile 目录：{profiles_dir}。"
-            "请从 configs/faces.example/ 复制一个 .toml 到该目录。")
+                meta = json.loads(meta)
+            except (TypeError, ValueError):
+                meta = {}
+        profile.history_meta = meta if isinstance(meta, dict) else {}
+        try:
+            profile.overrides = store.list_face_config(profile.face.id)
+        except Exception:
+            profile.overrides = {}
+        profiles[profile.face.id] = profile
 
-    if not profiles and require_profiles:
-        raise FileNotFoundError(
-            f"工作面 profile 目录中没有 .toml：{profiles_dir}。"
-            "请从 configs/faces.example/ 复制一个 .toml 到该目录。")
-
+    cfg.faces = profiles
     if profiles:
         default_face = cfg.app.default_face or next(iter(profiles))
         if default_face not in profiles:
-            raise ValueError(f"[app].default_face={default_face} 不在工作面 profile 中：{', '.join(profiles)}")
-        cfg.faces = profiles
+            default_face = next(iter(profiles))
         cfg.app.default_face = default_face
         d = profiles[default_face]
         cfg.face, cfg.source, cfg.recognizer = (
             copy.deepcopy(d.face), copy.deepcopy(d.source), copy.deepcopy(d.recognizer))
     else:
-        cfg.faces = {}
         cfg.app.default_face = ""
+        cfg.face = FaceCfg()
+        cfg.source = SourceCfg()
         cfg.recognizer = None
 
     cfg.app.opc_mode = str(cfg.app.opc_mode).lower()
     if cfg.app.opc_mode not in ("all", "active"):
         raise ValueError(f"[app].opc_mode 只能是 all 或 active：{cfg.app.opc_mode}")
 
+    if require_faces and not profiles:
+        raise RuntimeError("配置库中还没有工作面；请打开页面新建第一个工作面")
+
     if unknown:
-        print(f"警告：{path.name} 中有未识别的配置项 {', '.join(unknown)}，已忽略；"
+        print(f"警告：配置库中有未识别的配置项 {', '.join(unknown)}，已忽略；"
               f"有效项及其默认值见 yyzj/config.py", file=sys.stderr, flush=True)
+    # 让上层（serve/trainer/mock）共用同一个 store，避免重复打开。
+    cfg.store = store  # type: ignore[attr-defined]
     return cfg

@@ -22,11 +22,32 @@ _HANDLER_MARK = "_yyzj_log_handler"
 _NOISY_LOGGERS = ("tensorflow", "absl", "matplotlib", "PIL", "urllib3", "asyncio", "asyncua")
 
 
-def setup_logging(var_dir, name: str = "serve", level: str | int | None = None) -> logging.Logger:
+class _BomRotatingFileHandler(RotatingFileHandler):
+    """新建日志文件时写 UTF-8 BOM，后续追加不重复写。
+
+    Windows 记事本、VS Code 等会把无 BOM 的 UTF-8 文件按系统 ANSI（中文系统为
+    GBK）解码，中文日志显示成乱码；文件头有 BOM 时能稳定识别为 UTF-8。
+    轮转出的新文件同样带 BOM，进程重启后追加到已有文件则不再插入 BOM。
+    """
+
+    def _open(self):
+        path = Path(self.baseFilename)
+        fresh = not path.exists() or path.stat().st_size == 0
+        return self._builtin_open(
+            self.baseFilename, self.mode,
+            encoding="utf-8-sig" if fresh else "utf-8",
+            errors=self.errors,
+        )
+
+
+def setup_logging(var_dir, name: str = "serve", level: str | int | None = None,
+                  *, file: bool = True) -> logging.Logger:
     """配置根日志：控制台 + ``var/logs/<name>.log``。
 
     重复调用不会重复添加 handler（uvicorn 启动、测试里的 TestClient 都可能触发）。
     ``level`` 为空时读取环境变量 ``YYZJ_LOG_LEVEL``，默认 INFO；排查时可用 DEBUG。
+    ``file=False`` 只输出到控制台，供并行训练子进程使用——多个进程同时写同一个
+    轮转文件会互相破坏轮转状态。
     """
     level = level or os.environ.get("YYZJ_LOG_LEVEL", "INFO")
     if isinstance(level, str):
@@ -41,11 +62,12 @@ def setup_logging(var_dir, name: str = "serve", level: str | int | None = None) 
     logs_dir = Path(var_dir) / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
 
-    file_handler = RotatingFileHandler(logs_dir / f"{name}.log", maxBytes=_MAX_BYTES,
-                                       backupCount=_BACKUP_COUNT, encoding="utf-8")
-    file_handler.setFormatter(formatter)
-    setattr(file_handler, _HANDLER_MARK, True)
-    root.addHandler(file_handler)
+    if file:
+        file_handler = _BomRotatingFileHandler(logs_dir / f"{name}.log", maxBytes=_MAX_BYTES,
+                                               backupCount=_BACKUP_COUNT, encoding="utf-8")
+        file_handler.setFormatter(formatter)
+        setattr(file_handler, _HANDLER_MARK, True)
+        root.addHandler(file_handler)
 
     console = logging.StreamHandler()
     console.setFormatter(formatter)

@@ -18,9 +18,19 @@ CREATE TABLE IF NOT EXISTS cuts (
     face_id TEXT NOT NULL, cut_no INTEGER NOT NULL, distance_m REAL, cut_time TEXT,
     vals TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL, qc TEXT,
     excluded TEXT, reviewer TEXT, reviewed_at TEXT, reason TEXT, ingested_at TEXT,
+    time_source TEXT,
     PRIMARY KEY (face_id, cut_no)
 );
 CREATE INDEX IF NOT EXISTS ix_cuts_status ON cuts(face_id, status);
+-- 采集中断记录：只记事实，不参与计刀判定；in_maintenance=1 表示落在制度检修窗内
+CREATE TABLE IF NOT EXISTS opc_gaps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    face_id TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT,
+    seconds REAL, in_maintenance INTEGER NOT NULL DEFAULT 0,
+    cuts_before INTEGER, cuts_after INTEGER, confirmed_missing INTEGER,
+    note TEXT, created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_gaps_face ON opc_gaps(face_id, started_at);
 CREATE TABLE IF NOT EXISTS model_versions (
     version TEXT PRIMARY KEY, face_id TEXT, status TEXT, mode TEXT, created_at TEXT,
     activated_at TEXT, train_from_cut INTEGER, train_to_cut INTEGER, includes_sim INTEGER,
@@ -33,10 +43,8 @@ CREATE TABLE IF NOT EXISTS predictions (
 );
 CREATE INDEX IF NOT EXISTS ix_predictions_alg ON predictions(face_id, algorithm, target_cut DESC);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS train_requests (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, mode TEXT, status TEXT, requested_by TEXT,
-    algorithm TEXT NOT NULL DEFAULT 'RF_LSTM',
-    requested_at TEXT, started_at TEXT, finished_at TEXT, message TEXT
+CREATE TABLE IF NOT EXISTS counters (
+    name TEXT PRIMARY KEY, value INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, type TEXT, data TEXT
@@ -105,12 +113,16 @@ def _migrate(c, db_path: Path) -> None:
             raise
         finally:
             c.isolation_level = prev_level
-    for table in ("model_versions", "train_requests"):
+    for table in ("model_versions",):
         cols = _columns(c, table)
         if cols and "algorithm" not in cols:
             c.execute(f"ALTER TABLE {table} ADD COLUMN algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'")
+    # 采集时间来源（opc/local/mock）：旧库补列，默认 NULL 不改变既有行为
+    cols = _columns(c, "cuts")
+    if cols and "time_source" not in cols:
+        c.execute("ALTER TABLE cuts ADD COLUMN time_source TEXT")
     # 算法标识由 rf_lstm 更名为 RF_LSTM：旧库记录原地改名，避免已有模型/预测失联
-    for table in ("model_versions", "predictions", "train_requests"):
+    for table in ("model_versions", "predictions"):
         if _columns(c, table):
             c.execute(f"UPDATE {table} SET algorithm='RF_LSTM' WHERE algorithm='rf_lstm'")
 
@@ -165,20 +177,45 @@ class Db:
         d["excluded"] = _loads(d["excluded"]) or []
         return d
 
-    def insert_cut(self, face_id, cut_no, distance_m, cut_time, values, source, status, qc, excluded=None) -> bool:
-        """excluded: 质检自动剔除的支架号，入库即视为无效（不参与训练/推理目标）。"""
+    def insert_cut(self, face_id, cut_no, distance_m, cut_time, values, source, status, qc,
+                   excluded=None, *, time_source=None) -> bool:
+        """excluded: 质检自动剔除的支架号，入库即视为无效（不参与训练/推理目标）。
+
+        time_source: cut_time 的时钟来源（opc/local/mock）。
+        """
         with self.conn() as c:
             cur = c.execute(
                 "INSERT OR IGNORE INTO cuts (face_id, cut_no, distance_m, cut_time, vals, source, status, qc,"
-                " excluded, ingested_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " excluded, ingested_at, time_source) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (face_id, int(cut_no), distance_m, cut_time, _dumps(to_json_values(values)), source, status,
-                 _dumps(qc), _dumps(sorted(set(excluded or []))), now()))
+                 _dumps(qc), _dumps(sorted(set(excluded or []))), now(), time_source))
             return cur.rowcount == 1
+
+    def upsert_cut(self, face_id, cut_no, distance_m, cut_time, values, source, status, qc,
+                   excluded=None, *, time_source=None) -> bool:
+        """历史重导入：同一刀号覆盖旧记录（普通采集仍用 insert_cut 的 IGNORE 语义）。"""
+        with self.conn() as c:
+            c.execute(
+                "INSERT INTO cuts (face_id, cut_no, distance_m, cut_time, vals, source, status, qc,"
+                " excluded, ingested_at, time_source) VALUES (?,?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(face_id, cut_no) DO UPDATE SET distance_m=excluded.distance_m,"
+                " cut_time=excluded.cut_time, vals=excluded.vals, source=excluded.source,"
+                " status=excluded.status, qc=excluded.qc, excluded=excluded.excluded,"
+                " ingested_at=excluded.ingested_at, time_source=excluded.time_source",
+                (face_id, int(cut_no), distance_m, cut_time, _dumps(to_json_values(values)), source, status,
+                 _dumps(qc), _dumps(sorted(set(excluded or []))), now(), time_source))
+            return True
 
     def max_cut(self, face_id) -> int:
         with self.conn() as c:
             r = c.execute("SELECT MAX(cut_no) FROM cuts WHERE face_id=?", (face_id,)).fetchone()
             return int(r[0]) if r[0] is not None else 0
+
+    def cut_nos(self, face_id) -> set[int]:
+        """该面已入库的所有刀号集合；启动重放用它判断缺口，不用 max_cut 当水位线。"""
+        with self.conn() as c:
+            rows = c.execute("SELECT cut_no FROM cuts WHERE face_id=?", (face_id,)).fetchall()
+        return {int(r[0]) for r in rows}
 
     def get_cut(self, face_id, cut_no) -> dict | None:
         with self.conn() as c:
@@ -244,6 +281,43 @@ class Db:
                       "(SELECT cut_no FROM cuts WHERE face_id=? AND source=?)", (face_id, face_id, source))
             return c.execute("DELETE FROM cuts WHERE face_id=? AND source=?", (face_id, source)).rowcount
 
+    # ---------- opc_gaps（缺口记录器：只记事实，不参与计刀） ----------
+    @staticmethod
+    def _gap_row(r) -> dict:
+        d = dict(r)
+        if "in_maintenance" in d:
+            d["in_maintenance"] = bool(d["in_maintenance"])
+        return d
+
+    def add_gap(self, face_id, started_at, *, in_maintenance=False, cuts_before=None,
+                note=None) -> int:
+        with self.conn() as c:
+            return int(c.execute(
+                "INSERT INTO opc_gaps (face_id, started_at, in_maintenance, cuts_before, note,"
+                " created_at) VALUES (?,?,?,?,?,?)",
+                (face_id, str(started_at), int(bool(in_maintenance)),
+                 None if cuts_before is None else int(cuts_before), note, now())).lastrowid)
+
+    def close_gap(self, gap_id, ended_at, *, seconds=None, cuts_after=None) -> bool:
+        with self.conn() as c:
+            cur = c.execute("UPDATE opc_gaps SET ended_at=?, seconds=?, cuts_after=?"
+                            " WHERE id=? AND ended_at IS NULL",
+                            (str(ended_at), seconds, None if cuts_after is None else int(cuts_after),
+                             int(gap_id)))
+            return cur.rowcount == 1
+
+    def open_gap(self, face_id) -> dict | None:
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM opc_gaps WHERE face_id=? AND ended_at IS NULL"
+                          " ORDER BY id DESC LIMIT 1", (face_id,)).fetchone()
+        return self._gap_row(r) if r else None
+
+    def list_gaps(self, face_id, limit=200) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM opc_gaps WHERE face_id=? ORDER BY id DESC LIMIT ?",
+                             (face_id, int(limit))).fetchall()
+        return [self._gap_row(r) for r in rows]
+
     # ---------- model_versions ----------
     def _ver_row(self, r) -> dict:
         d = dict(r)
@@ -252,10 +326,30 @@ class Db:
         return d
 
     def next_version(self) -> str:
+        """原子分配全局版本号；多个训练子进程并发调用也不会重复。
+
+        旧实现先查 MAX(version) 再插入，并发时会拿到同一个版本号。现在用
+        counters 表在 BEGIN IMMEDIATE 内递增；首次使用从已有版本号初始化。
+        训练失败时版本号会像 rejected 记录一样被消耗，不回收。
+        """
         with self.conn() as c:
-            rows = c.execute("SELECT version FROM model_versions").fetchall()
-        nums = [int(r[0][1:]) for r in rows if r[0][1:].isdigit()]
-        return f"v{(max(nums) + 1) if nums else 1:04d}"
+            c.execute("BEGIN IMMEDIATE")
+            row = c.execute(
+                "SELECT value FROM counters WHERE name='model_version'").fetchone()
+            if row is None:
+                rows = c.execute("SELECT version FROM model_versions").fetchall()
+                nums = [int(r[0][1:]) for r in rows
+                        if r[0] and str(r[0])[1:].isdigit()]
+                last = max(nums) if nums else 0
+                value = last + 1
+                c.execute("INSERT INTO counters(name, value) VALUES('model_version', ?)",
+                          (value,))
+            else:
+                value = int(row[0]) + 1
+                c.execute("UPDATE counters SET value=? WHERE name='model_version'",
+                          (value,))
+            c.execute("COMMIT")
+            return f"v{value:04d}"
 
     def add_version(self, version, face_id, status, mode, train_from_cut, train_to_cut, includes_sim,
                     metrics, note=None, algorithm="RF_LSTM"):
@@ -335,6 +429,21 @@ class Db:
                              (face_id, int(target_cut))).fetchall()
         return {r["algorithm"] or "RF_LSTM": self._pred_row(r) for r in rows}
 
+    def prediction_peaks(self, face_id, algorithm, from_cut, to_cut) -> dict[int, float]:
+        """指定刀号区间内每次预测的峰值压力；首页迷你曲线用，一次查询取全。"""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT target_cut, vals FROM predictions WHERE face_id=? AND algorithm=?"
+                " AND target_cut>=? AND target_cut<=?",
+                (face_id, algorithm, int(from_cut), int(to_cut))).fetchall()
+        out: dict[int, float] = {}
+        for row in rows:
+            values = _loads(row["vals"]) or []
+            nums = [float(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            if nums:
+                out[int(row["target_cut"])] = round(max(nums), 2)
+        return out
+
     def score_prediction(self, face_id, target_cut, mae, baseline_mae, algorithm="RF_LSTM"):
         with self.conn() as c:
             c.execute("UPDATE predictions SET mae=?, baseline_mae=? WHERE face_id=? AND target_cut=? AND algorithm=?",
@@ -362,28 +471,9 @@ class Db:
             c.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)",
                           [(k, json.dumps(v)) for k, v in values.items()])
 
-    # ---------- train_requests ----------
-    def add_train_request(self, mode, requested_by, algorithm="RF_LSTM") -> int:
+    def delete_setting(self, key: str):
         with self.conn() as c:
-            return c.execute("INSERT INTO train_requests (mode, status, requested_by, algorithm, requested_at)"
-                             " VALUES (?, 'queued', ?, ?, ?)",
-                             (mode, requested_by, algorithm, now())).lastrowid
-
-    def next_train_request(self) -> dict | None:
-        with self.conn() as c:
-            r = c.execute("SELECT * FROM train_requests WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
-            return dict(r) if r else None
-
-    def update_train_request(self, rid, status, message=None):
-        col = "started_at" if status == "running" else "finished_at"
-        with self.conn() as c:
-            c.execute(f"UPDATE train_requests SET status=?, message=?, {col}=? WHERE id=?",
-                      (status, message, now(), rid))
-
-    def list_train_requests(self, limit=20) -> list[dict]:
-        with self.conn() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM train_requests ORDER BY id DESC LIMIT ?",
-                                               (limit,)).fetchall()]
+            c.execute("DELETE FROM settings WHERE key=?", (key,))
 
     # ---------- events（训练器 → 服务进程的通知队列）----------
     def add_event(self, type_, data) -> int:
@@ -401,3 +491,17 @@ class Db:
     def last_event_id(self) -> int:
         with self.conn() as c:
             return int(c.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
+
+    def recent_alerts(self, limit: int = 50) -> list[dict]:
+        """最近的持久化告警（events.type='alert'，按时间倒序）。"""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT data FROM events WHERE type='alert' ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        alerts = []
+        for row in rows:
+            data = _loads(row["data"])
+            if isinstance(data, dict):
+                alerts.append(data)
+        return alerts

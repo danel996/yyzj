@@ -25,15 +25,19 @@ def _clean(o):
     return o
 
 
-def message(type_: str, data) -> str:
-    return json.dumps({"type": type_, "ts": datetime.now().isoformat(timespec="seconds"), "data": _clean(data)},
-                      ensure_ascii=False)
+def message(type_: str, data, seq: int | None = None) -> str:
+    payload = {"type": type_, "ts": datetime.now().isoformat(timespec="seconds"), "data": _clean(data)}
+    if seq is not None:
+        payload["seq"] = int(seq)
+    return json.dumps(payload, ensure_ascii=False)
 
 
 class Hub:
     def __init__(self):
         # ws -> (face_id, queue)
         self.clients: dict[WebSocket, tuple[str, asyncio.Queue]] = {}
+        # 每个工作面一条单调递增的序号：前端据此忽略快照重复、发现丢包缺口。
+        self.seq: dict[str, int] = {}
         # 丢弃计数用于判断“卡顿后集中推送”是否由慢客户端/发送阻塞造成
         self.dropped = 0
         self._last_drop_log = 0.0
@@ -46,8 +50,14 @@ class Hub:
     def remove(self, ws: WebSocket):
         self.clients.pop(ws, None)
 
+    def current_seq(self, face_id: str) -> int:
+        """该面已经发布的最后一条消息序号；用于 snapshot 的 last_seq。"""
+        return int(self.seq.get(face_id, 0))
+
     def publish(self, face_id: str, type_: str, data):
-        msg = message(type_, data)
+        seq = self.current_seq(face_id) + 1
+        self.seq[face_id] = seq
+        msg = message(type_, data, seq)
         for client_face, q in self.clients.values():
             if client_face != face_id:
                 continue

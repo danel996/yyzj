@@ -13,11 +13,12 @@ def build_ctx(cfg, db, cuts):
 
 def train(cfg, ctx, first, mode, base=None, log=print):
     return models.train_ensemble(ctx["V"][:first], ctx["dt"][:first], cfg.train, base=base,
-                                 log=log, inv=ctx["inv"][:first])
+                                 log=log, inv=ctx["inv"][:first], cancel=ctx.get("cancel"))
 
 
 def refit(cfg, model, ctx, log=print):
-    return models.refit(model, ctx["V"], ctx["dt"], cfg.train, inv=ctx["inv"])
+    return models.refit(model, ctx["V"], ctx["dt"], cfg.train, inv=ctx["inv"],
+                        cancel=ctx.get("cancel"))
 
 
 def evaluate(cfg, model, ctx, first):
@@ -33,4 +34,7 @@ def load(models_dir, version):
 
 
 def make_predictor(cfg, db, model, version):
+    n = int(cfg.face.n_supports)
+    if len(model.means) != n:
+        raise ValueError(f"RF_LSTM 模型支架数 {len(model.means)} 与当前面 {n} 不一致")
     return RfLstmPredictor(cfg=cfg, db=db, ens=model, version=version)

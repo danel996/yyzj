@@ -1,5 +1,5 @@
 @echo off
-rem Build development source package: excludes .pixi/, web/node_modules/, var/.
+rem Build development source package: excludes .pixi/ (root and nested), web/node_modules/, var/.
 rem Output: packages\yyzj-dev-YYYYMMDD-HHMMSS.zip
 rem ASCII only; no labels/goto.
 chcp 65001 >nul

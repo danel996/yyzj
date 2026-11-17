@@ -21,6 +21,17 @@ export interface QcReport {
   bad_supports?: number[];
   /** 待审原因：manual / 拦截规则 / excluded_ratio / sampled / regression / deviation */
   review_reason?: string | null;
+  /** 只读：同一刀在各算法有效口径下的有效/无效支架明细 */
+  algorithm_validity?: Record<string, {
+    algorithm: string;
+    total: number;
+    valid: number;
+    invalid: number[];
+    min: number;
+    min_inclusive: boolean;
+    max: number | null;
+    max_inclusive: boolean;
+  }>;
 }
 
 export interface CutSummary {
@@ -58,6 +69,8 @@ export interface HydraulicCut {
   cut_no: number;
   distance_m: number;
   cut_time?: string | null;
+  /** OPC 源时间（仅实时 reading 消息带，入库快照可能没有） */
+  source_time?: string | null;
   values: CutValues;
   status?: ReviewStatus;
   source?: string;
@@ -249,15 +262,375 @@ export interface Snapshot {
   reading: HydraulicCut | null;
   prediction: Prediction | null;
   alerts: AlertItem[];
+  /** 快照构建前的最后一条消息序号；前端据此忽略重复/滞后的增量消息 */
+  last_seq?: number;
 }
 
 /** 工作面列表项 */
-export interface FaceInfo {
+export type FaceTrainingState =
+  | 'no_history'
+  | 'unloaded'
+  | 'not_started'
+  | 'running'
+  | 'failed'
+  | 'cancelled'
+  | 'partial'
+  | 'done';
+
+/** 首页部署流程“训练模型”步骤的状态；由 /faces 返回，前端不要自行拼接。 */
+export interface FaceTraining {
+  state: FaceTrainingState;
+  job_id: number | null;
+  job_status: string | null;
+  progress: number;
+  message: string | null;
+  ready: number;
+  total: number;
+  missing: string[];
+  retryable: boolean;
+}
+
+/** OPC UA 连接概况（/opc/status） */
+export interface OpcStatus {
+  face_id: string;
+  name: string;
+  connected: boolean;
+  task_running: boolean;
+  url: string;
+  host: string;
+  port: number | null;
+  source_type: string;
+  tag: string;
+  refresh_seconds: number;
+  device_type: string;
+  device_count: number;
+  points: string[];
+  point_count: number;
+  tag_count: number;
+  last_read_at: string | null;
+  last_error: string | null;
+  last_error_at: string | null;
+  paused_at: string | null;
+  maintenance: {
+    enabled: boolean;
+    start_hour: number;
+    end_hour: number;
+    in_window: boolean;
+    paused: boolean;
+    manual_resume: boolean;
+    override_until: string | null;
+    next_start: string | null;
+    next_resume: string | null;
+  };
+  clock: {
+    local: string;
+    opc: string | null;
+    offset_seconds: number | null;
+    source: 'opc' | 'cached' | 'local';
+    synced_at: string | null;
+    stale: boolean;
+    error: string | null;
+    warning: string | null;
+  };
+}
+
+/** /opc/test 单个点位样本 */
+export interface OpcTestSample {
+  support: number;
+  point: string;
+  node_id: string;
+  value: unknown;
+  data_type?: string | null;
+  status?: string | null;
+  source_timestamp?: string | null;
+  server_timestamp?: string | null;
+  error?: string | null;
+}
+
+/** /opc/test 结果 */
+export interface OpcTestResult {
+  ok: boolean;
+  connected: boolean;
+  error?: string;
+  url?: string;
+  namespace_index?: number;
+  namespaces?: Array<{ index: number; uri: string }>;
+  rows?: number;
+  tested_support?: number;
+  tested_supports?: number[];
+  sample?: Record<string, unknown> | null;
+  samples?: OpcTestSample[];
+  warnings: string[];
+}
+
+/** 工作面 profile 数据源 */
+export interface ProfileSource {
+  type: string;
+  url: string;
+  namespace_index: number;
+  timeout_seconds: number;
+  node_id_mode: string;
+  node_id_template: string;
+  index_start: number;
+  index_end: number;
+  index_step: number;
+  points: string[];
+  point_ids: Record<string, string>;
+  refresh_seconds: number;
+  time_step_seconds: number;
+  tag: string;
+  /** 是否启用该面的 OPC 采集任务 */
+  enabled: boolean;
+  /** OPC 安全策略；None 表示不加密 */
+  security_policy: string;
+  username: string;
+  /** 密码不回显；留空表示沿用原密码 */
+  password: string;
+  /** 只读：服务端是否已保存密码 */
+  password_configured?: boolean;
+  /** 是否已完成首页“配置 OPC”步骤 */
+  configured: boolean;
+}
+
+/** 工作面 profile 识别参数 */
+export interface ProfileRecognizer {
+  model: string;
+  state: string;
+  decision_minutes: number;
+  start_cut: number;
+  base_distance_m: number;
+  maintenance_start_hour: number;
+  maintenance_end_hour: number;
+  pressure_min: number;
+  pressure_max: number;
+  fill_value: number;
+  threshold: number | null;
+  min_gap_bins: number | null;
+  valid_ratio_min: number | null;
+}
+
+/** 可编辑的完整工作面配置 */
+export interface FacePayload {
   id: string;
   name: string;
   n_supports: number;
+  step_m: number;
+  support_spacing_m: number | null;
+  face_length_m: number | null;
+  history_xlsx: string;
+  history_meta?: Record<string, unknown> | null;
   algorithms: string[];
+  source: ProfileSource;
+  recognizer: ProfileRecognizer;
+  revision?: number | null;
+  onboarding?: string;
+  onboarding_reason?: string;
+}
+
+/** /faces 列表项 */
+export interface FaceSummary {
+  id: string;
+  name: string;
+  n_supports: number;
+  step_m: number;
+  support_spacing_m?: number | null;
+  face_length_m?: number | null;
+  url: string;
+  tag: string;
+  algorithms: string[];
+  revision: number;
+  loaded: boolean;
+  onboarding?: string;
+  ready?: boolean;
+  missing_algorithms?: string[];
+  reason?: string;
+  running: boolean;
+  connected: boolean;
+  maintenance_paused: boolean;
+  model_ready: boolean;
+  prediction_ready: Record<string, boolean>;
+  /** 部署流程“训练模型”步骤的状态；旧接口没有时前端按 prediction_ready 兜底 */
+  training?: FaceTraining | null;
+  history_cuts: number | null;
+  /** 是否已导入历史数据 xlsx */
+  history_imported: boolean;
+  /** 是否已完成首页“配置 OPC”步骤 */
+  source_configured: boolean;
+  /** 待处理（status=pending）刀数；服务端未提供时为 null */
+  pending_count?: number | null;
+  /** 近 20 刀立柱峰值压力（MPa，按刀号升序） */
+  spark?: number[] | null;
+  /** 与 spark 对齐的预测峰值；某刀没有预测时为 null */
+  spark_pred?: (number | null)[] | null;
+  /** spark 最后一刀对应的刀号 */
+  spark_cut?: number | null;
+  last_read_at: string | null;
+  /** 本机与 OPC 的时钟偏差（秒）；未同步时为 null */
+  clock_offset_seconds?: number | null;
+  last_error: string | null;
+  restart_required: boolean;
   default: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+/** /faces/{id} */
+export interface FaceDetail {
+  profile: FacePayload;
+  file: string | null;
+  revision: number;
+  mtime: string | null;
+  loaded: boolean;
+  onboarding?: string;
+  onboarding_reason?: string;
+  ready?: boolean;
+  missing_algorithms?: string[];
+  running: boolean;
+  runtime: {
+    face_id: string;
+    db_max_cut: number;
+    state: { path: string | null; exists: boolean; events?: number; last_minute?: string | null; error?: string };
+  } | null;
+  restart_required: string[];
+  warnings: string[];
+  unknown_keys: string[];
+}
+
+/** /faces/validate */
+export interface FaceValidation {
+  ok: boolean;
+  errors: { field: string; message: string }[];
+  warnings: { field: string; message: string }[];
+  normalized: FacePayload | null;
+  impact: {
+    display: string[];
+    hot: string[];
+    restart_required: string[];
+    blocked: string[];
+  };
+  unknown_keys?: string[];
+}
+
+/** 工作面保存结果 */
+export interface FaceSaveResult {
+  saved: boolean;
+  id?: string;
+  file: string | null;
+  backup?: string | null;
+  revision: number;
+  applied: {
+    opc_restarted: boolean;
+    connected: boolean | null;
+    fields: string[];
+    reason?: string;
+    error: string | null;
+    rolled_back: boolean;
+  };
+  restart_required: string[];
+  warnings?: { field: string; message: string }[];
+}
+
+export interface Job {
+  id: number;
+  kind: 'bootstrap' | 'train';
+  face_id: string;
+  algorithm: string | null;
+  mode: string | null;
+  force: boolean;
+  params: Record<string, unknown>;
+  status: 'queued' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
+  progress: number;
+  message: string | null;
+  log_path: string | null;
+  boot_id: string | null;
+  cancel_requested: boolean;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  log_tail?: string;
+}
+
+export interface ProcessStatus {
+  kind: 'trainer';
+  face_id: string;
+  pid: number | null;
+  status: string;
+  message: string | null;
+  log_path: string | null;
+  started_at: string | null;
+  heartbeat_at: string | null;
+}
+
+export interface SystemConfig {
+  sections: Record<string, { data: Record<string, unknown>; revision: number; updated_at: string }>;
+  digest: string;
+  boot_digest: string;
+  restart_required: boolean;
+}
+
+/** /healthz */
+export interface HealthStatus {
+  ok: boolean;
+  boot_id: string;
+  model_loaded?: boolean;
+  faces?: string[];
+  restart_required?: boolean;
+  pid?: number;
+  data_dir?: string;
+  data_writable?: boolean;
+  data_free_gb?: number | null;
+}
+
+/** xlsx 解析结果 */
+export interface HistoryIssue {
+  level: 'error' | 'warning';
+  code: string;
+  field: string;
+  message: string;
+  supports?: number[];
+}
+
+export interface XlsxSummary {
+  file: string;
+  relative_path: string;
+  sheet: string;
+  header_row: number;
+  format?: 'wide' | 'long';
+  n_supports: number;
+  cuts: number;
+  first_cut: number;
+  last_cut: number;
+  last_distance_m: number;
+  support_spacing_m?: number | null;
+  step_m?: number | null;
+  face_length_m?: number | null;
+  missing_ratio?: number;
+  invalid_ratio?: number;
+  distance_monotonic?: boolean;
+  duplicate_distances?: number;
+  approved_cut_count?: number;
+  issues?: HistoryIssue[];
+  suggested: {
+    n_supports: number;
+    step_m: number | null;
+    support_spacing_m?: number | null;
+    start_cut: number;
+    base_distance_m: number;
+  };
+  warnings: string[];
+}
+
+/** /faces/{id}/config 的单段配置 */
+export interface FaceConfigSection {
+  data: Record<string, unknown>;
+  revision: number;
+  updated_at: string;
+}
+
+export interface FaceConfigResponse {
+  face_id: string;
+  sections: Record<string, FaceConfigSection>;
+  effective: Record<string, Record<string, unknown>>;
 }
 
 /** WebSocket 消息信封 */
@@ -265,4 +638,6 @@ export interface RealtimeMessage<T = unknown> {
   type: string;
   ts: string;
   data: T;
+  /** per-face 单调序号；ping 等全局消息没有该字段 */
+  seq?: number;
 }

@@ -1,6 +1,30 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios';
 import { API_BASE } from '@/config';
-import type { CutDetail, CutSummary, FaceInfo, HistorySupport, ModelInfo, ModelList, ReviewList, Settings, SurfaceData, TrainRequest } from './types';
+import type {
+  CutDetail,
+  CutSummary,
+  FaceDetail,
+  FaceConfigResponse,
+  FacePayload,
+  FaceSaveResult,
+  FaceSummary,
+  FaceValidation,
+  HealthStatus,
+  HistorySupport,
+  Job,
+  ModelInfo,
+  ModelList,
+  OpcStatus,
+  OpcTestResult,
+  ProcessStatus,
+  ProfileSource,
+  ReviewList,
+  Settings,
+  SurfaceData,
+  SystemConfig,
+  TrainRequest,
+  XlsxSummary
+} from './types';
 
 /** 服务端返回体里的 detail 可能是字符串，也可能是校验错误数组 */
 type Detail = string | { msg?: string }[] | Record<string, unknown>;
@@ -19,7 +43,8 @@ export function setActiveFace(faceId: string) {
 
 http.interceptors.request.use((config) => {
   if (activeFace) {
-    config.params = { ...(config.params || {}), face: activeFace };
+    // 显式传入的 face 优先；否则补当前工作面。
+    config.params = { face: activeFace, ...(config.params || {}) };
   }
   return config;
 });
@@ -28,6 +53,13 @@ function errorMessage(error: AxiosError<{ detail?: Detail }>): string {
   const detail = error.response?.data?.detail;
   if (typeof detail === 'string') return detail;
   if (Array.isArray(detail) && detail.length > 0) return detail.map((d) => d.msg ?? '').join('；');
+  if (detail && typeof detail === 'object') {
+    const obj = detail as Record<string, unknown>;
+    if (typeof obj.message === 'string') return obj.message;
+    if (Array.isArray(obj.errors) && obj.errors.length > 0) {
+      return obj.errors.map((item) => (item as { message?: string }).message ?? '').filter(Boolean).join('；');
+    }
+  }
   if (error.code === 'ECONNABORTED') return '请求超时，请检查服务端是否运行';
   if (!error.response) return '无法连接服务端，请检查网络或 pixi run serve';
   return `请求失败（${error.response.status}）`;
@@ -39,11 +71,25 @@ http.interceptors.response.use(
 );
 
 // ---------- 工作面 ----------
-export const fetchFaces = () => http.get<FaceInfo[]>('/faces').then((r) => r.data);
+
+/** OPC UA 连接概况（地址、设备/测点数量、最近采集与错误） */
+export const fetchOpcStatus = () => http.get<OpcStatus>('/opc/status').then((r) => r.data);
+
+/** 用当前表单参数测试 OPC 连接/NodeId 映射；不保存配置。 */
+export const testOpc = (source: ProfileSource) =>
+  http.post<OpcTestResult>('/opc/test', source).then((r) => r.data);
 
 /** 切换当前工作面；active 模式下服务端会停止旧 OPC 连接并启动新连接。 */
 export const activateFace = (faceId: string) =>
-  http.post('/faces/activate', null, { params: { face: faceId } }).then((r) => r.data);
+  http.post(`/faces/${encodeURIComponent(faceId)}/activate`).then((r) => r.data);
+
+/** 让指定工作面的 OPC 采集循环立即重连。 */
+export const reconnectOpc = (faceId: string) =>
+  http
+    .post<{ face: string; requested: boolean; started: boolean }>(
+      `/faces/${encodeURIComponent(faceId)}/opc/reconnect`
+    )
+    .then((r) => r.data);
 
 // ---------- 数据审核 ----------
 export const fetchReviewCuts = (status: string, limit = 200) =>
@@ -94,3 +140,121 @@ export const requestTrain = (mode: 'finetune' | 'full', algorithm?: string) =>
   http
     .post<{ id: number; status: string; algorithm?: string }>('/train', algorithm ? { mode, algorithm } : { mode })
     .then((r) => r.data);
+
+// ---------- 工作面配置 ----------
+export const fetchFaceList = () => http.get<FaceSummary[]>('/faces').then((r) => r.data);
+
+export const fetchFace = (id: string) =>
+  http.get<FaceDetail>(`/faces/${encodeURIComponent(id)}`).then((r) => r.data);
+
+export const fetchFaceConfig = (id: string) =>
+  http.get<FaceConfigResponse>(`/faces/${encodeURIComponent(id)}/config`).then((r) => r.data);
+
+export const updateFaceConfig = (id: string, section: string, data: Record<string, unknown>, revision?: number) =>
+  http
+    .put(`/faces/${encodeURIComponent(id)}/config/${encodeURIComponent(section)}`, { data, revision })
+    .then((r) => r.data);
+
+export const validateFace = (payload: FacePayload) =>
+  http.post<FaceValidation>('/faces/validate', payload).then((r) => r.data);
+
+export const createFace = (payload: FacePayload) =>
+  http.post<FaceSaveResult>('/faces', payload).then((r) => r.data);
+
+export const updateFace = (id: string, payload: FacePayload) =>
+  http.put<FaceSaveResult>(`/faces/${encodeURIComponent(id)}`, payload).then((r) => r.data);
+
+export const deleteFace = (id: string, deleteData = false) =>
+  http
+    .delete(`/faces/${encodeURIComponent(id)}`, {
+      params: { confirm: id, delete_data: deleteData }
+    })
+    .then((r) => r.data);
+
+/** 原始字节上传 xlsx，解析后由前端确认是否应用到表单。 */
+export const uploadFaceXlsx = (id: string, file: File) =>
+  http
+    .post<XlsxSummary>(`/faces/${encodeURIComponent(id)}/history`, file, {
+      params: { filename: file.name },
+      headers: { 'Content-Type': 'application/octet-stream' },
+      timeout: 120000
+    })
+    .then((r) => r.data);
+
+export const bootstrapFace = (id: string, algorithms?: string[], force = false,
+                              parallel?: boolean) =>
+  http
+    .post<{ job: Job }>(`/faces/${encodeURIComponent(id)}/bootstrap`,
+                        { algorithms, force, parallel })
+    .then((r) => r.data);
+
+export const resetFace = (id: string) =>
+  http
+    .post(`/faces/${encodeURIComponent(id)}/reset`, { confirm: id })
+    .then((r) => r.data);
+
+// ---------- 任务 / 训练器 / 系统 ----------
+export const fetchJobs = (params: { face?: string; kind?: string; status?: string; limit?: number } = {}) =>
+  http.get<Job[]>('/jobs', { params }).then((r) => r.data);
+
+export const fetchJob = (id: number) => http.get<Job>(`/jobs/${id}`).then((r) => r.data);
+
+export const cancelJob = (id: number) => http.post(`/jobs/${id}/cancel`).then((r) => r.data);
+
+export const fetchJobLog = (id: number) =>
+  http.get<{ job_id: number; text: string }>(`/jobs/${id}/log`).then((r) => r.data);
+
+export const fetchTrainer = () =>
+  http
+    .get<{ running: boolean; process: ProcessStatus | null; queued: number; running_jobs: number }>('/trainer')
+    .then((r) => r.data);
+
+export const startTrainer = () => http.post('/trainer/start').then((r) => r.data);
+export const stopTrainer = () => http.post('/trainer/stop').then((r) => r.data);
+
+export const fetchSystemConfig = () => http.get<SystemConfig>('/system/config').then((r) => r.data);
+
+export const updateSystemConfig = (section: string, data: Record<string, unknown>, revision?: number) =>
+  http.put(`/system/config/${section}`, { data, revision }).then((r) => r.data);
+
+export const resetAll = () =>
+  http.post('/system/reset', { confirm: 'RESET-ALL' }).then((r) => r.data);
+
+export const fetchSystemLog = (name: 'serve' | 'trainer') =>
+  http.get<{ name: string; text: string }>('/system/logs', { params: { name } }).then((r) => r.data);
+
+export const setMaintenance = (faceId: string, action: 'resume' | 'auto') =>
+  http
+    .post('/opc/maintenance', null, { params: { face: faceId, action } })
+    .then((r) => r.data);
+
+export const requestServeRestart = (reason: string) =>
+  http
+    .post<{ restarting: boolean; supervised: boolean; exit_code: number; boot_id: string }>(
+      '/system/restart',
+      { confirm: true, reason }
+    )
+    .then((r) => r.data);
+
+export const fetchHealth = () => http.get<HealthStatus>('/healthz').then((r) => r.data);
+
+// ---------- 导出：标准逐刀表，可直接从「历史数据」重新导入 ----------
+/** 下载当前工作面的全部刀（xlsx）。显式带 face，避免依赖全局 activeFace。 */
+export async function exportCuts(face?: string) {
+  const res = await http.get('/export', {
+    params: face ? { face } : undefined,
+    responseType: 'blob',
+    timeout: 300000
+  });
+  const disposition = String(res.headers['content-disposition'] || '');
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  const filename = match ? decodeURIComponent(match[1]) : `逐刀表_${face || 'face'}.xlsx`;
+  const url = URL.createObjectURL(res.data as Blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

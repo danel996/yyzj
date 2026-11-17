@@ -20,19 +20,21 @@
     >
       <div class="drawer-head">
         <el-segmented v-model="tab" :options="TAB_OPTIONS" size="small" class="drawer-tabs" @change="handleTabChange" />
+        <span class="mode-chip">{{ REVIEW_MODE_TEXT[store.settings.review_mode] }}</span>
         <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
       </div>
 
       <!-- ===== 数据审核 ===== -->
       <div v-show="tab === 'review'" class="drawer-body">
-        <div class="drawer-row">
-          <span>当前模式：{{ REVIEW_MODE_TEXT[store.settings.review_mode] }}</span>
-          <span>列表</span>
-          <el-select v-model="filter" style="width: 110px" @change="handleFilterChange">
+        <div class="drawer-row toolbar">
+          <el-select v-model="filter" style="width: 108px" size="small" @change="handleFilterChange">
             <el-option label="待处理" value="pending" />
             <el-option label="已作废" value="rejected" />
             <el-option label="已确认/放行" value="approved" />
           </el-select>
+          <span class="qc-hint">
+            {{ filter === 'pending' ? `待处理 ${store.pendingCount} 刀` : `已选 ${selection.length} 条` }}
+          </span>
           <el-button
             v-if="filter === 'pending' && !store.pendingCount"
             link
@@ -41,16 +43,20 @@
           >
             查看已确认/放行数据
           </el-button>
-        </div>
-
-        <div class="drawer-row">
-          <span>已选 {{ selection.length }} 条</span>
-          <template v-if="batchMode">
-            <el-button type="success" plain @click="handleBatchSelected('approve')">批量确认</el-button>
-            <el-button type="danger" plain @click="handleBatchSelected('reject')">批量作废</el-button>
-          </template>
-          <el-button type="success" plain :disabled="!store.pendingCount" @click="handleBatchApprove">全部确认</el-button>
-          <el-button type="danger" plain :disabled="!store.pendingCount" @click="handleBatchRejectAll">全部作废</el-button>
+          <div class="toolbar-actions">
+            <template v-if="selection.length > 1">
+              <el-button type="success" plain size="small" @click="handleBatchSelected('approve')">批量确认</el-button>
+              <el-button type="danger" plain size="small" @click="handleBatchSelected('reject')">批量作废</el-button>
+            </template>
+            <template v-else-if="filter === 'pending'">
+              <el-button type="success" plain size="small" :disabled="!store.pendingCount" @click="handleBatchApprove">
+                全部确认
+              </el-button>
+              <el-button type="danger" plain size="small" :disabled="!store.pendingCount" @click="handleBatchRejectAll">
+                全部作废
+              </el-button>
+            </template>
+          </div>
         </div>
 
         <div class="drawer-list">
@@ -67,62 +73,61 @@
             @selection-change="handleSelectionChange"
           >
             <el-table-column type="selection" width="36" />
-            <el-table-column prop="cut_no" label="刀号" width="50" />
+            <el-table-column prop="cut_no" label="刀号" width="52" />
             <el-table-column label="推进(m)" width="66">
               <template #default="{ row }">{{ fmt(row.distance_m, 1) }}</template>
             </el-table-column>
-            <el-table-column prop="cut_time" label="进刀时间" width="128" />
+            <el-table-column prop="cut_time" label="进刀时间" width="126" />
             <el-table-column label="状态" width="72">
               <template #default="{ row }">
                 <el-tag :type="reviewTagType(row.status)" size="small">{{ cutStatusText(row.status) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="待处理原因" width="96">
+            <el-table-column label="原因 / 数据情况" min-width="170">
               <template #default="{ row }">
-                <el-tag
-                  v-if="row.status === 'pending' && row.review_reason"
-                  :type="reviewReasonTagType(row.review_reason)"
-                  size="small"
-                >
-                  {{ reviewReasonText(row.review_reason) }}
-                </el-tag>
-                <span v-else>—</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="数据情况" width="160">
-              <template #default="{ row }">{{ issueSummary(row) }}</template>
-            </el-table-column>
-            <el-table-column label="已忽略支架">
-              <template #default="{ row }">
-                <span :title="ignoredTitle(row)">{{ ignoredText(row) }}</span>
+                <div class="reason-cell">
+                  <el-tag
+                    v-if="row.status === 'pending' && row.review_reason"
+                    :type="reviewReasonTagType(row.review_reason)"
+                    size="small"
+                  >
+                    {{ reviewReasonText(row.review_reason) }}
+                  </el-tag>
+                  <span class="issue-text">{{ issueSummary(row) }}</span>
+                  <span v-if="row.excluded?.length" class="excluded-chip" :title="ignoredTitle(row)">
+                    忽略 {{ row.excluded.length }} 个
+                  </span>
+                </div>
               </template>
             </el-table-column>
           </el-table>
         </div>
 
         <div v-show="singleMode" class="detail-block">
-          <div class="drawer-row">{{ detailInfo }}</div>
+          <div class="detail-head">
+            <div class="detail-info">{{ detailInfo }}</div>
+            <div class="detail-actions">
+              <el-button type="success" size="small" :disabled="!canReview" @click="handleReview('approve')">确认</el-button>
+              <el-button type="danger" size="small" :disabled="!canReview" @click="handleReview('reject')">作废</el-button>
+            </div>
+          </div>
           <div ref="detailEl" class="detail-chart"></div>
 
           <div class="drawer-row">
             <el-button link type="primary" @click="toggleAdvanced">
-              {{ advanced ? '▾' : '▸' }} 高级：手动调整忽略支架
+              {{ advanced ? '▾' : '▸' }} 更多：手动调整忽略支架
             </el-button>
           </div>
           <div v-show="advanced" class="drawer-row">
             <span>忽略支架</span>
             <el-input v-model="excludeText" placeholder="如 12,35,100" aria-label="忽略支架号" style="width: 180px" @change="applyExcludeInput" />
-            <el-button type="warning" plain :disabled="!selected" @click="excludeBadSupports">忽略异常支架</el-button>
+            <el-button type="warning" plain @click="excludeBadSupports">忽略异常支架</el-button>
             <span class="qc-hint">{{ excludedHint }}</span>
           </div>
           <div v-show="advanced" class="drawer-row qc-hint">提示：点击曲线上的点可忽略/恢复该支架</div>
-          <div class="drawer-row">
-            <el-button type="success" :disabled="!canReview" @click="handleReview('approve')">确认</el-button>
-            <el-button type="danger" :disabled="!canReview" @click="handleReview('reject')">作废</el-button>
-          </div>
         </div>
-        <div v-show="!singleMode" class="drawer-row">
-          {{ batchMode ? `已选 ${selection.length} 条，批处理模式：用上方“批量确认/批量作废”处理` : '点击一行或勾选一行查看详情' }}
+        <div v-show="!singleMode" class="drawer-row qc-hint">
+          {{ batchMode ? `已选 ${selection.length} 条，可批量确认/作废` : '点击一行查看详情；勾选多行可批量处理' }}
         </div>
       </div>
 
@@ -145,7 +150,8 @@
 
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from 'element-plus';
-import * as echarts from 'echarts';
+import echarts from '@/utils/echarts';
+import type { EChartsType } from 'echarts/core';
 import {
   approveCut,
   batchApprove,
@@ -227,9 +233,9 @@ const reviewReasonTagType = (reason: string) => REVIEW_REASON_TAG[reason] ?? 'wa
 const reviewReasonText = (reason?: string | null) => (reason ? REVIEW_REASON_TEXT[reason] ?? reason : '-');
 
 // ---------- 详情图 ----------
-let detailChart: echarts.ECharts | null = null;
+let detailChart: EChartsType | null = null;
 
-function ensureDetailChart(): echarts.ECharts | null {
+function ensureDetailChart(): EChartsType | null {
   if (!detailChart && detailEl.value) {
     detailChart = echarts.init(detailEl.value);
     detailChart.on('click', handleDetailClick);
@@ -419,12 +425,6 @@ function excludeBadSupports() {
 }
 
 /** 表格里只展示前 8 个支架号，避免异常支架很多时撑破单元格；完整列表在 title 中 */
-function supportSummary(values: number[]): string {
-  const sorted = [...new Set(values)].sort((a, b) => a - b);
-  const head = sorted.slice(0, 8).map((n) => `#${n}`).join(' ');
-  return sorted.length > 8 ? `${head} 等 ${sorted.length} 个` : head;
-}
-
 function issueSummary(row: any): string {
   const cut = row as CutSummary;
   const details = cut.issues_detail ?? (cut.issues ?? []).map((rule) => ({ rule, count: 0, supports: [] }));
@@ -438,11 +438,6 @@ function issueSummary(row: any): string {
         : `${label}（${item.count} 个）`;
     })
     .join('；');
-}
-
-function ignoredText(row: any): string {
-  const cut = row as CutSummary;
-  return cut.excluded?.length ? supportSummary(cut.excluded) : '—';
 }
 
 function ignoredTitle(row: any): string {
@@ -692,6 +687,67 @@ defineExpose({ open, close, toggle });
 .drawer-tabs {
   flex: 0 0 auto;
   margin-right: auto;
+}
+
+.mode-chip {
+  padding: 1px 8px;
+  border: 1px solid #1e3a5a;
+  border-radius: 10px;
+  color: #90caf9;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.toolbar {
+  justify-content: flex-start;
+}
+
+.toolbar-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.reason-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.issue-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.excluded-chip {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 235, 59, 0.35);
+  border-radius: 8px;
+  color: #ffeb3b;
+  font-size: 10px;
+}
+
+.detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.detail-info {
+  flex: 1;
+  min-width: 0;
+  color: #90caf9;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.detail-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .drawer-body {

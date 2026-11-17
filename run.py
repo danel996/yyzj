@@ -2,20 +2,18 @@
 
 用法（在本文件所在目录执行，Windows 下 .bat 是同样命令的双击版本）：
 
-    python run.py bootstrap   # 按工作面 profile 导入历史并训练初始模型（每次一个算法）
-    python run.py sim         # 启动 OPC UA mock 服务器（本地演示）
     python run.py serve       # 大屏 + API：http://127.0.0.1:8000/
-    python run.py trainer     # 训练器守护进程（trainer daemon 的简写）
-    python run.py trainer once --face <id> --mode full
-    python run.py reset       # 清空运行数据（var/ 整个删除）；reset --face <id> 只清一个面
+    python run.py check       # 自检：解释器、依赖、配置库、工作面、前端产物
     python run.py test        # 运行 pytest
-    python run.py check       # 自检：Python 版本、依赖、配置、数据文件
     python run.py web-build   # 构建前端（需要 Node.js，产物已在仓库内）
 
-任何命令后面的参数都会原样透传给对应的子命令，例如：
+开发/应急命令：
 
-    python run.py serve --host 0.0.0.0 --port 8080
-    python run.py sim --scenario faulty --seed 3 --count 20
+    python run.py trainer ... # 训练器 CLI；现场请用页面“系统运维”
+    python run.py sim ...     # OPC mock CLI：固定回放 40109 历史数据
+    python run.py reset ...   # 删除运行数据；现场请用页面的清空/删除操作
+
+所有命令都支持 `--config-db <path>`（默认 `config/yyzj.db`）；不再读取 TOML。
 
 本文件只依赖标准库，导入各业务模块放在命令内部，这样 check 在依赖损坏时也能跑。
 """
@@ -44,7 +42,7 @@ REQUIRED = [
     ("numpy", "numpy"), ("pandas", "pandas"), ("sklearn", "scikit-learn"),
     ("tensorflow", "tensorflow"), ("openpyxl", "openpyxl"), ("fastapi", "fastapi"),
     ("uvicorn", "uvicorn"), ("websockets", "websockets"),
-    ("tomli", "tomli"), ("joblib", "joblib"), ("lightgbm", "lightgbm"), ("torch", "torch"),
+    ("joblib", "joblib"), ("lightgbm", "lightgbm"), ("torch", "torch"),
     ("asyncua", "asyncua"),
 ]
 # TensorFlow 2.20 没有 3.13 以上、3.9 以下的官方轮子
@@ -56,6 +54,7 @@ COMMANDS = {
     "serve": "大屏 + API 服务",
     "trainer": "训练器（默认 daemon；可跟 bootstrap / once）",
     "reset": "清空运行数据 var/（可 --face 只清某面）",
+    "export": "导出当前工作面的全部刀为标准逐刀表（xlsx）",
     "test": "运行测试",
     "check": "环境与配置自检",
     "web-build": "构建前端 web/dist（需要 Node.js）",
@@ -100,13 +99,13 @@ def interpreter_kind() -> str:
 
 def cmd_check(argv: list[str] | None = None) -> int:
     argv = list(argv or [])
-    faces_dir = None
-    if "--faces-dir" in argv:
-        i = argv.index("--faces-dir")
+    config_db = None
+    if "--config-db" in argv:
+        i = argv.index("--config-db")
         if i + 1 >= len(argv):
-            print("× --faces-dir 需要一个目录")
+            print("× --config-db 需要一个路径")
             return 1
-        faces_dir = argv[i + 1]
+        config_db = argv[i + 1]
     kind = interpreter_kind()
     print(f"解释器：{sys.executable}（{kind}）")
     ok = check_python()
@@ -122,22 +121,19 @@ def cmd_check(argv: list[str] | None = None) -> int:
         print(f"√ 依赖齐全（{len(REQUIRED)} 个核心包）")
     try:
         from yyzj.config import load_config
-        cfg = load_config(faces_dir=faces_dir, require_profiles=False)
+        cfg = load_config(config_db=config_db)
         from yyzj.core.algorithms import enabled_algorithms
+        print(f"√ 配置库 {cfg.config_db}：默认工作面 {cfg.app.default_face or '（空）'}，"
+              f"监听 {cfg.server.host}:{cfg.server.port}")
         if not cfg.face_ids:
-            print(f"× 未找到工作面 profile：{cfg.profiles_dir}")
-            print("  请从 configs\\faces.example\\ 复制一个 .toml 到该目录后重试。")
-            ok = False
-        else:
-            print(f"√ 配置 config.toml：默认工作面 {cfg.app.default_face}，"
-                  f"监听 {cfg.server.host}:{cfg.server.port}，profile 目录 {cfg.profiles_dir}")
-            for fid in cfg.face_ids:
-                fc = cfg.for_face(fid)
-                print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
-                      f"source=opcua，算法={', '.join(enabled_algorithms(fc)) or '无'}")
-                hist = fc.path(fc.face.history_xlsx)
-                print(f"    {'√' if hist.exists() else '×'} 历史数据 {hist}")
-                print(f"    {'√' if fc.db_path.exists() else '·'} 本地库 {fc.db_path}")
+            print("· 还没有工作面；启动 serve 后打开页面新建第一个工作面")
+        for fid in cfg.face_ids:
+            fc = cfg.for_face(fid)
+            print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
+                  f"source=opcua，算法={', '.join(enabled_algorithms(fc)) or '无'}")
+            hist = fc.path(fc.face.history_xlsx)
+            print(f"    {'√' if hist.exists() else '×'} 历史数据 {hist}")
+            print(f"    {'√' if fc.db_path.exists() else '·'} 本地库 {fc.db_path}")
         if (cfg.path("web") / "dist" / "index.html").exists():
             print("√ 前端产物 web/dist 已就绪")
         else:
@@ -190,7 +186,12 @@ def cmd_reset(argv: list[str]) -> int:
     或 --all 删除 var/faces/ 下所有工作区。
     """
     from yyzj.config import load_config
-    cfg = load_config(require_profiles=False)
+    config_db = None
+    if "--config-db" in argv:
+        i = argv.index("--config-db")
+        if i + 1 < len(argv):
+            config_db = argv[i + 1]
+    cfg = load_config(config_db=config_db)
     face = None
     if "--face" in argv:
         i = argv.index("--face")
@@ -233,6 +234,48 @@ def cmd_eval_horizon(argv: list[str]) -> int:
     return main(argv) or 0
 
 
+def _face_config(argv: list[str]):
+    """解析 --config-db / --face，返回该工作面的独立 Config。"""
+    from yyzj.config import load_config
+    config_db = None
+    if "--config-db" in argv:
+        i = argv.index("--config-db")
+        if i + 1 < len(argv):
+            config_db = argv[i + 1]
+    face = None
+    if "--face" in argv:
+        i = argv.index("--face")
+        if i + 1 >= len(argv):
+            raise SystemExit("--face 需要一个工作面 id")
+        face = argv[i + 1]
+    cfg = load_config(config_db=config_db)
+    if face is None:
+        face = cfg.app.default_face or (cfg.face_ids[0] if cfg.face_ids else "")
+    if not face or face not in cfg.face_ids:
+        raise SystemExit(f"未知或未指定工作面：{face!r}；可用 --face 指定，"
+                         f"现有工作面：{', '.join(cfg.face_ids) or '（空）'}")
+    return cfg.for_face(face)
+
+
+def cmd_export(argv: list[str]) -> int:
+    from yyzj.core import exporter
+    from yyzj.storage.db import Db
+    fc = _face_config(argv)
+    out = None
+    if "--out" in argv:
+        i = argv.index("--out")
+        if i + 1 >= len(argv):
+            raise SystemExit("--out 需要一个文件路径")
+        out = argv[i + 1]
+    try:
+        path = exporter.export_to_file(fc, Db(fc.db_path), out)
+    except ValueError as exc:
+        print(f"× {exc}")
+        return 1
+    print(f"√ 已导出：{path}")
+    return 0
+
+
 def cmd_test(argv: list[str]) -> int:
     return subprocess.call([sys.executable, "-m", "pytest", "-q", "tests", *argv], cwd=ROOT)
 
@@ -250,6 +293,7 @@ def cmd_web_build(argv: list[str]) -> int:
 HANDLERS = {
     "bootstrap": cmd_bootstrap, "sim": cmd_sim, "serve": cmd_serve,
     "trainer": cmd_trainer, "reset": cmd_reset, "test": cmd_test,
+    "export": cmd_export,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
     "check": cmd_check,
 }

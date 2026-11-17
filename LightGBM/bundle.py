@@ -18,6 +18,8 @@ class LightGbmBundle:
     feature_cols: list[str]
     support_spacing: float
     valid_min: float
+    lag_steps: int = 30
+    roll_windows: list[int] | None = None
 
 
 def save(bundle: LightGbmBundle, models_dir: Path, version: str, info: dict,
@@ -37,7 +39,10 @@ def save(bundle: LightGbmBundle, models_dir: Path, version: str, info: dict,
         "q": float(bundle.q),
         "feature_cols": list(bundle.feature_cols),
         "support_spacing": float(bundle.support_spacing),
+        "support_spacing_m": float(bundle.support_spacing),
         "valid_min": float(bundle.valid_min),
+        "lag_steps": int(bundle.lag_steps),
+        "roll_windows": list(bundle.roll_windows or []),
         **(info or {}),
     }
     for name, src in (files or {}).items():
@@ -58,7 +63,9 @@ def load(models_dir: Path, version: str) -> tuple[LightGbmBundle, dict]:
         high=joblib.load(d / "high.joblib"),
         q=float(meta.get("q") or 0.0),
         feature_cols=list(meta["feature_cols"]),
-        support_spacing=float(meta.get("support_spacing") or 1.75),
+        support_spacing=float(meta.get("support_spacing_m") or meta.get("support_spacing") or 1.75),
         valid_min=float(meta.get("valid_min") or 10.0),
+        lag_steps=int(meta.get("lag_steps") or 30),
+        roll_windows=list(meta.get("roll_windows") or [5, 10, 20, 50]),
     )
     return bundle, meta

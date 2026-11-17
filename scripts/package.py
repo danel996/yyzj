@@ -3,8 +3,9 @@
 
     python scripts/package.py dev|deploy [--dry-run]
 
-dev    : source package, excludes .pixi/, var/, web/node_modules/, *.pyc
-deploy : field package, keeps .pixi/ (bundled runtime), excludes var/, web/node_modules/
+dev    : source package, excludes .pixi/ (root and nested), var/, web/node_modules/, *.pyc
+deploy : field package, keeps only the root .pixi/ (bundled runtime); nested .pixi/,
+         var/, web/node_modules/ are excluded
 
 Both modes keep PB_HGB/ source only: PB_HGB/shuju/ and PB_HGB/models/*.joblib
 (field exports and pretrained weights) are never packaged.
@@ -23,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Directories excluded in both modes (root-level or web/node_modules).
-ALWAYS_EXCLUDE = {"var", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
+ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph"}
 
 
@@ -43,8 +44,11 @@ def _ignore_factory(mode: str):
                 ignored.add(name)
             elif name.endswith(".joblib") and base == ROOT / "PB_HGB" / "models":
                 ignored.add(name)
-            elif mode == "dev" and name == ".pixi" and base == ROOT:
-                ignored.add(name)
+            elif name == ".pixi":
+                # 子目录（如 LightGBM/.pixi）是各算法的开发环境，任何模式都不打包；
+                # 根目录 .pixi 只在 deploy 中保留，作为现场自带运行时。
+                if mode == "dev" or base != ROOT:
+                    ignored.add(name)
             elif mode == "dev" and name.endswith(".pyc"):
                 ignored.add(name)
         return ignored

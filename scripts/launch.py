@@ -1,4 +1,4 @@
-"""Run a command in a Windows Job Object so Ctrl+C / closing the console kills the whole tree.
+r"""Run a command in a Windows Job Object so Ctrl+C / closing the console kills the whole tree.
 
 The .bat launchers call:
 
@@ -176,13 +176,54 @@ def _wait_windows(child, job, parent) -> int:
                 kill_at = time.time() + GRACE_SECONDS
 
 
+def _parse_args(argv: list[str]) -> tuple[int | None, int, float, list[str]]:
+    """解析可选的守护参数；`--` 之后是真正要运行的命令。"""
+    if "--" in argv:
+        i = argv.index("--")
+        opts, command = argv[:i], argv[i + 1:]
+    else:
+        opts, command = [], argv
+    restart_code: int | None = None
+    max_restarts = 5
+    delay = 2.0
+    i = 0
+    while i < len(opts):
+        opt = opts[i]
+        if opt == "--restart-exit-code" and i + 1 < len(opts):
+            restart_code = int(opts[i + 1])
+            i += 2
+        elif opt == "--max-restarts" and i + 1 < len(opts):
+            max_restarts = max(0, int(opts[i + 1]))
+            i += 2
+        elif opt == "--restart-delay" and i + 1 < len(opts):
+            delay = max(0.0, float(opts[i + 1]))
+            i += 2
+        else:
+            raise SystemExit(f"未知参数：{opt}")
+    return restart_code, max_restarts, delay, command
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = list(sys.argv[1:] if argv is None else argv)
+    restart_code, max_restarts, delay, args = _parse_args(
+        list(sys.argv[1:] if argv is None else argv))
     if not args:
-        print("用法：python scripts/launch.py <命令> [参数...]", file=sys.stderr)
+        print("用法：python scripts/launch.py [守护参数 --] <命令> [参数...]", file=sys.stderr)
         return 2
+    if restart_code is not None:
+        # 让 serve 进程知道自己在守护下，/system/restart 才允许优雅自退。
+        os.environ["YYZJ_SUPERVISED"] = "1"
+
     if os.name != "nt":
-        return subprocess.call([sys.executable, *args], cwd=ROOT)
+        restarts = 0
+        while True:
+            rc = subprocess.call([sys.executable, *args], cwd=ROOT)
+            if restart_code is None or rc != restart_code or restarts >= max_restarts:
+                return rc
+            restarts += 1
+            try:
+                time.sleep(delay)
+            except KeyboardInterrupt:
+                return 130
 
     _enable_ctrl_c()
     job = _create_job()
@@ -193,12 +234,38 @@ def main(argv: list[str] | None = None) -> int:
         # Ctrl+C path still works, so keep running instead of failing hard.
         kernel32.CloseHandle(job)
         job = None
+    restarts = 0
     try:
-        return _wait_windows(child, job, parent)
+        while True:
+            rc = _wait_windows(child, job, parent)
+            if restart_code is None or rc != restart_code or restarts >= max_restarts:
+                return rc
+            if _parent_gone(parent):
+                return rc
+            restarts += 1
+            print(f"[launch] child exited {rc}; restarting ({restarts}/{max_restarts})...",
+                  flush=True)
+            try:
+                time.sleep(delay)
+            except KeyboardInterrupt:
+                return 130
+            child = subprocess.Popen([sys.executable, *args], cwd=ROOT)
+            if job and not _assign(job, child.pid):
+                kernel32.CloseHandle(job)
+                job = None
     finally:
         if job:
             # KILL_ON_JOB_CLOSE also catches anything the command left behind.
             kernel32.CloseHandle(job)
+        # Job 对象创建/分配失败时（例如父进程已在别的 Job 里），仍要主动结束
+        # 当前子进程，避免启动失败后 python.exe 继续占用端口。
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
         if parent:
             kernel32.CloseHandle(parent)
 

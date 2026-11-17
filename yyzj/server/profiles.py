@@ -1,0 +1,666 @@
+"""工作面配置的校验、序列化与运行态合并。
+
+配置的唯一事实源是中心配置库；本模块不再读写 TOML。
+"""
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from string import Formatter
+
+import pandas as pd
+import numpy as np
+
+from yyzj.config import FACE_ID_RE, Config, FaceProfile, _profile_from_dict
+from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms
+
+POINTS = ["左前立柱压力", "右前立柱压力"]
+OPTIONAL_RECOGNIZER = ("threshold", "min_gap_bins", "valid_ratio_min")
+HOT_FIELDS = {
+    "source.url", "source.namespace_index", "source.timeout_seconds",
+    "source.node_id_template", "source.index_start", "source.index_end",
+    "source.index_step", "source.point_ids", "source.refresh_seconds",
+    "source.time_step_seconds", "source.tag",
+    "recognizer.maintenance_start_hour", "recognizer.maintenance_end_hour",
+    "recognizer.threshold", "recognizer.min_gap_bins", "recognizer.valid_ratio_min",
+}
+RESTART_FIELDS = {
+    "algorithms", "step_m", "recognizer.model", "recognizer.state",
+    "recognizer.decision_minutes", "recognizer.start_cut", "recognizer.base_distance_m",
+    "recognizer.pressure_min", "recognizer.pressure_max", "recognizer.fill_value",
+}
+BLOCKED_FIELDS = {"id", "n_supports", "source.type", "source.node_id_mode", "source.points"}
+
+
+class ProfileError(Exception):
+    def __init__(self, errors: list[dict] | str, warnings: list[dict] | None = None, status: int = 422):
+        if isinstance(errors, str):
+            errors = [{"field": "profile", "message": errors}]
+        self.errors = errors
+        self.warnings = warnings or []
+        self.status = status
+        super().__init__(errors[0]["message"] if errors else "profile 错误")
+
+
+def payload_of(profile: FaceProfile) -> dict:
+    source = asdict(profile.source)
+    source["password_configured"] = bool(source.get("password"))
+    source["password"] = ""
+    return {
+        **asdict(profile.face),
+        "algorithms": list(profile.algorithms or []),
+        "source": source,
+        "recognizer": asdict(profile.recognizer) if profile.recognizer else None,
+        "onboarding": profile.onboarding,
+        "onboarding_reason": profile.onboarding_reason,
+        "history_meta": profile.history_meta,
+        "overrides": profile.overrides,
+        "revision": int(profile.revision or 0),
+    }
+
+
+def profile_from_payload(payload: dict) -> FaceProfile:
+    data = dict(payload)
+    data.pop("revision", None)
+    source = data.get("source")
+    if isinstance(source, dict):
+        # password_configured 是只读派生字段，不属于持久化配置
+        data["source"] = {k: v for k, v in source.items() if k != "password_configured"}
+    if not data.get("algorithms"):
+        data["algorithms"] = None
+    path = Path(str(data.get("id") or "profile"))
+    profile, _ = _profile_from_dict(data, path)
+    return profile
+
+
+def _dotted(dct: dict, prefix: str = "") -> dict:
+    out = {}
+    for key, value in dct.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict):
+            out.update(_dotted(value, f"{name}."))
+        else:
+            out[name] = value
+    return out
+
+
+def diff_profiles(current: FaceProfile, new: FaceProfile) -> dict:
+    old = _dotted(payload_of(current))
+    now = _dotted(payload_of(new))
+    old.pop("revision", None)
+    now.pop("revision", None)
+    changed = {key for key in set(old) | set(now) if old.get(key) != now.get(key)}
+    blocked = sorted(changed & BLOCKED_FIELDS)
+    restart = sorted(changed & RESTART_FIELDS)
+    hot = sorted(changed & HOT_FIELDS)
+    display = sorted(changed - BLOCKED_FIELDS - RESTART_FIELDS - HOT_FIELDS)
+    return {"display": display, "hot": hot, "restart_required": restart, "blocked": blocked}
+
+
+def _add(errors: list[dict], field: str, message: str) -> None:
+    errors.append({"field": field, "message": message})
+
+
+def _template_fields(template: str) -> set[str]:
+    try:
+        return {name for _, name, _, _ in Formatter().parse(template) if name}
+    except ValueError:
+        return set()
+
+
+def _history_supports(path: Path) -> int | None:
+    try:
+        raw = pd.read_excel(path, header=None)
+    except Exception:
+        return None
+    for i in range(min(10, len(raw))):
+        values = {str(x).strip() for x in raw.iloc[i].tolist() if pd.notna(x)}
+        if "相对刀数" not in values:
+            continue
+        headers = [str(x).strip() if pd.notna(x) else "" for x in raw.iloc[i].tolist()]
+        return sum(1 for name in headers if re.fullmatch(r"\d+#", name))
+    return None
+
+
+def _state_errors(cfg: Config, profile: FaceProfile) -> list[dict]:
+    errors: list[dict] = []
+    r = profile.recognizer
+    if r is None:
+        return errors
+    path = cfg.path(r.state)
+    if not path.is_file():
+        return errors
+    try:
+        import json
+        st = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        _add(errors, "recognizer.state", f"识别 state 无法读取：{exc}")
+        return errors
+    checks = (
+        ("supports", int(profile.face.n_supports), "支架数"),
+        ("advance", float(profile.face.step_m), "单刀推进距离"),
+        ("decision_minutes", int(r.decision_minutes), "判断周期"),
+        ("pressure_min", float(r.pressure_min), "压力下界"),
+        ("pressure_max", float(r.pressure_max), "压力上界"),
+        ("fill_value", float(r.fill_value), "补齐值"),
+    )
+    for key, expected, label in checks:
+        if key in st and st[key] != expected:
+            _add(errors, "recognizer.state",
+                 f"识别 state 的{label}（{st[key]}）与配置（{expected}）不一致；请重置 state 或新建工作面")
+    if st.get("events"):
+        if "start_cut" in st and int(st["start_cut"]) != int(r.start_cut):
+            _add(errors, "recognizer.start_cut", "已有候选刀，起始刀号不能修改；请重置 state")
+        if "base_distance_m" in st and float(st["base_distance_m"]) != float(r.base_distance_m):
+            _add(errors, "recognizer.base_distance_m", "已有候选刀，起始距离不能修改；请重置 state")
+    return errors
+
+
+def _path_within(root: Path, value: str) -> bool:
+    try:
+        target = Path(value)
+        target = target if target.is_absolute() else root / target
+        target.resolve().relative_to(root.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def validate_payload(cfg: Config, payload: dict, face_id: str | None = None,
+                     registry=None, store=None) -> dict:
+    """校验 profile；返回 errors/warnings/normalized/impact。"""
+    errors: list[dict] = []
+    warnings: list[dict] = []
+    current = None
+    runtime_profile = None
+    current_row = store.get_face(face_id) if (store is not None and face_id) else None
+    if current_row is not None:
+        try:
+            current = profile_from_payload(current_row)
+            current.revision = int(current_row.get("revision") or 0)
+        except Exception as exc:
+            _add(errors, "profile", f"现有配置无法解析：{exc}")
+    if registry is not None and face_id in registry.face_ids:
+        rt = registry.get(face_id)
+        runtime_profile = FaceProfile(
+            face=copy.deepcopy(rt.cfg.face), source=copy.deepcopy(rt.cfg.source),
+            recognizer=copy.deepcopy(rt.cfg.recognizer),
+            algorithms=enabled_algorithms(rt.cfg), revision=rt.revision,
+        )
+    fid = str(payload.get("id") or "").strip()
+    if not FACE_ID_RE.match(fid):
+        _add(errors, "id", "id 只能包含字母、数字、下划线、短横线，长度 1–64")
+    if face_id and fid != face_id:
+        _add(errors, "id", "已有工作面不允许修改 id；请新建工作面")
+    if current_row is not None and int(payload.get("n_supports") or 0) != int(current_row["n_supports"]):
+        _add(errors, "n_supports", "已有工作面不允许修改 n_supports；请新建工作面或重置工作区")
+    if face_id is None and store is not None and store.get_face(fid) is not None:
+        _add(errors, "id", f"工作面已存在：{fid}")
+
+    try:
+        data = dict(payload)
+        source = data.get("source")
+        if isinstance(source, dict):
+            data["source"] = {k: v for k, v in source.items() if k != "password_configured"}
+        if not data.get("algorithms"):
+            data["algorithms"] = None
+        profile, unknown = _profile_from_dict(data, Path(fid or "profile"))
+    except Exception as exc:
+        _add(errors, "profile", str(exc))
+        return {"ok": False, "errors": errors, "warnings": warnings,
+                "normalized": None,
+                "impact": {"display": [], "hot": [], "restart_required": [], "blocked": []},
+                "unknown_keys": []}
+
+    src = profile.source
+    r = profile.recognizer
+    assert r is not None
+    if [str(x) for x in (src.points or [])] != POINTS:
+        _add(errors, "source.points", "点位必须恰好是左前立柱压力、右前立柱压力，且顺序不可变")
+    point_ids = src.point_ids or {}
+    for point in POINTS:
+        if not str(point_ids.get(point) or "").strip():
+            warnings.append({"field": "source.point_ids",
+                             "message": f"缺少点位映射：{point}，将使用点位中文名作为 NodeId 后缀"})
+    template = str(src.node_id_template or "")
+    fields = _template_fields(template)
+    allowed = {"namespace", "index", "index_num", "point", "point_id"}
+    if fields - allowed:
+        _add(errors, "source.node_id_template", f"包含未知占位符：{', '.join(sorted(fields - allowed))}")
+    if "index" not in fields:
+        _add(errors, "source.node_id_template", "必须包含 {index}")
+    if not ({"point_id", "point"} & fields):
+        _add(errors, "source.node_id_template", "必须包含 {point_id} 或 {point}")
+    if str(src.node_id_mode).lower() != "string":
+        _add(errors, "source.node_id_mode", "当前只支持 node_id_mode = string")
+    if not str(src.url or "").startswith("opc.tcp://"):
+        _add(errors, "source.url", "OPC 地址必须以 opc.tcp:// 开头")
+    if int(src.namespace_index) < 0:
+        _add(errors, "source.namespace_index", "namespace_index 不能为负")
+    if float(src.timeout_seconds) <= 0:
+        _add(errors, "source.timeout_seconds", "timeout_seconds 必须大于 0")
+    if float(src.refresh_seconds) < 1:
+        _add(errors, "source.refresh_seconds", "refresh_seconds 必须 >= 1")
+    if int(src.index_step) < 1:
+        _add(errors, "source.index_step", "index_step 必须 >= 1")
+    count = len(range(int(src.index_start), int(src.index_end) + 1, int(src.index_step)))
+    if count != int(profile.face.n_supports):
+        _add(errors, "source.index_end",
+             f"支架范围实际数量 {count} 与 n_supports={profile.face.n_supports} 不一致")
+    if src.tag not in ("opcua", "mock"):
+        _add(errors, "source.tag", "tag 只能是 opcua 或 mock")
+    if src.tag != "mock" and float(src.time_step_seconds or 0) > 0:
+        _add(errors, "source.time_step_seconds", "生产面不允许 time_step_seconds > 0；该字段只用于 mock")
+
+    if not (0 <= int(r.maintenance_start_hour) <= 23 and 0 <= int(r.maintenance_end_hour) <= 23):
+        _add(errors, "recognizer.maintenance_start_hour", "检修小时必须在 0–23")
+    if int(r.maintenance_start_hour) != 0 or int(r.maintenance_end_hour) != 0:
+        if int(r.maintenance_start_hour) == int(r.maintenance_end_hour):
+            _add(errors, "recognizer.maintenance_end_hour",
+                 "非 0 检修窗口的起止小时不能相同；不启用请用 0/0")
+    if float(r.pressure_min) >= float(r.pressure_max):
+        _add(errors, "recognizer.pressure_min", "pressure_min 必须小于 pressure_max")
+    if not (float(r.pressure_min) <= float(r.fill_value) <= float(r.pressure_max)):
+        _add(errors, "recognizer.fill_value", "fill_value 必须在压力有效范围内")
+    for name in ("threshold", "valid_ratio_min"):
+        value = getattr(r, name)
+        if value is not None and not (0 <= float(value) <= 1):
+            _add(errors, f"recognizer.{name}", f"{name} 必须在 0–1")
+    if r.min_gap_bins is not None and int(r.min_gap_bins) < 0:
+        _add(errors, "recognizer.min_gap_bins", "min_gap_bins 不能为负")
+    if float(profile.face.step_m) <= 0:
+        _add(errors, "step_m", "step_m 必须大于 0")
+    if profile.face.support_spacing_m is not None and float(profile.face.support_spacing_m) <= 0:
+        _add(errors, "support_spacing_m", "support_spacing_m 必须大于 0")
+    if (profile.face.face_length_m is not None and profile.face.support_spacing_m is not None
+            and abs(float(profile.face.face_length_m)
+                    - float(profile.face.n_supports) * float(profile.face.support_spacing_m)) > 0.02
+            * max(1.0, float(profile.face.face_length_m))):
+        _add(errors, "face_length_m", "face_length_m 与 n_supports × support_spacing_m 不一致")
+    if not (profile.algorithms or []):
+        warnings.append({"field": "algorithms", "message": "未指定 algorithms，将沿用全局 [algorithm]"})
+    bad = [a for a in (profile.algorithms or []) if a not in ALGORITHMS]
+    if bad:
+        _add(errors, "algorithms", f"未注册的算法：{', '.join(bad)}")
+
+    if r.model and not _path_within(cfg.base_dir, r.model):
+        _add(errors, "recognizer.model", "模型路径必须位于项目根目录内")
+    if r.state:
+        try:
+            cfg.path(r.state).resolve().relative_to(
+                (cfg.workspaces_dir / profile.face.id).resolve())
+        except (OSError, ValueError):
+            _add(errors, "recognizer.state",
+                 f"state 必须位于 {cfg.workspaces_dir / profile.face.id} 内")
+
+    model_path = cfg.path(r.model)
+    base_profile = runtime_profile if runtime_profile is not None else current
+    old_rec = base_profile.recognizer if base_profile is not None else None
+    model_changed = old_rec is None or old_rec.model != r.model
+    if not model_path.is_file():
+        if model_changed:
+            _add(errors, "recognizer.model", f"识别模型不存在：{model_path}")
+        else:
+            warnings.append({"field": "recognizer.model", "message": f"识别模型不存在：{model_path}"})
+    state_path = cfg.path(r.state)
+    if store is not None:
+        for other in store.list_faces():
+            if other["id"] == fid:
+                continue
+            rec = other.get("recognizer") or {}
+            if rec.get("state") and cfg.path(rec["state"]).resolve() == state_path.resolve():
+                _add(errors, "recognizer.state", f"state 与 {other['id']} 共用；每个工作面必须独立")
+                break
+    errors.extend(_state_errors(cfg, profile))
+
+    hist = cfg.path(profile.face.history_xlsx) if profile.face.history_xlsx else None
+    if hist is None or not hist.is_file():
+        warnings.append({"field": "history_xlsx", "message": "历史表不存在；首次使用前请上传并 bootstrap"})
+    else:
+        supports = _history_supports(hist)
+        if supports is not None and supports != int(profile.face.n_supports):
+            _add(errors, "history_xlsx",
+                 f"历史表支架列数 {supports} 与 n_supports={profile.face.n_supports} 不一致")
+
+    if registry is not None and face_id in registry.face_ids:
+        rt = registry.get(face_id)
+        try:
+            max_cut = rt.db.max_cut(face_id)
+        except Exception:
+            max_cut = 0
+        if max_cut and int(r.start_cut) <= int(max_cut):
+            warnings.append({"field": "recognizer.start_cut",
+                             "message": f"起始刀号 <= 数据库最大刀号 {max_cut}，可能冲突"})
+
+    impact = (
+        diff_profiles(base_profile, profile) if base_profile is not None
+        else {"display": [], "hot": [], "restart_required": ["profile"], "blocked": []}
+    )
+    if unknown:
+        warnings.append({"field": "profile", "message": f"包含未识别字段：{', '.join(unknown)}"})
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "normalized": payload_of(profile),
+        "impact": impact,
+        "unknown_keys": unknown,
+    }
+
+
+def _prediction_ready(cfg: Config, db) -> dict[str, bool]:
+    from yyzj.core import bundle
+    out = {}
+    for alg in enabled_algorithms(cfg):
+        active = db.active_version(cfg.face.id, alg)
+        out[alg] = bool(active and bundle.validate(cfg.models_dir, active["version"], cfg, alg)[0])
+    return out
+
+
+def _training_state(store, row: dict, rt, prediction_ready: dict[str, bool],
+                    selected: list[str]) -> dict:
+    """首页四步流程“训练”步骤的唯一口径。
+
+    初次训练、部分失败、提交中断、后台重训都用同一组状态表达；
+    进入大屏只看 ready == total，不单独信任任务状态。
+    """
+    history_imported = bool(row.get("history_xlsx"))
+    total = len(selected)
+    missing = [alg for alg in selected if not prediction_ready.get(alg)]
+    ready = total - len(missing)
+    active = store.active_job(row["id"])
+    latest = None
+    if active is None:
+        jobs = store.list_jobs(face_id=row["id"], limit=1)
+        latest = jobs[0] if jobs else None
+
+    if not history_imported:
+        state = "no_history"
+        active = latest = None
+        missing = list(selected)
+    elif rt is None:
+        # 工作面尚未加载：无法判断模型就绪，卡片会先提示重启 serve。
+        state = "unloaded"
+        active = latest = None
+        ready = 0
+        missing = list(selected)
+    elif active is not None:
+        state = "running"
+    elif total > 0 and not missing:
+        state = "done"
+    elif ready > 0:
+        state = "partial"
+    elif latest is not None and latest["status"] in ("failed", "interrupted"):
+        state = "failed"
+    elif latest is not None and latest["status"] == "cancelled":
+        state = "cancelled"
+    elif latest is not None and latest["status"] == "succeeded":
+        # 任务成功但所选算法全部被跳过（例如初始化失败）
+        state = "failed"
+    else:
+        state = "not_started"
+
+    job = active or latest
+    return {
+        "state": state,
+        "job_id": int(job["id"]) if job else None,
+        "job_status": job["status"] if job else None,
+        "progress": float(job["progress"]) if job else 0.0,
+        "message": job.get("message") if job else None,
+        "ready": ready,
+        "total": total,
+        "missing": missing,
+        "retryable": state in ("not_started", "failed", "cancelled", "partial"),
+    }
+
+
+def list_faces(cfg: Config, store, registry=None, opc_tasks=None) -> list[dict]:
+    rows: list[dict] = []
+    for row in store.list_faces():
+        row = dict(row)
+        rt = registry.get(row["id"]) if (registry is not None and row["id"] in registry.face_ids) else None
+        loaded = rt is not None
+        runtime = rt.opc_snapshot() if rt is not None else {}
+        restart = not loaded
+        if loaded and int(rt.revision or 0) != int(row.get("revision") or 0):
+            restart = True
+        prediction_ready: dict[str, bool] = {}
+        history_cuts = None
+        pending_count = None
+        spark: list[float] = []
+        spark_pred: list[float | None] = []
+        spark_cut = None
+        if rt is not None:
+            try:
+                history_cuts = rt.db.max_cut(row["id"])
+                prediction_ready = _prediction_ready(rt.cfg, rt.db)
+                pending_count = int(rt.db.count_status(row["id"], "pending"))
+            except Exception:
+                pass
+            try:
+                recent = rt.db.recent_cuts(row["id"], 20)
+                used_cuts: list[int] = []
+                for cut in recent:
+                    vals = [float(v) for v in (cut.get("values") or [])
+                            if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                    if vals:
+                        spark.append(round(max(vals), 2))
+                        used_cuts.append(int(cut["cut_no"]))
+                if recent:
+                    spark_cut = int(recent[-1]["cut_no"])
+                if used_cuts:
+                    try:
+                        pred = rt.db.prediction_peaks(
+                            row["id"], DEFAULT_MAIN, min(used_cuts), max(used_cuts))
+                        spark_pred = [pred.get(cut_no) for cut_no in used_cuts]
+                    except Exception:
+                        spark_pred = []
+            except Exception:
+                pass
+        clock = runtime.get("clock") if isinstance(runtime.get("clock"), dict) else {}
+        rec = row.get("recognizer") or {}
+        model_path = cfg.path(rec["model"]) if rec.get("model") else None
+        model_ready = bool(model_path and model_path.is_file())
+        selected = list(row.get("algorithms") or (enabled_algorithms(rt.cfg) if rt else []))
+        training = _training_state(store, row, rt, prediction_ready, selected)
+        onboarding = str(row.get("onboarding") or "draft")
+        missing_algorithms = [alg for alg in selected if not prediction_ready.get(alg)]
+        ready = onboarding == "ready" and not missing_algorithms
+        reason = (row.get("onboarding_reason") or "")
+        if not reason and missing_algorithms:
+            reason = "未就绪算法：" + "、".join(missing_algorithms)
+        rows.append({
+            "id": row["id"],
+            "name": row["name"],
+            "n_supports": int(row["n_supports"]),
+            "step_m": float(row["step_m"]),
+            "support_spacing_m": row.get("support_spacing_m"),
+            "face_length_m": row.get("face_length_m"),
+            "url": str((row.get("source") or {}).get("url") or ""),
+            "tag": str((row.get("source") or {}).get("tag") or ""),
+            "algorithms": selected,
+            "revision": int(row.get("revision") or 0),
+            "loaded": loaded,
+            "onboarding": onboarding,
+            "ready": ready,
+            "missing_algorithms": missing_algorithms,
+            "reason": reason,
+            "running": bool(opc_tasks.is_running(row["id"])) if opc_tasks is not None else False,
+            "connected": bool(runtime.get("connected")),
+            "maintenance_paused": bool(runtime.get("maintenance_paused")),
+            "model_ready": model_ready,
+            "prediction_ready": prediction_ready,
+            "training": training,
+            "history_cuts": history_cuts,
+            "history_imported": bool(row.get("history_xlsx")),
+            "source_configured": bool((row.get("source") or {}).get("configured", True)),
+            "pending_count": pending_count,
+            "spark": spark,
+            "spark_pred": spark_pred,
+            "spark_cut": spark_cut,
+            "last_read_at": runtime.get("last_read_at"),
+            "clock_offset_seconds": clock.get("offset_seconds"),
+            "last_error": runtime.get("last_error"),
+            "restart_required": restart,
+            "default": bool(registry and registry.default_face == row["id"]),
+            "created_at": row.get("created_at"),
+            "updated_at": row.get("updated_at"),
+        })
+    return rows
+
+
+def detail(cfg: Config, store, registry, opc_tasks, face_id: str) -> dict:
+    row = store.get_face(face_id)
+    if row is None:
+        raise ProfileError([{"field": "profile", "message": "工作面不存在"}], status=404)
+    try:
+        profile = profile_from_payload(row)
+    except Exception as exc:
+        raise ProfileError([{"field": "profile", "message": str(exc)}]) from exc
+    profile.revision = int(row.get("revision") or 0)
+    profile.onboarding = str(row.get("onboarding") or "draft")
+    profile.onboarding_reason = str(row.get("onboarding_reason") or "")
+    meta = row.get("history_meta")
+    if isinstance(meta, str):
+        try:
+            import json
+            meta = json.loads(meta)
+        except (TypeError, ValueError):
+            meta = {}
+    profile.history_meta = meta if isinstance(meta, dict) else {}
+    try:
+        profile.overrides = store.list_face_config(face_id)
+    except Exception:
+        profile.overrides = {}
+    rt = registry.get(face_id) if face_id in registry.face_ids else None
+    if not profile.algorithms:
+        profile.algorithms = enabled_algorithms(rt.cfg) if rt is not None else enabled_algorithms(cfg)
+    runtime = None
+    prediction_ready: dict[str, bool] = {}
+    if rt is not None:
+        try:
+            prediction_ready = _prediction_ready(rt.cfg, rt.db)
+        except Exception:
+            prediction_ready = {}
+        try:
+            db_max = rt.db.max_cut(face_id)
+        except Exception:
+            db_max = 0
+        state_path = cfg.path(profile.recognizer.state) if profile.recognizer else None
+        state = {"path": str(state_path) if state_path else None,
+                 "exists": bool(state_path and state_path.is_file())}
+        if state_path and state_path.is_file():
+            try:
+                import json
+                st = json.loads(state_path.read_text(encoding="utf-8"))
+                state.update({"events": len(st.get("events") or []),
+                              "last_minute": st.get("last_minute")})
+            except Exception:
+                state["error"] = "state 无法读取"
+        runtime = {"face_id": face_id, "db_max_cut": db_max, "state": state}
+    missing_algorithms = [alg for alg in (profile.algorithms or enabled_algorithms(cfg))
+                          if not prediction_ready.get(alg)]
+    ready = profile.onboarding == "ready" and not missing_algorithms
+    return {
+        "profile": payload_of(profile),
+        "file": None,
+        "revision": int(row.get("revision") or 0),
+        "mtime": row.get("updated_at"),
+        "loaded": rt is not None,
+        "onboarding": profile.onboarding,
+        "onboarding_reason": profile.onboarding_reason,
+        "ready": ready,
+        "missing_algorithms": missing_algorithms,
+        "running": bool(opc_tasks and opc_tasks.is_running(face_id)),
+        "runtime": runtime,
+        "restart_required": ([] if rt is not None
+                             and int(rt.revision or 0) == int(row.get("revision") or 0)
+                             else ["profile"]),
+        "warnings": [],
+        "unknown_keys": [],
+    }
+
+
+def model_features(path: Path) -> list[str]:
+    from joblib import load
+    model = load(path)
+    return list(model.get("feature_names") or [])
+
+
+def parse_xlsx(cfg: Config, raw: bytes, filename: str, target: str = "new",
+               db_max_cut: int = 0) -> dict:
+    safe = Path(filename or "upload.xlsx").name
+    if not safe.lower().endswith(".xlsx"):
+        raise ProfileError([{"field": "filename", "message": "只支持 .xlsx 文件"}], status=400)
+    if len(raw) > 20 * 1024 * 1024:
+        raise ProfileError([{"field": "filename", "message": "文件超过 20 MB"}], status=413)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}|new", target or "new"):
+        raise ProfileError([{"field": "target", "message": "target 非法"}], status=400)
+    target = target or "new"
+    out_dir = cfg.path("datas/uploads") / target
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    path = out_dir / f"{stamp}-{safe}"
+    path.write_bytes(raw)
+    try:
+        sheets = pd.read_excel(path, sheet_name=None, header=None)
+        sheet, header_idx = None, None
+        for name, frame in sheets.items():
+            for i in range(min(10, len(frame))):
+                values = {str(x).strip() for x in frame.iloc[i].tolist() if pd.notna(x)}
+                if "相对刀数" in values or (
+                        "工作面距离/m" in values and "工作面长度/m" in values):
+                    sheet, header_idx = name, i
+                    break
+            if sheet is not None:
+                break
+        if sheet is None:
+            raise ProfileError([{"field": "file", "message": "未找到宽表或长表表头"}])
+
+        from yyzj.core.data import load_history_file
+        face = cfg.faces.get(target).face if target in cfg.faces else None
+        table, info = load_history_file(
+            path,
+            n_supports=None,
+            support_spacing_m=(face.support_spacing_m if face is not None else None),
+            sheet_name=sheet,
+        )
+        if len(table) == 0:
+            raise ProfileError([{"field": "file", "message": "历史表没有数据行"}])
+        rel = path.relative_to(cfg.base_dir).as_posix()
+        last_cut = int(table.cut_no[-1])
+        last_dist = round(float(table.distance_m[-1]), 3) if np.isfinite(table.distance_m[-1]) else 0.0
+        start_cut = max(int(db_max_cut), last_cut) + 1
+        warnings = [f"{i['message']}" for i in info.issues if i.get("level") == "warning"]
+        return {
+            "file": rel,
+            "relative_path": rel,
+            "sheet": str(sheet),
+            "header_row": int(header_idx or 0) + 1,
+            "format": info.format,
+            "n_supports": int(info.n_supports),
+            "cuts": int(info.cut_count),
+            "first_cut": int(table.cut_no[0]),
+            "last_cut": last_cut,
+            "last_distance_m": last_dist,
+            "support_spacing_m": info.support_spacing_m,
+            "step_m": info.step_m,
+            "face_length_m": info.face_length_m,
+            "missing_ratio": info.missing_ratio,
+            "invalid_ratio": info.invalid_ratio,
+            "distance_monotonic": info.distance_monotonic,
+            "duplicate_distances": info.duplicate_distances,
+            "approved_cut_count": info.approved_cut_count,
+            "issues": info.issues,
+            "suggested": {"n_supports": int(info.n_supports), "step_m": info.step_m,
+                          "support_spacing_m": info.support_spacing_m,
+                          "start_cut": start_cut, "base_distance_m": last_dist},
+            "warnings": warnings,
+        }
+    except ProfileError:
+        raise
+    except Exception as exc:
+        raise ProfileError([{"field": "file", "message": f"xlsx 解析失败：{exc}"}]) from exc

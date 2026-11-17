@@ -23,22 +23,29 @@
   4. RAR 自适应采样
   5. L-BFGS 二阶精修
 
-运行: python main.py train / evaluate / audit
+运行: python main.py --mode predict|train|bench [--data <宽表或长表>]
 """
 import os
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+import hashlib
+import sys
 import time
 from pathlib import Path
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+# 直接运行 `python PINN/main.py` 时把仓库根加入 sys.path，供 yyzj.* 导入
+if str(PROJECT_ROOT.parent) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT.parent))
 OUT = PROJECT_ROOT / "outputs"
 CACHE = PROJECT_ROOT / "artifacts" / "cache"
 OUT.mkdir(parents=True, exist_ok=True)
 CACHE.mkdir(parents=True, exist_ok=True)
 
-FILE_PATH = str(PROJECT_ROOT.parent / "datas" / "40109总推进距离矿压数据集.xlsx")
+# 离线脚本默认读取工作区保留的宽表；--data 可指向宽表或长表
+FILE_PATH = str(PROJECT_ROOT.parent / "datas" / "40109总推进距离矿压数据.xlsx")
 PRESSURE_COL, DISTANCE_COL, LENGTH_COL = "顶板压力/Mpa", "工作面距离/m", "工作面长度/m"
 GRID_LENGTH, GRID_DISTANCE = 1.75, 0.865
 
@@ -48,23 +55,53 @@ import torch.optim as optim
 from scipy.ndimage import median_filter
 from sklearn.metrics import mean_squared_error
 
+from yyzj.core.cancel import Cancelled
+from yyzj.core.data import load_history_file
+
 # ============================== 1. 数据清洗与预处理 ==============================
-def load_and_clean():
-    """数据驱动清洗: 剔除 p<=0 无效值"""
-    data = pd.read_excel(FILE_PATH)
-    for c in [PRESSURE_COL, DISTANCE_COL, LENGTH_COL]:
-        data[c] = pd.to_numeric(data[c], errors="coerce")
-    data = data.dropna(subset=[PRESSURE_COL, DISTANCE_COL, LENGTH_COL]).copy()
+def load_and_clean(path=None, spacing=None, step=None):
+    """读取宽表或长表, 展开为 (距离, 长度, 压力) 长表并剔除 p<=0。
+
+    Parameters
+    ----------
+    path : str | Path | None
+        宽表或长表路径；None 时用 FILE_PATH。
+    spacing, step : float | None
+        支架间距 / 每刀推进距离；None 时从长表推断，宽表回退 1.75 / 0.865。
+
+    Returns
+    -------
+    data, n0, n1, grid_length, grid_distance
+        grid_length 为支架间距, grid_distance 为每刀推进距离。
+    """
+    src = Path(path or FILE_PATH)
+    if not src.exists():
+        raise FileNotFoundError(
+            f"找不到 PINN 数据文件：{src}\n"
+            "请用 --data 指定宽表/长表（支持 40109总推进距离矿压数据.xlsx）")
+    table, info = load_history_file(src, support_spacing_m=spacing)
+    values = np.asarray(table.values, dtype=float)
+    rows, cols = values.shape
+    grid_length = float(spacing or info.support_spacing_m or GRID_LENGTH)
+    grid_distance = float(step or info.step_m or GRID_DISTANCE)
+    lengths = (np.arange(cols, dtype=float) + 1.0) * grid_length
+    data = pd.DataFrame({
+        PRESSURE_COL: values.reshape(-1),
+        DISTANCE_COL: np.repeat(np.asarray(table.distance_m, dtype=float), cols),
+        LENGTH_COL: np.tile(lengths, rows),
+    })
+    data = data.replace([np.inf, -np.inf], np.nan).dropna(
+        subset=[PRESSURE_COL, DISTANCE_COL, LENGTH_COL]).copy()
     n0 = len(data)
     data = data[data[PRESSURE_COL] > 0]
     n1 = len(data)
     print(f"清洗: {n0} -> {n1} (剔除 {n0 - n1} 个 p<=0 无效值, 保留 {n1/n0*100:.1f}%)")
-    return data, n0, n1
+    return data, n0, n1, grid_length, grid_distance
 
-def build_grid(data):
+def build_grid(data, grid_length=GRID_LENGTH, grid_distance=GRID_DISTANCE):
     data = data.copy()
-    data["i_grid"] = (data[LENGTH_COL] / GRID_LENGTH).round() * GRID_LENGTH
-    data["j_grid"] = (data[DISTANCE_COL] / GRID_DISTANCE).round() * GRID_DISTANCE
+    data["i_grid"] = (data[LENGTH_COL] / grid_length).round() * grid_length
+    data["j_grid"] = (data[DISTANCE_COL] / grid_distance).round() * grid_distance
     grid = data.pivot_table(index="j_grid", columns="i_grid",
                             values=PRESSURE_COL, aggfunc="mean")
     grid = grid.sort_index().sort_index(axis=1)
@@ -103,8 +140,41 @@ def causal_smooth_target(raw, window=5, method="median", alpha=0.5):
     return out
 
 
+PREPROC_CACHE_VERSION = 1
+
+
+def _preproc_cache_file(path, target, input_mode, causal_window, causal_method,
+                        causal_alpha, spacing, step):
+    src = Path(path or FILE_PATH)
+    stat = src.stat()
+    raw = "|".join(str(x) for x in (
+        PREPROC_CACHE_VERSION, src.resolve(), stat.st_size, stat.st_mtime_ns,
+        target, input_mode, causal_window, causal_method, causal_alpha,
+        spacing, step))
+    key = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+    return CACHE / f"preproc_{key}.npz"
+
+
+def _load_preproc(cache_file, target, input_mode, causal_window, causal_method,
+                  causal_alpha):
+    z = np.load(cache_file, allow_pickle=False)
+    grid_df = pd.DataFrame(z["grid"], index=z["index"], columns=z["columns"])
+    inp, yfield, raw = z["inp"], z["yfield"], z["raw"]
+    stats = {
+        "raw": raw, "input": inp, "target": yfield, "clean": inp,
+        "n_raw": int(z["n0"]), "n_clean": int(z["n1"]),
+        "grid_length": float(z["grid_length"]),
+        "grid_distance": float(z["grid_distance"]),
+        "input_mode": input_mode, "target_mode": target,
+        "causal_window": causal_window, "causal_method": causal_method,
+        "causal_alpha": causal_alpha,
+    }
+    return grid_df, inp, yfield, stats
+
+
 def preprocess(target="raw", input_mode="causal", causal_window=5,
-               causal_method="median", causal_alpha=0.5):
+               causal_method="median", causal_alpha=0.5, data=None,
+               spacing=None, step=None, cache=True):
     """预处理管线, 默认采用无未来信息泄露的因果口径。
 
     Parameters
@@ -116,6 +186,12 @@ def preprocess(target="raw", input_mode="causal", causal_window=5,
     input_mode : {"causal", "none"}
         - "causal": 每个断面仅沿工作面长度方向做 3 点中值滤波, 不使用未来推进断面
         - "none": 直接使用原始网格
+    data : str | Path | None
+        宽表或长表路径；None 时用 FILE_PATH。
+    spacing, step : float | None
+        支架间距 / 每刀推进距离；宽表无法推断时需要显式给出。
+    cache : bool
+        命中 `artifacts/cache/preproc_*.npz` 时直接复用（键含文件 stat 与全部参数）。
 
     Returns
     -------
@@ -126,8 +202,21 @@ def preprocess(target="raw", input_mode="causal", causal_window=5,
     if input_mode not in ("causal", "none"):
         raise ValueError(f"unknown input mode: {input_mode}")
 
-    data, n0, n1 = load_and_clean()
-    grid_df = build_grid(data)
+    cache_file = None
+    if cache:
+        try:
+            cache_file = _preproc_cache_file(
+                data, target, input_mode, causal_window, causal_method,
+                causal_alpha, spacing, step)
+            if cache_file.exists():
+                return _load_preproc(cache_file, target, input_mode,
+                                     causal_window, causal_method, causal_alpha)
+        except (OSError, ValueError, KeyError):
+            cache_file = None  # 损坏或读不到 stat 时重建
+
+    data, n0, n1, grid_length, grid_distance = load_and_clean(
+        data, spacing=spacing, step=step)
+    grid_df = build_grid(data, grid_length, grid_distance)
     raw = grid_df.to_numpy(dtype=float)
 
     if input_mode == "causal":
@@ -150,10 +239,20 @@ def preprocess(target="raw", input_mode="causal", causal_window=5,
     stats = {
         "raw": raw, "input": inp, "target": yfield, "clean": inp,
         "n_raw": n0, "n_clean": n1,
+        "grid_length": grid_length, "grid_distance": grid_distance,
         "input_mode": input_mode, "target_mode": target,
         "causal_window": causal_window, "causal_method": causal_method,
         "causal_alpha": causal_alpha,
     }
+    if cache_file is not None:
+        try:
+            np.savez_compressed(
+                cache_file, grid=raw, index=grid_df.index.to_numpy(),
+                columns=grid_df.columns.to_numpy(),
+                raw=raw, inp=inp, yfield=yfield, n0=n0, n1=n1,
+                grid_length=grid_length, grid_distance=grid_distance)
+        except OSError:
+            pass
     return grid_df, inp, yfield, stats
 
 
@@ -161,22 +260,19 @@ def preprocess(target="raw", input_mode="causal", causal_window=5,
 # ============================== 2. 样本构建 ==============================
 HISTORY, HALF_W = 8, 2
 
-def build_samples(input_field, target_field=None):
-    """h×w 历史时空窗口 + 9 工程特征, 预测下一断面压力。
-
-    input_field 只提供 r-HISTORY..r-1 行 (严格过去), target_field[r,c] 为标签。
-    默认 target_field=input_field; 如需严格无泄露的原始测量目标, 传入原始网格。
-    """
+def _build_samples_loop(input_field, target_field=None, history=HISTORY, half_w=HALF_W):
+    """旧的双层循环实现，保留作向量化等价性测试的参照。"""
     if target_field is None:
         target_field = input_field
     if input_field.shape != target_field.shape:
         raise ValueError("input_field and target_field must have the same shape")
     rows, cols = input_field.shape
+    history, half_w = int(history), int(half_w)
     X, y, rids, cids = [], [], [], []
-    for r in range(HISTORY, rows):
-        for c in range(HALF_W, cols - HALF_W):
-            block = input_field[r - HISTORY:r, c - HALF_W:c + HALF_W + 1][::-1]
-            recent = block[:, HALF_W]
+    for r in range(history, rows):
+        for c in range(half_w, cols - half_w):
+            block = input_field[r - history:r, c - half_w:c + half_w + 1][::-1]
+            recent = block[:, half_w]
             spatial = block[0]
             diffs = recent[:-1] - recent[1:]
             eng = np.array([
@@ -193,26 +289,68 @@ def build_samples(input_field, target_field=None):
     return (np.asarray(X, dtype=np.float32), np.asarray(y, dtype=np.float32),
             np.asarray(rids), np.asarray(cids))
 
-def audit_no_leakage(input_field, target_field, X, y, rids, cids,
-                     train, valid, cal, test):
-    """检查样本构造与切分的硬性约束, 返回可打印的审计字典。
 
-    重点检查: 输入只含目标断面之前的历史行; 标签来自 target_field;
-    训练/验证/校准/测试四段按目标行严格时间分离。
+def build_samples(input_field, target_field=None, history=HISTORY, half_w=HALF_W):
+    """h×w 历史时空窗口 + 9 工程特征, 预测下一断面压力。
+
+    input_field 只提供 r-history..r-1 行 (严格过去), target_field[r,c] 为标签。
+    默认 target_field=input_field; 如需严格无泄露的原始测量目标, 传入原始网格。
+    使用 `sliding_window_view` 向量化，行主序与旧双层循环逐元素一致。
     """
+    if target_field is None:
+        target_field = input_field
+    if input_field.shape != target_field.shape:
+        raise ValueError("input_field and target_field must have the same shape")
+    rows, cols = input_field.shape
+    history, half_w = int(history), int(half_w)
+    n_rows = rows - history
+    n_cols = cols - 2 * half_w
+    feat_dim = history * (2 * half_w + 1) + 9
+    if n_rows <= 0 or n_cols <= 0:
+        return (np.empty((0, feat_dim), dtype=np.float32),
+                np.empty(0, dtype=np.float32),
+                np.empty(0, dtype=int), np.empty(0, dtype=int))
+
+    windows = sliding_window_view(input_field, (history, 2 * half_w + 1))
+    # windows[r, c] 覆盖过去 history 行；翻转时间轴后与循环内 block 一致
+    blocks = windows[:n_rows, :, ::-1, :]
+    flat = blocks.reshape(n_rows * n_cols, -1)
+    recent = blocks[..., half_w]        # (n_rows, n_cols, history)
+    spatial = blocks[..., 0, :]         # (n_rows, n_cols, 2*half_w+1)
+    diffs = recent[..., :-1] - recent[..., 1:]
+    pos = np.arange(half_w, cols - half_w, dtype=float) / (cols - 1)
+    eng = np.stack([
+        recent[..., 0] - recent[..., 1],
+        recent[..., 0] - 2 * recent[..., 1] + recent[..., 2],
+        recent.mean(axis=-1), recent.std(axis=-1), recent.max(axis=-1),
+        spatial.mean(axis=-1), spatial.std(axis=-1),
+        np.broadcast_to(pos, (n_rows, n_cols)),
+        diffs.max(axis=-1),
+    ], axis=-1).reshape(n_rows * n_cols, -1)
+    X = np.concatenate([flat, eng], axis=1).astype(np.float32)
+    y = target_field[history:, half_w:cols - half_w].reshape(-1).astype(np.float32)
+    rids = np.repeat(np.arange(history, rows), n_cols)
+    cids = np.tile(np.arange(half_w, cols - half_w), n_rows)
+    return X, y, rids, cids
+
+
+def audit_no_leakage(input_field, target_field, X, y, rids, cids,
+                     train, valid, cal, test, history=HISTORY, half_w=HALF_W):
+    """检查样本构造与切分的硬性约束, 返回可打印的审计字典。"""
     rids = np.asarray(rids); cids = np.asarray(cids)
+    history, half_w = int(history), int(half_w)
     checks = {}
     checks["target_matches_field"] = bool(np.allclose(
         y, target_field[rids, cids], rtol=1e-5, atol=1e-4))
     # 逐样本检查: 输入行必须全部 < 目标行, 且与 build_samples 的窗口一致
     ok_rows = True
     ok_block = True
-    H, W = HISTORY, 2 * HALF_W + 1
+    H, W = history, 2 * half_w + 1
     for i in range(len(rids)):
         r, c = int(rids[i]), int(cids[i])
-        if not (r - HISTORY >= 0 and r - 1 < r):
+        if not (r - history >= 0 and r - 1 < r):
             ok_rows = False; break
-        block = input_field[r - HISTORY:r, c - HALF_W:c + HALF_W + 1][::-1]
+        block = input_field[r - history:r, c - half_w:c + half_w + 1][::-1]
         if not np.allclose(X[i, :H * W], block.ravel(), rtol=1e-5, atol=1e-4):
             ok_block = False; break
     checks["input_rows_strictly_before_target"] = bool(ok_rows)
@@ -232,8 +370,8 @@ def coords(rids, cids, n_adv, n_len):
     yy = np.asarray(cids, dtype=np.float32) / n_len
     return np.stack([t, yy], axis=1)
 
-def four_way_split(rids, n_rows):
-    t_end = max(HISTORY + 1, int(n_rows * 0.60))
+def four_way_split(rids, n_rows, history=HISTORY):
+    t_end = max(int(history) + 1, int(n_rows * 0.60))
     v_end = max(t_end + 1, int(n_rows * 0.70))
     c_end = max(v_end + 1, int(n_rows * 0.80))
     return (rids < t_end,
@@ -245,9 +383,10 @@ def four_way_split(rids, n_rows):
 class ModifiedMLP(nn.Module):
     """Wang et al. 2021: Fourier 坐标编码 + 门控残差 Modified-MLP + 概率双头"""
     def __init__(self, feat_dim, hidden=128, depth=4, ff_dim=32, ff_scale=2.0,
-                 skip_recent=False):
+                 skip_recent=False, half_w=HALF_W):
         super().__init__()
         self.skip_recent = skip_recent
+        self.half_w = int(half_w)
         self.register_buffer("B", torch.randn(2, ff_dim) * ff_scale)
         self.w1 = nn.Linear(feat_dim + ff_dim * 2, hidden)      # U = tanh(W1 x)
         layers = []
@@ -271,7 +410,7 @@ class ModifiedMLP(nn.Module):
         h = z * V + (1 - z) * U
         mu = self.head_mu(h)
         if self.skip_recent:
-            mu = mu + feats[:, HALF_W:HALF_W + 1]
+            mu = mu + feats[:, self.half_w:self.half_w + 1]
         lns = self.head_lns(h)
         sg = torch.clamp(torch.nn.functional.softplus(lns), min=0.05, max=5.0)
         return mu, sg
@@ -312,10 +451,10 @@ def boundary_grad_y(model, feats, xy):
                             create_graph=True)[0]
     return g[:, 1]
 
-def phys_units(D_eff, n_adv, n_len):
-    """归一化系数 -> 物理单位 (推进步长 0.865m, 支架间距 1.75m)"""
-    A = n_adv * GRID_DISTANCE          # 总推进长度 m
-    B = n_len * GRID_LENGTH            # 工作面总长 m
+def phys_units(D_eff, n_adv, n_len, grid_distance=GRID_DISTANCE, grid_length=GRID_LENGTH):
+    """归一化系数 -> 物理单位（推进步长/支架间距由工作面几何提供）"""
+    A = n_adv * grid_distance          # 总推进长度 m
+    B = n_len * grid_length            # 工作面总长 m
     return D_eff * B ** 2 / A
 
 
@@ -372,6 +511,7 @@ class Trainer:
                  rids=None, clean=None):
         self.args = args
         _d = getattr(args, "device", "auto")
+        # 不使用 CPU autocast：bf16 在 CPU 上实测比 fp32 慢约 20 倍
         if _d == "cpu":
             dev = "cpu"
         elif _d == "cuda":
@@ -388,10 +528,12 @@ class Trainer:
         self.xyv = torch.tensor(xy[valid], dtype=torch.float32)
         self.dev = dev
         self.n_adv, self.n_len = n_adv, n_len
+        self.history = int(getattr(args, "history", HISTORY))
+        self.half_w = int(getattr(args, "half_w", HALF_W))
         torch.manual_seed(args.seed); np.random.seed(args.seed)
         self.model = ModifiedMLP(X.shape[1], hidden=args.hidden, depth=args.depth,
                                  ff_dim=args.ff_dim, ff_scale=args.ff_scale,
-                                 skip_recent=args.skip_recent)
+                                 skip_recent=args.skip_recent, half_w=self.half_w)
         self.D = nn.Parameter(torch.tensor(args.D_init))
         self.sx, self.sy = sx, sy
         if args.loss == "nll":
@@ -434,14 +576,15 @@ class Trainer:
 
     def _build_boundary(self, clean, sx, n_adv, n_len, n_rows=16):
         """两端边界配点 (c=0 与 c=n_len-1), 窗口用边缘复制填充"""
-        pad = np.pad(clean, ((0, 0), (HALF_W, HALF_W)), mode="edge")
-        r_hi = max(HISTORY + 2, int(n_adv * getattr(self.args, "train_frac", 0.60)) - 3)
-        rows = np.unique(np.linspace(HISTORY + 1, r_hi, n_rows).round().astype(int))
+        history, half_w = self.history, self.half_w
+        pad = np.pad(clean, ((0, 0), (half_w, half_w)), mode="edge")
+        r_hi = max(history + 2, int(n_adv * getattr(self.args, "train_frac", 0.60)) - 3)
+        rows = np.unique(np.linspace(history + 1, r_hi, n_rows).round().astype(int))
         feats, xys = [], []
         for r in rows:
-            for c, cp in ((0, HALF_W), (n_len - 1, n_len - 1 + HALF_W)):
-                block = pad[r - HISTORY:r, cp - HALF_W:cp + HALF_W + 1][::-1]
-                recent = block[:, HALF_W]
+            for c, cp in ((0, half_w), (n_len - 1, n_len - 1 + half_w)):
+                block = pad[r - history:r, cp - half_w:cp + half_w + 1][::-1]
+                recent = block[:, half_w]
                 spatial = block[0]
                 diffs = recent[:-1] - recent[1:]
                 eng = np.array([recent[0] - recent[1],
@@ -533,8 +676,10 @@ class Trainer:
         return 0.9 * ema + 0.1 * cur, cur
 
     # ---- Adam 阶段 ----
-    def train_adam(self):
+    def train_adam(self, progress=None, cancel=None):
         a = self.args
+        if cancel is not None and cancel():
+            raise Cancelled("PINN 训练已取消")
         opt = optim.AdamW(list(self.model.parameters()) + [self.D],
                           lr=a.lr, weight_decay=1e-4)
         sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=a.epochs, eta_min=1e-6)
@@ -552,6 +697,8 @@ class Trainer:
         vl = float("inf")
         t0 = time.time()
         for ep in range(a.epochs):
+            if cancel is not None and cancel():
+                raise Cancelled("PINN 训练已取消")
             if ((not a.no_fluct) and self.rids_all is not None
                     and ep % max(1, a.dmt_refresh) == 0):
                 self.dmt = compute_dmt_profile(self.model, self.Xs_all,
@@ -561,6 +708,7 @@ class Trainer:
             eps = a.eps0 * (a.eps_max / a.eps0) ** (ep / max(1, a.epochs))
             idx = torch.randperm(len(self.xt))
             nb = max(1, len(self.xt) // a.batch)
+            pde_every = max(1, int(getattr(a, "pde_every", 1)))
             for i in range(nb):
                 b = idx[i * a.batch:(i + 1) * a.batch]
                 xb = self.xt[b]
@@ -569,7 +717,7 @@ class Trainer:
                 opt.zero_grad()
                 mu, sg = self.model(xb, self.xyt[b])
                 loss = self.loss_fn(mu, sg, self.yt[b])
-                if ep >= a.warmup:
+                if ep >= a.warmup and i % pde_every == 0:
                     r = pde_residual(self.model, self.xt[self.coll], self.xyt[self.coll],
                                      self.D_eff(), dmt=self.dmt,
                                      ridx=self.coll_rows)
@@ -578,10 +726,13 @@ class Trainer:
                     else:
                         w = self.causal_weight(self.xyt[self.coll][:, 0], a.bins,
                                                bin_ema, eps)
-                    loss = loss + lam_ema * torch.mean(w * r ** 2)
+                    # 隔步时默认按 pde_every 放大，保持 PDE 项的平均权重；
+                    # pde_rescale=False 时改为只降低 PDE 更新频率（Adam 下更稳）
+                    pde_scale = pde_every if getattr(a, "pde_rescale", True) else 1
+                    loss = loss + pde_scale * lam_ema * torch.mean(w * r ** 2)
                     if self.xt_bc is not None and not a.no_bc:
                         py_bc = boundary_grad_y(self.model, self.xt_bc, self.xyt_bc)
-                        loss = loss + lam_bc * torch.mean(py_bc ** 2)
+                        loss = loss + pde_scale * lam_bc * torch.mean(py_bc ** 2)
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
                 opt.step()
@@ -623,6 +774,8 @@ class Trainer:
             self.hist["eps"].append(eps)
             self.hist["pde_rms"].append(pde_rms)
             self.hist["lam_bc"].append(lam_bc)
+            if progress is not None and ((ep + 1) % 10 == 0 or ep == 0):
+                progress(ep + 1, a.epochs, float(vl))
             physics_active = ep >= a.warmup
             if physics_active:
                 if vl < best["loss"]:
@@ -659,14 +812,21 @@ class Trainer:
               f"best_val={self.best_val:.5f}")
 
     # ---- L-BFGS 精修 ----
-    def train_lbfgs(self, sub=4096):
+    def train_lbfgs(self, sub=4096, cancel=None):
+        if cancel is not None and cancel():
+            raise Cancelled("PINN 训练已取消")
         a = self.args
+        outer = max(1, int(getattr(a, "lbfgs_outer", 5)))
+        n_pde = max(1, min(int(getattr(a, "n_pde", 256)), len(self.xt)))
         idx = torch.randperm(len(self.xt))[:sub]
         xb, yb, xyb = self.xt[idx], self.yt[idx], self.xyt[idx]
+        # PDE 项只用 n_pde 个配点，与 Adam 阶段口径一致
+        pidx = idx[:n_pde]
+        xp, xyp = self.xt[pidx], self.xyt[pidx]
         if (not a.no_fluct) and self.rids_all is not None:
             self.dmt = compute_dmt_profile(self.model, self.Xs_all, self.xys_all,
                                            self.row_slices, self.n_adv)
-        ridx = (torch.tensor(self.rids_train[idx], dtype=torch.long,
+        ridx = (torch.tensor(self.rids_train[pidx], dtype=torch.long,
                              device=self.dev)
                 if self.rids_train is not None else None)
         D = nn.Parameter(torch.log(torch.tensor(self.best_D, device=self.dev)
@@ -676,12 +836,14 @@ class Trainer:
                           tolerance_grad=1e-8, tolerance_change=1e-9)
         prev = float("inf"); stall = 0
         self.lbfgs_D_hist = []
-        for it in range(8):   # 外层循环
+        for it in range(outer):   # 外层循环
+            if cancel is not None and cancel():
+                raise Cancelled("PINN 训练已取消")
             def closure():
                 opt.zero_grad()
                 mu, sg = self.model(xb, xyb)
                 loss = self.loss_fn(mu, sg, yb)
-                r = pde_residual(self.model, xb, xyb,
+                r = pde_residual(self.model, xp, xyp,
                                  torch.nn.functional.softplus(D),
                                  dmt=self.dmt, ridx=ridx)
                 loss = loss + self.args.lam_lbfgs * torch.mean(r ** 2)
@@ -822,11 +984,84 @@ def ensemble_pde_residual(models, Ds, X, xy, sx, dev):
     return np.concatenate(out)
 
 
-def run_predict(tag="rawtarget", members=3, device="auto"):
-    device = None if device == "auto" else device
-    grid_df, grid, target, _ = preprocess("raw", "causal")
+def trainer_kwargs(*, epochs, patience, batch, lr, n_pde, pde_every,
+                   lbfgs_outer, device, no_lbfgs=False, train_frac=0.60,
+                   history=None, half_w=None):
+    """离线脚本 / 平台训练 / bench 共用的 Trainer 参数，避免口径漂移。"""
+    kw = dict(epochs=int(epochs), patience=max(1, int(patience)),
+              batch=max(1, int(batch)), lr=float(lr),
+              hidden=512, depth=6, ff_dim=32, ff_scale=2.0,
+              n_pde=max(1, int(n_pde)), pde_every=max(1, int(pde_every)),
+              warmup=0, D_init=0.1, bins=10,
+              eps0=1e-2, eps_max=1.0, rar_interval=50,
+              lam_cap=1e3, loss="pure_mse", huber_delta=1.0,
+              no_lbfgs=bool(no_lbfgs), no_causal=False, no_gradnorm=False,
+              no_rar=False, skip_recent=True, jitter=0.01,
+              lam_fixed=30.0, lam_lbfgs=30.0, device=device,
+              lbfgs_outer=max(1, int(lbfgs_outer)),
+              no_fluct=True, no_bc=True, dmt_refresh=5,
+              train_frac=float(train_frac))
+    if history is not None:
+        kw["history"] = int(history)
+    if half_w is not None:
+        kw["half_w"] = int(half_w)
+    return kw
+
+
+def run_bench(data=None, epochs=3, batch=1024, lr=8e-4, n_pde=128,
+              pde_every=2, lbfgs_outer=0, device="auto", spacing=None,
+              step=None, cache=True):
+    """固定轮数测速：只跑 Adam（可选 L-BFGS），不写任何权重。"""
+    grid_df, grid, target, stats = preprocess("raw", "causal", data=data,
+                                              spacing=spacing, step=step,
+                                              cache=cache)
     X, y, rids, cids = build_samples(grid, target)
     xy = coords(rids, cids, *grid.shape)
+    train, valid, cal, test = four_way_split(rids, grid.shape[0])
+    sx = StandardScaler(); sy = StandardScaler()
+    sx.fit(X[train]); sy.fit(y[train].reshape(-1, 1))
+    args = argparse.Namespace(**trainer_kwargs(
+        epochs=epochs, patience=epochs, batch=batch, lr=lr, n_pde=n_pde,
+        pde_every=pde_every, lbfgs_outer=max(1, lbfgs_outer),
+        device=device, no_lbfgs=lbfgs_outer <= 0), seed=42)
+    torch.manual_seed(args.seed); np.random.seed(args.seed)
+    tr = Trainer(args, X, y, xy, train, valid, sx, sy,
+                 grid.shape[0], grid.shape[1], rids=rids, clean=grid)
+    t0 = time.time()
+    tr.train_adam()
+    adam_s = time.time() - t0
+    lbfgs_s = 0.0
+    if not args.no_lbfgs:
+        t1 = time.time()
+        tr.train_lbfgs()
+        lbfgs_s = time.time() - t1
+    print(f"bench: grid={grid.shape} samples={len(X)} batch={args.batch} "
+          f"n_pde={args.n_pde} pde_every={args.pde_every}")
+    print(f"bench: Adam {args.epochs} epoch {adam_s:.2f}s "
+          f"({adam_s / max(1, args.epochs):.2f}s/epoch)，"
+          f"L-BFGS {lbfgs_s:.2f}s，合计 {adam_s + lbfgs_s:.2f}s")
+    return {"adam_seconds": adam_s, "lbfgs_seconds": lbfgs_s,
+            "samples": int(len(X)), "batch": int(args.batch),
+            "n_pde": int(args.n_pde), "pde_every": int(args.pde_every),
+            "epochs": int(args.epochs)}
+
+
+def run_predict(tag="rawtarget", members=3, device="auto", data=None,
+                spacing=None, step=None, prepared=None, cache=True):
+    device = None if device == "auto" else device
+    if prepared is not None:
+        grid_df = prepared.get("grid_df")
+        grid = prepared["grid"]
+        target = prepared["target"]
+        X, y = prepared["X"], prepared["y"]
+        rids, cids = prepared["rids"], prepared["cids"]
+        xy = prepared["xy"]
+    else:
+        grid_df, grid, target, _ = preprocess("raw", "causal", data=data,
+                                              spacing=spacing, step=step,
+                                              cache=cache)
+        X, y, rids, cids = build_samples(grid, target)
+        xy = coords(rids, cids, *grid.shape)
     train, valid, cal, test = four_way_split(rids, grid.shape[0])
     audit = audit_no_leakage(grid, target, X, y, rids, cids,
                              train, valid, cal, test)
@@ -919,9 +1154,48 @@ def run_predict(tag="rawtarget", members=3, device="auto"):
     print("saved:", OUT / "metrics.json")
 
 
-def run_train(tag="rawtarget", members=3, epochs=200, seed0=42,
-              device="auto", overwrite=False):
-    grid_df, grid, target, _ = preprocess("raw", "causal")
+def _resolve_jobs(jobs, members):
+    """离线成员并行数：0=按 CPU 自动，显式值不超过成员数。"""
+    members = max(1, int(members))
+    jobs = int(jobs or 0)
+    if jobs > 0:
+        return max(1, min(jobs, members))
+    cpu = os.cpu_count() or 4
+    return max(1, min(members, cpu // 4))
+
+
+def _train_member(payload):
+    """模块级成员训练入口：可被 ProcessPoolExecutor（spawn）pickle。"""
+    threads = int(payload.get("threads") or 0)
+    if threads > 0:
+        torch.set_num_threads(threads)
+    a = argparse.Namespace(**payload["args"])
+    torch.manual_seed(a.seed); np.random.seed(a.seed)
+    X, y, xy = payload["X"], payload["y"], payload["xy"]
+    tr = Trainer(a, X, y, xy, payload["train"], payload["valid"],
+                 payload["sx"], payload["sy"], payload["n_adv"], payload["n_len"],
+                 rids=payload["rids"], clean=payload["grid"])
+    tr.train_adam()
+    if not a.no_lbfgs:
+        tr.train_lbfgs()
+    mask = payload["test"]
+    mu = predict(tr.model, X[mask], xy[mask], payload["sx"], payload["sy"])[0]
+    return {
+        "sd": {k: v.detach().cpu().clone() for k, v in tr.model.state_dict().items()},
+        "seed": int(a.seed), "hidden": int(a.hidden), "depth": int(a.depth),
+        "D": float(tr.best_D), "hist": tr.hist, "mu_test": mu,
+    }
+
+
+def run_train(tag="rawtarget", members=3, epochs=60, seed0=42,
+              device="auto", overwrite=False, patience=20, data=None,
+              n_pde=128, lbfgs_outer=5, spacing=None, step=None,
+              batch=1024, lr=8e-4, pde_every=2, cache=True, jobs=0):
+    grid_df, grid, target, stats = preprocess("raw", "causal", data=data,
+                                              spacing=spacing, step=step,
+                                              cache=cache)
+    print(f"data={data or FILE_PATH} grid={grid.shape} "
+          f"spacing={stats['grid_length']:.3f} step={stats['grid_distance']:.3f}")
     X, y, rids, cids = build_samples(grid, target)
     xy = coords(rids, cids, *grid.shape)
     train, valid, cal, test = four_way_split(rids, grid.shape[0])
@@ -935,45 +1209,207 @@ def run_train(tag="rawtarget", members=3, epochs=200, seed0=42,
     sx = StandardScaler(); sy = StandardScaler()
     sx.fit(X[train]); sy.fit(y[train].reshape(-1, 1))
 
-    base = dict(epochs=epochs, patience=100, batch=512, lr=4e-4,
-                hidden=512, depth=6, ff_dim=32, ff_scale=2.0,
-                n_pde=256, warmup=0, D_init=0.1, bins=10,
-                eps0=1e-2, eps_max=1.0, rar_interval=50,
-                lam_cap=1e3, loss="pure_mse", huber_delta=1.0,
-                no_lbfgs=False, no_causal=False, no_gradnorm=False,
-                no_rar=False, skip_recent=True, jitter=0.01,
-                lam_fixed=30.0, lam_lbfgs=30.0, device=device,
-                no_fluct=True, no_bc=True, dmt_refresh=5,
-                train_frac=0.60)
-    for k in range(members):
+    base = trainer_kwargs(epochs=epochs, patience=patience, batch=batch, lr=lr,
+                          n_pde=n_pde, pde_every=pde_every,
+                          lbfgs_outer=lbfgs_outer, device=device, train_frac=0.60)
+    pending = []
+    for k in range(int(members)):
         ck_file = CACHE / f"ens_member_{tag}_{k}.pt"
         if ck_file.exists() and not overwrite:
             print(f"member {k}: exists, skip (use --overwrite to retrain)")
             continue
-        a = argparse.Namespace(**base, seed=seed0 + k)
+        pending.append(k)
+    if pending:
+        jobs = _resolve_jobs(jobs, len(pending))
+        threads = max(1, (os.cpu_count() or 4) // jobs) if jobs > 1 else 0
+        payloads = [{
+            "args": {**base, "seed": int(seed0) + k},
+            "X": X, "y": y, "xy": xy, "train": train, "valid": valid,
+            "rids": rids, "grid": grid, "sx": sx, "sy": sy,
+            "n_adv": grid.shape[0], "n_len": grid.shape[1],
+            "test": test, "threads": threads,
+        } for k in pending]
+        print(f"并行训练 {len(pending)} 个成员：jobs={jobs}"
+              + (f"，每进程 {threads} 线程" if threads else ""))
+        if jobs > 1 and len(pending) > 1:
+            import multiprocessing as mp
+            from concurrent.futures import ProcessPoolExecutor
+            with ProcessPoolExecutor(max_workers=jobs,
+                                     mp_context=mp.get_context("spawn")) as pool:
+                results = list(pool.map(_train_member, payloads))
+        else:
+            results = [_train_member(payload) for payload in payloads]
+        for k, res in zip(pending, results):
+            ck_file = CACHE / f"ens_member_{tag}_{k}.pt"
+            torch.save({"sd": res["sd"], "seed": res["seed"],
+                        "hidden": res["hidden"], "depth": res["depth"],
+                        "D": res["D"], "hist": res["hist"]}, ck_file)
+            m = metrics_pack(y[test], res["mu_test"])
+            print(f"member {k} seed={res['seed']}: MAE={m['MAE (MPa)']:.4f} "
+                  f"RMSE={m['RMSE (MPa)']:.4f} D={res['D']:.4f}")
+    run_predict(tag, members, device,
+                prepared={"grid_df": grid_df, "grid": grid, "target": target,
+                          "X": X, "y": y, "rids": rids, "cids": cids, "xy": xy})
+
+
+def train_from_grid(grid, target, geometry, members=3, epochs=200, seed0=42,
+                    device="cpu", log=print, progress=None, train_frac=0.60, cancel=None,
+                    patience=20, n_pde=128, lbfgs_outer=5, no_lbfgs=False,
+                    batch=1024, lr=8e-4, pde_every=2,
+                    base_members=None, scalers=None):
+    """在给定网格上训练 PINN 集成，返回 (members, sx, sy, q, metrics, info)。
+
+    平台按面训练入口；不读写 PINN/artifacts/cache，也不依赖固定 40109 xlsx。
+    ``base_members`` 非空时从已有成员权重热启动（finetune / light refit），
+    ``scalers`` 可复用冠军版本的标准化器，避免权重语义漂移。
+    """
+    train_start = time.time()
+    try:
+        threads = int(os.environ.get("YYZJ_TRAIN_THREADS", "0"))
+        if threads > 0:
+            torch.set_num_threads(threads)
+    except (TypeError, ValueError):
+        pass
+    history = int(geometry.history)
+    half_w = int(geometry.half_w)
+    X, y, rids, cids = build_samples(grid, target, history=history, half_w=half_w)
+    if len(X) == 0:
+        raise RuntimeError(f"PINN 训练样本为空：网格 {grid.shape}，history={history}，half_w={half_w}")
+    xy = coords(rids, cids, *grid.shape)
+    train, valid, cal, test = four_way_split(rids, grid.shape[0], history)
+    audit = audit_no_leakage(grid, target, X, y, rids, cids, train, valid, cal, test,
+                             history=history, half_w=half_w)
+    hard = ["target_matches_field", "input_rows_strictly_before_target",
+            "input_window_matches_past", "train_test_rows_disjoint", "split_order"]
+    if not all(audit[k] for k in hard):
+        raise RuntimeError(f"PINN 数据泄漏审计失败：{audit}")
+    if not (train.any() and valid.any() and cal.any() and test.any()):
+        raise RuntimeError(f"PINN 时间切分样本不足：{audit}")
+
+    sx = sy = None
+    if scalers is not None:
+        bsx, bsy = scalers
+        try:
+            reuse = int(getattr(bsx, "n_features_in_", -1)) == int(X.shape[1])
+        except (TypeError, ValueError):
+            reuse = False
+        if reuse:
+            sx, sy = bsx, bsy
+            log("PINN 复用冠军版本标准化器")
+        else:
+            # 特征维度不一致时不能热启动，回退为从头训练
+            base_members = None
+    if sx is None:
+        sx, sy = StandardScaler(), StandardScaler()
+        sx.fit(X[train]); sy.fit(y[train].reshape(-1, 1))
+    base = trainer_kwargs(
+        epochs=epochs, patience=patience, batch=batch, lr=lr, n_pde=n_pde,
+        pde_every=pde_every, lbfgs_outer=lbfgs_outer, device=device,
+        no_lbfgs=no_lbfgs, train_frac=train_frac, history=history, half_w=half_w)
+    members_out = []
+    for k in range(int(members)):
+        if cancel is not None and cancel():
+            raise Cancelled("PINN 训练已取消")
+        if progress is not None:
+            progress("member_start", k + 1, int(members), None)
+        a = argparse.Namespace(**base, seed=int(seed0) + k)
         torch.manual_seed(a.seed); np.random.seed(a.seed)
         tr = Trainer(a, X, y, xy, train, valid, sx, sy,
                      grid.shape[0], grid.shape[1], rids=rids, clean=grid)
-        tr.train_adam()
+        ref = base_members[k] if (base_members and k < len(base_members)) else None
+        if ref is not None:
+            try:
+                tr.model.load_state_dict(ref["sd"])
+            except Exception as exc:
+                log(f"PINN 成员 {k + 1} 已有权重不兼容，改为从头训练：{exc}")
+            else:
+                d0 = float(ref.get("D") or 0.0)
+                if d0 > 0:
+                    with torch.no_grad():
+                        tr.D.copy_(torch.full_like(tr.D, float(np.log(d0 + 1e-6))))
+                log(f"PINN 成员 {k + 1} 从已有权重热启动")
+        tr.train_adam(progress=(lambda ep, total, val: (
+            progress("epoch", k + 1, int(members), {"epoch": int(ep), "epochs": int(total), "val": val})
+            if progress is not None else None)), cancel=cancel)
         if not a.no_lbfgs:
-            tr.train_lbfgs()
-        torch.save({"sd": tr.model.state_dict(), "seed": a.seed,
-                    "hidden": 512, "depth": 6, "D": tr.best_D,
-                    "hist": tr.hist}, ck_file)
-        mu = predict(tr.model, X[test], xy[test], sx, sy)[0]
-        m = metrics_pack(y[test], mu)
-        print(f"member {k} seed={a.seed}: MAE={m['MAE (MPa)']:.4f} "
-              f"RMSE={m['RMSE (MPa)']:.4f} D={tr.best_D:.4f}")
+            tr.train_lbfgs(cancel=cancel)
+        members_out.append({
+            "sd": {kk: vv.detach().cpu().clone() for kk, vv in tr.model.state_dict().items()},
+            "hidden": int(a.hidden), "depth": int(a.depth), "D": float(tr.best_D),
+            "seed": int(a.seed), "input_dim": int(X.shape[1]),
+        })
+        log(f"PINN 成员 {k + 1}/{members} 完成，D={tr.best_D:.4f}")
+        if progress is not None:
+            progress("member_done", k + 1, int(members), None)
         del tr
-    run_predict(tag, members, device)
+
+    # 集成预测 + 校准
+    def _predict(Xin, xin):
+        mus = []
+        for m in members_out:
+            model = ModifiedMLP(int(m["input_dim"]), hidden=int(m["hidden"]),
+                                depth=int(m["depth"]), ff_dim=32, ff_scale=2.0,
+                                skip_recent=True, half_w=half_w)
+            model.load_state_dict(m["sd"])
+            model.eval()
+            mu, _ = predict(model, Xin, xin, sx, sy)
+            mus.append(mu)
+        return np.mean(mus, axis=0)
+
+    cal_mu = _predict(X[cal], xy[cal])
+    q = float(conformal_q(np.abs(y[cal] - cal_mu), rids[cal].astype(float),
+                          0.80, aci=True, gamma=0.99))
+    test_mu = _predict(X[test], xy[test])
+    metrics = metrics_pack(y[test], test_mu)
+    info = {
+        "q": q,
+        "metrics": {"holdout_mae": metrics["MAE (MPa)"],
+                    "holdout_rmse": metrics["RMSE (MPa)"],
+                    "holdout_p10": metrics["相对误差<10%"],
+                    "holdout_p20": metrics["相对误差<20%"]},
+        "members": int(members), "history": history, "half_w": half_w,
+        "epochs": int(epochs), "patience": int(patience),
+        "n_pde": int(n_pde), "pde_every": int(pde_every),
+        "batch": int(batch), "lr": float(lr),
+        "lbfgs_outer": int(lbfgs_outer),
+        "no_lbfgs": bool(no_lbfgs), "warm_start": bool(base_members),
+        "train_seconds": round(time.time() - train_start, 2),
+        "train_rows": int(grid.shape[0]),
+        "grid_distance": float(geometry.advance_step_m),
+        "grid_length": float(geometry.support_spacing_m),
+        "support_spacing_m": float(geometry.support_spacing_m),
+        "advance_step_m": float(geometry.advance_step_m),
+        "n_supports": int(grid.shape[1]),
+        "audit": {k: (bool(v) if isinstance(v, (bool, np.bool_)) else v) for k, v in audit.items()},
+    }
+    return members_out, sx, sy, q, metrics, info
 
 
 def main():
     ap = argparse.ArgumentParser(description="PINN single-file train/predict/evaluation")
-    ap.add_argument("--mode", choices=["predict", "train"], default="predict")
+    ap.add_argument("--mode", choices=["predict", "train", "bench"], default="predict")
     ap.add_argument("--tag", default="rawtarget")
+    ap.add_argument("--data", default=FILE_PATH,
+                    help="宽表或长表历史数据路径（默认 40109 宽表）")
+    ap.add_argument("--spacing", type=float, default=None,
+                    help="支架间距 m（宽表无法推断时使用）")
+    ap.add_argument("--step", type=float, default=None,
+                    help="每刀推进距离 m（宽表无法推断时使用）")
     ap.add_argument("--members", type=int, default=3)
-    ap.add_argument("--epochs", type=int, default=200)
+    ap.add_argument("--epochs", type=int, default=60)
+    ap.add_argument("--patience", type=int, default=20)
+    ap.add_argument("--batch", type=int, default=1024)
+    ap.add_argument("--lr", type=float, default=8e-4)
+    ap.add_argument("--n-pde", type=int, default=128, help="PDE 配点数")
+    ap.add_argument("--pde-every", type=int, default=2,
+                    help="PDE 残差每多少步计算一次（1=每步）")
+    ap.add_argument("--lbfgs-outer", type=int, default=5, help="L-BFGS 外层轮数")
+    ap.add_argument("--bench-epochs", type=int, default=3, help="bench 模式轮数")
+    ap.add_argument("--bench-lbfgs-outer", type=int, default=0,
+                    help="bench 模式 L-BFGS 外层轮数（0=不测）")
+    ap.add_argument("--no-cache", action="store_true", help="忽略预处理缓存")
+    ap.add_argument("--jobs", type=int, default=0,
+                    help="离线成员并行进程数（0=自动，平台 worker 内始终为 1）")
     ap.add_argument("--seed0", type=int, default=42)
     ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"])
     ap.add_argument("--overwrite", action="store_true",
@@ -981,9 +1417,22 @@ def main():
     args = ap.parse_args()
     if args.mode == "train":
         run_train(args.tag, args.members, args.epochs, args.seed0,
-                  args.device, args.overwrite)
+                  args.device, args.overwrite, patience=args.patience,
+                  data=args.data, n_pde=args.n_pde,
+                  lbfgs_outer=args.lbfgs_outer,
+                  spacing=args.spacing, step=args.step,
+                  batch=args.batch, lr=args.lr, pde_every=args.pde_every,
+                  cache=not args.no_cache, jobs=args.jobs)
+    elif args.mode == "bench":
+        run_bench(data=args.data, epochs=args.bench_epochs, batch=args.batch,
+                  lr=args.lr, n_pde=args.n_pde, pde_every=args.pde_every,
+                  lbfgs_outer=args.bench_lbfgs_outer, device=args.device,
+                  spacing=args.spacing, step=args.step,
+                  cache=not args.no_cache)
     else:
-        run_predict(args.tag, args.members, args.device)
+        run_predict(args.tag, args.members, args.device, data=args.data,
+                    spacing=args.spacing, step=args.step,
+                    cache=not args.no_cache)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+{
+  "decision_minutes": 5,
+  "warmup_bins": 36,
+  "bins_window": 80,
+  "pressure_min": 0.0,
+  "pressure_max": 85.0,
+  "fill_value": 30.0
+}

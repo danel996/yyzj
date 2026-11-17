@@ -3,23 +3,47 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
+import json
 import logging
+import os
+import shutil
 import time
+import uuid
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
 from typing import Literal
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import (APIRouter, Depends, FastAPI, HTTPException, Query, Request,
+                     WebSocket, WebSocketDisconnect)
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.middleware.gzip import GZipMiddleware
 
-from yyzj.config import Config
-from yyzj.core import bundle
-from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms
+from yyzj.config import (Config, FACE_REVIEW_KEYS, FaceProfile, REMOVED_GLOBAL_KEYS,
+                         SourceCfg, default_global_sections, load_config)
+from yyzj.config_store import ConfigStore, RevisionConflict
+from yyzj.core import bundle, exporter as export_service
+from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
+                                  primary_algorithm)
+from yyzj.maintenance import next_maintenance_start
+from yyzj.server import profiles as profile_service
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
+from yyzj.server.jobs import JobManager
 from yyzj.server.opc_tasks import OpcTasks
+from yyzj.server.processes import ProcessSupervisor
 from yyzj.storage.db import to_json_values
+
+BOOT_ID = uuid.uuid4().hex[:12]
+RESTART_EXIT_CODE = 75
+# 历史导入时只改起始刀号/距离：工作面还没有候选刀，可以重启该面的 OPC 任务热应用，
+# 不需要整机重启 serve。
+HOT_HISTORY_FIELDS = {"recognizer.start_cut", "recognizer.base_distance_m"}
 
 log = logging.getLogger("yyzj")
 PING_SECONDS = 30
@@ -77,8 +101,91 @@ class SettingsReq(BaseModel):
 
 class TrainReq(BaseModel):
     mode: Literal["finetune", "full"] = "finetune"
-    # 缺省取 config.toml [algorithm] 启用的第一个算法
+    # 缺省取工作面/全局启用的第一个算法
     algorithm: str | None = None
+
+
+class SourceReq(BaseModel):
+    type: str = "opcua"
+    url: str
+    namespace_index: int = 2
+    timeout_seconds: float = 15.0
+    node_id_mode: str = "string"
+    node_id_template: str = "ns={namespace};s=shields/{index}/sensor/{point_id}"
+    index_start: int = 1
+    index_end: int = 172
+    index_step: int = 1
+    points: list[str] = Field(default_factory=lambda: ["左前立柱压力", "右前立柱压力"])
+    point_ids: dict[str, str] = Field(default_factory=dict)
+    refresh_seconds: float = 60.0
+    time_step_seconds: float = 0.0
+    tag: str = "opcua"
+    enabled: bool = True
+    security_policy: str = "None"
+    username: str = ""
+    password: str = ""
+    configured: bool = True
+
+
+class RecognizerReq(BaseModel):
+    model: str
+    state: str
+    decision_minutes: int = 5
+    start_cut: int = 1
+    base_distance_m: float = 0.0
+    maintenance_start_hour: int = 0
+    maintenance_end_hour: int = 0
+    pressure_min: float = 0.0
+    pressure_max: float = 85.0
+    fill_value: float = 30.0
+    threshold: float | None = None
+    min_gap_bins: int | None = None
+    valid_ratio_min: float | None = None
+
+
+class ProfileReq(BaseModel):
+    # 新建时可省略；服务端生成 face-0001 形式的唯一 id。
+    id: str | None = None
+    name: str = ""
+    n_supports: int
+    step_m: float = 1.0
+    support_spacing_m: float | None = None
+    face_length_m: float | None = None
+    history_xlsx: str = ""
+    history_meta: dict | None = None
+    algorithms: list[str] = Field(default_factory=list)
+    source: SourceReq
+    recognizer: RecognizerReq
+    revision: int | None = None
+
+
+class RestartReq(BaseModel):
+    confirm: bool = False
+    reason: str | None = None
+
+
+class BootstrapReq(BaseModel):
+    algorithms: list[str] | None = None
+    force: bool = False
+    trust_history: bool = False
+    reimport: bool = False
+    # None=沿用工作面/全局 [train].parallel_training；True/False=本次任务覆盖
+    parallel: bool | None = None
+
+
+class ResetReq(BaseModel):
+    confirm: str
+    delete_logs: bool = False
+
+
+class GlobalConfigReq(BaseModel):
+    data: dict
+    revision: int | None = None
+
+
+class FaceConfigReq(BaseModel):
+    data: dict
+    revision: int | None = None
 
 
 def _cut_summary(c: dict) -> dict:
@@ -93,10 +200,12 @@ def _cut_summary(c: dict) -> dict:
         "review_reason": qc.get("review_reason")}
 
 
-def create_app(cfg: Config, source=None, background: bool = True, no_ingest: bool = False) -> FastAPI:
+def create_app(cfg: Config, source=None, background: bool = True,
+               no_ingest: bool = False, store: ConfigStore | None = None) -> FastAPI:
+    store = store or getattr(cfg, "store", None) or ConfigStore(cfg.config_db)
     hub = Hub()
     registry = FaceRegistry(cfg, source_override=source, no_ingest=no_ingest)
-    default_rt = registry.default
+    default_rt = registry.default_or_none()
 
     def publish(msgs, origin="", face_id=None):
         fid = face_id or registry.default_face
@@ -106,15 +215,22 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
             log.debug("推送 %d 条消息（face=%s%s）：%s", len(msgs), fid,
                       f"，来自 {origin}" if origin else "", "、".join(t for t, _ in msgs))
 
-    async def run(fn, *a):
-        return await asyncio.to_thread(fn, *a)
+    async def run(fn, *a, **kw):
+        return await asyncio.to_thread(fn, *a, **kw)
 
     opc_tasks = OpcTasks(registry, hub, publish, run)
+    supervisor = ProcessSupervisor(store, cfg.base_dir, cfg.var_dir / "logs" / "jobs", BOOT_ID)
+    supervisor.allow_start = background
+    jobs = JobManager(store, supervisor, cfg.var_dir / "logs" / "jobs", BOOT_ID)
+    app_state: dict = {}
 
     async def loop(fn, seconds, face_id):
-        rt = registry.get(face_id)
         name = getattr(fn, "__name__", str(fn))
         while True:
+            # 工作面被删除/重置后，启动时创建的轮询任务必须自行退出，
+            # 否则会继续访问已删除的业务库并刷错误日志。
+            if face_id not in registry.face_ids:
+                return
             t0 = time.perf_counter()
             try:
                 # 耗时含线程池排队：推理线程被占满时，任务会在 to_thread 队列里等待
@@ -157,6 +273,13 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
             if rt.svc.model is not None and rt.svc.latest_prediction is None:
                 with contextlib.suppress(Exception):
                     await run(rt.svc.refresh_prediction)
+        store.mark_stale_jobs(BOOT_ID)
+        for proc in store.list_processes():
+            if proc.get("status") in ("running", "starting"):
+                store.upsert_process(proc["kind"], proc["face_id"], pid=None,
+                                     status="stopped", message="serve 重启",
+                                     log_path=proc.get("log_path"),
+                                     started_at=proc.get("started_at"))
         log.info("服务初始化完成，用时 %.0f ms", (time.perf_counter() - t_start) * 1000)
         tasks = []
         if background:
@@ -168,21 +291,35 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
                         # 仅测试注入的 source；生产数据由 OPC UA 后台任务采集。
                         tasks.append(asyncio.create_task(
                             loop(rt.svc.poll_source, 2.0, rt.face_id)))
-                if cfg.app.opc_mode == "all":
-                    await opc_tasks.start_all(registry.face_ids)
-                else:
-                    await opc_tasks.start(registry.default_face)
-                log.info("OPC 连接模式：%s，当前连接 %s", cfg.app.opc_mode,
-                         "、".join(opc_tasks.active_ids()) or "无")
+                if registry.face_ids:
+                    if cfg.app.opc_mode == "all":
+                        await opc_tasks.start_all(registry.face_ids)
+                    else:
+                        await opc_tasks.start(registry.default_face)
+                    log.info("OPC 连接模式：%s，当前连接 %s", cfg.app.opc_mode,
+                             "、".join(opc_tasks.active_ids()) or "无")
+                if cfg.train.auto_start_trainer:
+                    with contextlib.suppress(Exception):
+                        supervisor.ensure_trainer()
         yield
         await opc_tasks.stop_all()
         for t in tasks:
             t.cancel()
+        supervisor.stop_all()
         registry.close()
 
     app = FastAPI(title="工作面矿压预测服务", version="1.0", lifespan=lifespan)
-    app.state.svc, app.state.hub, app.state.registry = default_rt.svc, hub, registry
+    app.state.svc = default_rt.svc if default_rt is not None else None
+    app.state.hub, app.state.registry = hub, registry
+    app.state.store = store
     app.state.opc_tasks = opc_tasks
+    app.state.supervisor = supervisor
+    app.state.jobs = jobs
+    app.state.boot_digest = store.global_digest()
+    app.state.restart_requested = False
+    app.state.restart_task = None
+    app.state.boot_id = BOOT_ID
+    app.state.uvicorn_server = None
 
     @app.middleware("http")
     async def _http_timing(request, call_next):
@@ -199,9 +336,27 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
         response.headers["X-Process-Time-Ms"] = f"{elapsed:.0f}"
         return response
 
+    @app.middleware("http")
+    async def _static_cache(request, call_next):
+        """前端构建产物缓存策略：带 hash 的资源长缓存，入口 HTML 每次校验。
+
+        之前静态文件没有 Cache-Control，浏览器会按启发式规则缓存 index.html，
+        重新构建后仍引用旧 hash 资源，表现为必须手工硬刷新。
+        """
+        response = await call_next(request)
+        path = request.url.path
+        if not path.startswith(("/api/", "/ws/")):
+            if path.startswith("/assets/"):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            elif response.headers.get("content-type", "").startswith("text/html"):
+                response.headers["Cache-Control"] = "no-cache"
+        return response
+
     if cfg.server.allowed_origins:
         app.add_middleware(CORSMiddleware, allow_origins=cfg.server.allowed_origins, allow_methods=["*"],
                            allow_headers=["*"])
+    # 最外层压缩静态资源与 API 响应；min_size 避免压缩过小的 JSON / 探针响应。
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     api = APIRouter(prefix="/api/v1")
 
     def face_dep(face: str | None = Query(None, description="工作面 id；缺省用 default_face")) -> str:
@@ -216,51 +371,536 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
     # ---------- 工作面列表 / 状态 / 预测 / 数据 ----------
     @api.get("/faces")
     async def faces():
-        return registry.info()
+        supervisor.status()
+        return await run(profile_service.list_faces, cfg, store, registry, opc_tasks)
 
-    @api.post("/faces/activate")
-    async def faces_activate(face: str = Query(..., description="要激活的工作面 id")):
-        """切换当前工作面；active 模式下会停旧 OPC 连接、启动新连接。"""
-        fid = face_dep(face)
-        mode = cfg.app.opc_mode
-        active: list[str] = []
-        if background and not no_ingest:
-            if mode == "active":
-                active = await opc_tasks.activate(fid)
-            else:
-                await opc_tasks.start(fid)
-                active = opc_tasks.active_ids()
-        registry.default_face = fid
-        cfg.app.default_face = fid
-        log.info("切换工作面：%s（opc_mode=%s，当前连接 %s）",
-                 fid, mode, "、".join(active) or "无")
-        return {"face": fid, "opc_mode": mode, "active": active}
-
-    @api.post("/faces/reload")
-    async def faces_reload():
-        # 首版先返回提示；完整热重载在后续实现
-        return {"faces": registry.info(), "reloaded": False,
-                "opc_mode": cfg.app.opc_mode,
-                "active": opc_tasks.active_ids(),
-                "message": "首版请重启 serve 使新增/删除的 profile 生效"}
     @api.get("/healthz")
     async def healthz():
-        return {"ok": True, "model_loaded": default_rt.svc.model is not None,
-                "faces": registry.face_ids}
+        loaded = app.state.svc is not None and app.state.svc.model is not None
+        data_dir = cfg.path("datas/uploads")
+        writable = False
+        free_gb = None
+        with contextlib.suppress(OSError):
+            data_dir.mkdir(parents=True, exist_ok=True)
+            writable = os.access(data_dir, os.W_OK)
+            free_gb = round(shutil.disk_usage(data_dir).free / 1024 ** 3, 1)
+        return {"ok": True, "model_loaded": loaded,
+                "faces": registry.face_ids, "boot_id": app.state.boot_id,
+                "restart_required": store.global_digest() != app.state.boot_digest,
+                "pid": os.getpid(), "data_dir": "datas/uploads",
+                "data_writable": writable, "data_free_gb": free_gb}
+
+    def _client(request: Request) -> str:
+        return request.client.host if request.client else "-"
+
+    def _conflict(exc: RevisionConflict) -> HTTPException:
+        return HTTPException(409, detail={"message": str(exc),
+                                          "current_revision": exc.current})
 
     @api.get("/status")
     async def status(rt=Depends(rt_dep)):
         return await run(rt.svc.status)
 
+    @api.get("/opc/status")
+    async def opc_status(rt=Depends(rt_dep)):
+        """OPC UA 连接概况：地址、设备/测点数量、最近采集、检修与时钟。"""
+        return rt.opc_status()
+
+    @api.post("/opc/test")
+    async def opc_test(req: SourceReq):
+        """测试 OPC 地址/NodeId 映射：抽查首/中/尾支架，不保存配置。"""
+        try:
+            source = SourceCfg(**req.model_dump())
+            from yyzj.ingest.opcua.probe import probe
+            return await probe(source)
+        except Exception as exc:
+            return {"ok": False, "connected": False, "error": str(exc),
+                    "warnings": [], "samples": [], "namespaces": []}
+
+    # ---------- 工作面配置 ----------
+    def _profile_error(exc: profile_service.ProfileError) -> HTTPException:
+        return HTTPException(getattr(exc, "status", 422), detail={
+            "message": str(exc),
+            "errors": getattr(exc, "errors", []),
+            "warnings": getattr(exc, "warnings", []),
+        })
+
+    def _validation_error(res: dict) -> HTTPException:
+        return HTTPException(422, detail={
+            "message": "配置校验失败",
+            "errors": res.get("errors") or [],
+            "warnings": res.get("warnings") or [],
+        })
+
+    def _should_run_opc(face_id: str) -> bool:
+        if not background or no_ingest:
+            return False
+        return cfg.app.opc_mode == "all" or face_id == registry.default_face
+
+    def _runtime_profile(rt) -> FaceProfile | None:
+        if rt is None:
+            return None
+        return FaceProfile(
+            face=copy.deepcopy(rt.cfg.face), source=copy.deepcopy(rt.cfg.source),
+            recognizer=copy.deepcopy(rt.cfg.recognizer),
+            algorithms=enabled_algorithms(rt.cfg), revision=rt.revision,
+        )
+
+    @api.get("/faces/{face_id}")
+    async def get_face(face_id: str):
+        try:
+            return await run(profile_service.detail, cfg, store, registry, opc_tasks, face_id)
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
+
+    @api.get("/faces/{face_id}/config")
+    async def get_face_config(face_id: str):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        sections = await run(store.list_face_config, face_id)
+        out = {}
+        for section in sections:
+            item = await run(store.get_face_config, face_id, section)
+            if item is not None:
+                out[section] = item
+        effective: dict[str, dict] = {}
+        try:
+            fresh = await run(load_config, store=store)
+            face_cfg = fresh.for_face(face_id) if face_id in fresh.face_ids else None
+            if face_cfg is not None:
+                for section in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):
+                    effective[section] = asdict(getattr(face_cfg, section))
+        except Exception:
+            effective = {}
+        return {"face_id": face_id, "sections": out, "effective": effective}
+
+    @api.put("/faces/{face_id}/config/{section}")
+    async def update_face_config(face_id: str, section: str, req: FaceConfigReq, request: Request):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        if section not in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):
+            raise HTTPException(422, f"不支持的配置段：{section}")
+        if section == "review":
+            bad = sorted(set(req.data) - FACE_REVIEW_KEYS)
+            if bad:
+                raise HTTPException(422, f"审核参数不允许按面覆盖：{', '.join(bad)}")
+        try:
+            saved = await run(store.update_face_config, face_id, section, req.data, req.revision)
+        except RevisionConflict as exc:
+            raise _conflict(exc) from None
+        store.audit("face.config", face_id, {"section": section}, _client(request))
+        return {"saved": True, "face_id": face_id, "section": section, **saved,
+                "restart_required": ["profile"]}
+
+    @api.get("/faces/{face_id}/onboarding")
+    async def face_onboarding(face_id: str):
+        try:
+            detail = await run(profile_service.detail, cfg, store, registry, opc_tasks, face_id)
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
+        rows = await run(profile_service.list_faces, cfg, store, registry, opc_tasks)
+        training = next((row.get("training") for row in rows if row.get("id") == face_id), None)
+        return {
+            "id": face_id,
+            "onboarding": detail.get("onboarding"),
+            "onboarding_reason": detail.get("onboarding_reason"),
+            "ready": detail.get("ready"),
+            "missing_algorithms": detail.get("missing_algorithms"),
+            "training": training,
+        }
+
+    @api.post("/faces/{face_id}/onboarding/retry")
+    async def retry_onboarding(face_id: str):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载到当前 serve，请先重启 serve")
+        rt = registry.get(face_id)
+        ready = await run(profile_service._prediction_ready, rt.cfg, rt.db)
+        algorithms = [alg for alg, ok in ready.items() if not ok] or enabled_algorithms(rt.cfg)
+        job = await run(jobs.submit, "bootstrap", face_id, force=True,
+                        params={"algorithms": algorithms})
+        return {"job": job, "algorithms": algorithms}
+
+    @api.post("/faces/validate")
+    async def validate_face(req: ProfileReq):
+        payload = req.model_dump()
+        face_id = req.id if store.get_face(req.id) is not None else None
+        return await run(profile_service.validate_payload, cfg, payload, face_id, registry, store)
+
+    @api.post("/faces/validate-history")
+    async def validate_history(request: Request, filename: str = Query(..., min_length=1),
+                               face_id: str | None = Query(None)):
+        """上传历史表并返回体检结果，不落库。"""
+        body = await request.body()
+        target = face_id if face_id and store.get_face(face_id) is not None else "new"
+        try:
+            return await run(profile_service.parse_xlsx, cfg, body, filename, target)
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
+
+    @api.post("/faces")
+    async def create_face(req: ProfileReq, request: Request):
+        payload = req.model_dump()
+        if not payload.get("id"):
+            payload["id"] = await run(store.next_face_id)
+        rec = dict(payload.get("recognizer") or {})
+        state = str(rec.get("state") or "")
+        if not state or "pending" in state:
+            rec["state"] = str(cfg.workspaces_dir / payload["id"] / "recognizer_state.json")
+        payload["recognizer"] = rec
+        res = await run(profile_service.validate_payload, cfg, payload, None, registry, store)
+        if not res["ok"]:
+            raise _validation_error(res)
+        try:
+            row = await run(store.create_face, payload)
+        except Exception as exc:
+            raise HTTPException(422, detail={"message": str(exc), "errors": [],
+                                             "warnings": res["warnings"]}) from exc
+        store.audit("face.create", payload["id"], {"revision": row["revision"]}, _client(request))
+        return {
+            "saved": True, "id": payload["id"], "file": None, "backup": None,
+            "revision": row["revision"],
+            "applied": {"opc_restarted": False, "connected": None, "fields": [],
+                        "error": None, "rolled_back": False},
+            "restart_required": ["profile"], "warnings": res["warnings"],
+        }
+
+    @api.put("/faces/{face_id}")
+    async def update_face(face_id: str, req: ProfileReq, request: Request):
+        payload = req.model_dump()
+        row = store.get_face(face_id)
+        if row is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        # 密码不回显：前端留空表示沿用原密码，只有显式填写才覆盖。
+        src = payload.get("source") or {}
+        if not src.get("password") and row.get("source"):
+            raw_source = row["source"]
+            if isinstance(raw_source, str):
+                try:
+                    old_source = json.loads(raw_source)
+                except (TypeError, ValueError):
+                    old_source = {}
+            else:
+                old_source = dict(raw_source)
+            if old_source.get("password"):
+                src["password"] = old_source["password"]
+        res = await run(profile_service.validate_payload, cfg, payload, face_id, registry, store)
+        if not res["ok"]:
+            raise _validation_error(res)
+
+        # 创建闭环状态：历史保存后进入 history_ready；训练任务会改为 training/ready/failed。
+        if payload.get("history_xlsx") and (row.get("onboarding") or "draft") in ("draft", "configuring"):
+            payload["onboarding"] = "history_ready"
+        elif ((payload.get("source") or {}).get("configured")
+              and (row.get("onboarding") or "draft") == "draft"):
+            payload["onboarding"] = "configuring"
+
+        old_profile = _runtime_profile(registry.get(face_id) if face_id in registry.face_ids else None)
+        if old_profile is None:
+            old_profile = profile_service.profile_from_payload(row)
+            old_profile.revision = int(row["revision"])
+        new_profile = await run(profile_service.profile_from_payload, payload)
+        new_profile.revision = int(row["revision"]) + 1
+        new_profile.onboarding = str(payload.get("onboarding") or row.get("onboarding") or "draft")
+        new_profile.onboarding_reason = str(row.get("onboarding_reason") or "")
+        new_profile.history_meta = (payload.get("history_meta") if isinstance(payload.get("history_meta"), dict)
+                                    else (row.get("history_meta") or {}))
+        try:
+            new_profile.overrides = store.list_face_config(face_id)
+        except Exception:
+            new_profile.overrides = {}
+        rt = registry.get(face_id) if face_id in registry.face_ids else None
+
+        impact = profile_service.diff_profiles(old_profile, new_profile)
+        if impact["blocked"]:
+            raise HTTPException(422, detail={
+                "message": "存在不可修改字段", "errors": [
+                    {"field": f, "message": "不可修改；请新建工作面或重置工作区"}
+                    for f in impact["blocked"]
+                ], "warnings": res["warnings"],
+            })
+
+        if ("recognizer.model" in impact["restart_required"]
+                and old_profile.recognizer and new_profile.recognizer):
+            try:
+                old_feat = await run(profile_service.model_features,
+                                     cfg.path(old_profile.recognizer.model))
+                new_feat = await run(profile_service.model_features,
+                                     cfg.path(new_profile.recognizer.model))
+                if old_feat and old_feat == new_feat:
+                    impact["restart_required"].remove("recognizer.model")
+                    impact["hot"].append("recognizer.model")
+            except Exception as exc:
+                log.warning("模型特征比较失败，按需重启 serve 处理：%s", exc)
+
+        # 历史导入只改 start_cut/base_distance_m 时按热应用处理；已有候选刀的工作面
+        # 即使没有 events 也保持重启要求，避免运行中的刀号/距离被悄悄改写。
+        restart_fields = set(impact["restart_required"])
+        if rt is not None and restart_fields and restart_fields <= HOT_HISTORY_FIELDS:
+            try:
+                no_cuts = await run(rt.db.max_cut, face_id) == 0
+            except Exception:
+                no_cuts = False
+            if no_cuts:
+                impact["hot"].extend(sorted(restart_fields))
+                impact["restart_required"] = []
+
+        try:
+            saved_row = await run(store.update_face, face_id, payload, req.revision)
+        except RevisionConflict as exc:
+            raise _conflict(exc) from None
+
+        if rt is None:
+            return {
+                "saved": True, "file": f"{face_id}.toml", "backup": None,
+                "revision": saved_row["revision"],
+                "applied": {"opc_restarted": False, "connected": None, "fields": [],
+                            "error": None, "rolled_back": False},
+                "restart_required": ["profile"], "warnings": res["warnings"],
+            }
+
+        if rt is not None and (
+            "recognizer.maintenance_start_hour" in impact["hot"]
+            or "recognizer.maintenance_end_hour" in impact["hot"]
+        ):
+            with rt.opc_lock:
+                rt.maintenance["mode"] = "auto"
+                rt.maintenance["until"] = None
+            rt.maintenance_event.set()
+
+        if impact["restart_required"]:
+            return {
+                "saved": True, "file": f"{face_id}.toml", "backup": None,
+                "revision": saved_row["revision"],
+                "applied": {"opc_restarted": False, "connected": None, "fields": [],
+                            "error": None, "rolled_back": False},
+                "restart_required": impact["restart_required"],
+                "warnings": res["warnings"],
+            }
+
+        applied_fields = impact["hot"] + impact["display"]
+        registry.apply_profile(face_id, new_profile, saved_row["revision"])
+        if not impact["hot"]:
+            return {
+                "saved": True, "file": f"{face_id}.toml", "backup": None,
+                "revision": saved_row["revision"],
+                "applied": {"opc_restarted": False, "connected": None,
+                            "fields": applied_fields, "error": None, "rolled_back": False},
+                "restart_required": [], "warnings": res["warnings"],
+            }
+        if not (opc_tasks.is_running(face_id) or _should_run_opc(face_id)):
+            return {
+                "saved": True, "file": f"{face_id}.toml", "backup": None,
+                "revision": saved_row["revision"],
+                "applied": {"opc_restarted": False, "connected": False,
+                            "fields": applied_fields, "reason": "inactive",
+                            "error": None, "rolled_back": False},
+                "restart_required": [], "warnings": res["warnings"],
+            }
+        result = await opc_tasks.restart(face_id)
+        if result.get("startup_ok") is not True:
+            registry.apply_profile(face_id, old_profile, row["revision"])
+            await opc_tasks.restart(face_id)
+            raise HTTPException(409, detail={
+                "message": f"热应用失败，已回滚运行时：{result.get('error') or '初始化失败'}",
+                "saved": True, "rolled_back": True, "revision": saved_row["revision"],
+                "errors": [{"field": "opc", "message": str(result.get("error") or "初始化失败")}],
+            })
+        return {
+            "saved": True, "file": f"{face_id}.toml", "backup": None,
+            "revision": saved_row["revision"],
+            "applied": {"opc_restarted": True, "connected": bool(result.get("connected")),
+                        "fields": applied_fields, "error": result.get("error"),
+                        "rolled_back": False},
+            "restart_required": [], "warnings": res["warnings"],
+        }
+
+    @api.delete("/faces/{face_id}")
+    async def delete_face(face_id: str, request: Request, confirm: str = Query(...),
+                          delete_data: bool = Query(False)):
+        row = store.get_face(face_id)
+        if row is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        if confirm != face_id:
+            raise HTTPException(422, "confirm 必须等于工作面 id")
+        active = store.active_job(face_id)
+        if active is not None:
+            raise HTTPException(409, detail={"message": "该工作面还有排队/运行中的任务",
+                                             "job_id": active["id"]})
+        await opc_tasks.stop(face_id)
+        # 任务记录与日志始终随工作面删除，避免留下指向不存在工作面的孤儿任务。
+        for job in store.delete_jobs_for_face(face_id):
+            log_path = Path(str(job.get("log_path") or ""))
+            if log_path.is_file():
+                with contextlib.suppress(OSError):
+                    log_path.unlink()
+        if delete_data:
+            uploads = cfg.path("datas/uploads") / face_id
+            if uploads.exists():
+                shutil.rmtree(uploads)
+            target = cfg.workspaces_dir / face_id
+            if target.exists():
+                shutil.rmtree(target)
+        registry.remove(face_id)
+        store.delete_face(face_id)
+        store.audit("face.delete", face_id, {"delete_data": delete_data}, _client(request))
+        return {"deleted": True, "face": face_id, "delete_data": delete_data}
+
+    @api.post("/faces/{face_id}/activate")
+    async def activate_face(face_id: str):
+        try:
+            registry.resolve(face_id)
+        except KeyError:
+            raise HTTPException(404, f"未知工作面：{face_id}") from None
+        mode = cfg.app.opc_mode
+        active: list[str] = []
+        if background and not no_ingest:
+            if mode == "active":
+                active = await opc_tasks.activate(face_id)
+            else:
+                await opc_tasks.start(face_id)
+                active = opc_tasks.active_ids()
+        registry.default_face = face_id
+        cfg.app.default_face = face_id
+        return {"face": face_id, "opc_mode": mode, "active": active}
+
+    @api.post("/faces/{face_id}/opc/reconnect")
+    async def reconnect_face_opc(face_id: str):
+        """手动让该面 OPC 立即重连；保留自动重连。"""
+        row = store.get_face(face_id)
+        if row is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载，请先重启 serve")
+        if not bool((row.get("source") or {}).get("configured", True)):
+            raise HTTPException(409, "该工作面尚未完成 OPC 配置")
+        if not opc_tasks.is_running(face_id) and not _should_run_opc(face_id):
+            raise HTTPException(409, "当前 opc_mode=active 只连接默认工作面；请先切换工作面")
+        result = await opc_tasks.reconnect(face_id)
+        return {"face": face_id, **result}
+
+    @api.post("/faces/{face_id}/history")
+    async def upload_face_history(face_id: str, request: Request,
+                                  filename: str = Query(..., min_length=1)):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        body = await request.body()
+        db_max = 0
+        if face_id in registry.face_ids:
+            db_max = await run(registry.get(face_id).db.max_cut, face_id)
+        try:
+            return await run(profile_service.parse_xlsx, cfg, body, filename, face_id, db_max)
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
+
+    @api.post("/faces/{face_id}/bootstrap")
+    async def bootstrap_face(face_id: str, req: BootstrapReq):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载到当前 serve，请先重启 serve 再初始化")
+        try:
+            job = await run(jobs.submit, "bootstrap", face_id, force=req.force,
+                            params={"algorithms": req.algorithms,
+                                    "trust_history": req.trust_history,
+                                    "reimport": req.reimport,
+                                    "parallel": req.parallel})
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
+        return {"job": job}
+
+    @api.post("/faces/{face_id}/reset")
+    async def reset_face(face_id: str, req: ResetReq, request: Request):
+        row = store.get_face(face_id)
+        if row is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        if req.confirm != face_id:
+            raise HTTPException(422, "confirm 必须等于工作面 id")
+        active = store.active_job(face_id)
+        if active is not None:
+            raise HTTPException(409, detail={"message": "请先取消或等待训练任务",
+                                             "job_id": active["id"]})
+        await opc_tasks.stop(face_id)
+        target = cfg.workspaces_dir / face_id
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+        except OSError as exc:
+            raise HTTPException(409, f"删除失败，文件可能被占用：{exc}") from exc
+        # 运行态也移除，避免列表/状态接口重新创建空业务库；重启后重新装配。
+        registry.remove(face_id)
+        store.audit("face.reset", face_id, {}, _client(request))
+        return {"reset": True, "face": face_id, "deleted": str(target)}
+
+    @api.post("/opc/maintenance")
+    async def opc_maintenance(action: Literal["resume", "auto"],
+                              face_id: str = Depends(face_dep)):
+        rt = registry.get(face_id)
+        rec = rt.cfg.recognizer
+        start = int(rec.maintenance_start_hour) if rec else 0
+        end = int(rec.maintenance_end_hour) if rec else 0
+        if action == "resume":
+            if start == end:
+                raise HTTPException(409, "当前未启用检修窗口，无需恢复")
+            if not opc_tasks.is_running(face_id):
+                raise HTTPException(409, "该工作面 OPC 任务未运行；请先激活或检查初始化错误")
+            clock = rt.opc_snapshot().get("clock") or {}
+            raw_now = clock.get("opc") or clock.get("local")
+            try:
+                now = datetime.fromisoformat(str(raw_now)) if raw_now else datetime.now().astimezone()
+            except (TypeError, ValueError):
+                now = datetime.now().astimezone()
+            until = next_maintenance_start(now, start, end)
+            if until is None:
+                raise HTTPException(409, "当前未启用检修窗口，无需恢复")
+            with rt.opc_lock:
+                rt.maintenance["mode"] = "resume"
+                rt.maintenance["until"] = until.isoformat(timespec="seconds")
+        else:
+            with rt.opc_lock:
+                rt.maintenance["mode"] = "auto"
+                rt.maintenance["until"] = None
+        rt.maintenance_event.set()
+        return {"face": face_id, "action": action,
+                "maintenance": rt.maintenance_snapshot()}
+
+    @api.post("/system/restart", status_code=202)
+    async def system_restart(req: RestartReq, request: Request):
+        if not req.confirm:
+            raise HTTPException(422, "需要 confirm=true")
+        server = getattr(request.app.state, "uvicorn_server", None)
+        supervised = os.environ.get("YYZJ_SUPERVISED") == "1"
+        if server is None or not supervised:
+            raise HTTPException(409, "未检测到 serve 守护进程；请关闭 serve 窗口后重新运行 serve.bat")
+        if getattr(request.app.state, "restart_requested", False):
+            return {"restarting": True, "already": True, "supervised": True,
+                    "exit_code": RESTART_EXIT_CODE, "boot_id": BOOT_ID}
+        request.app.state.restart_requested = True
+
+        async def _shutdown():
+            await asyncio.sleep(0.5)
+            server.should_exit = True
+
+        request.app.state.restart_task = asyncio.create_task(_shutdown())
+        client = request.client.host if request.client else "-"
+        log.info("收到 serve 重启请求：reason=%s client=%s", req.reason or "-", client)
+        return {"restarting": True, "supervised": True, "exit_code": RESTART_EXIT_CODE,
+                "boot_id": BOOT_ID}
+
     @api.post("/predict")
     async def predict(req: PredictReq, algorithm: str | None = Query(None), rt=Depends(rt_dep)):
+        row = store.get_face(rt.face_id) or {}
+        onboarding = str(row.get("onboarding") or "draft")
+        if onboarding not in ("ready", "draft"):
+            raise HTTPException(409, f"工作面尚未完成四算法训练（{onboarding}），不能预测")
         n = rt.cfg.face.n_supports
         enabled = enabled_algorithms(rt.cfg)
-        algorithm = algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
+        algorithm = algorithm or primary_algorithm(rt.cfg)
         if algorithm not in ALGORITHMS:
             raise HTTPException(404, f"未注册的算法：{algorithm}")
         if algorithm not in enabled:
-            raise HTTPException(404, f"算法未启用：{algorithm}（见 config.toml [algorithm]）")
+            raise HTTPException(404, f"算法未启用：{algorithm}（见工作面/全局算法配置）")
         sup = req.supports or list(range(1, n + 1))
         if any(not 1 <= s <= n for s in sup):
             raise HTTPException(422, f"支架号需在 1–{n}")
@@ -332,10 +972,29 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
             })
         return {"support": support, "items": items}
 
+    # ---------- 导出：标准逐刀表，可直接从「历史数据」重新导入 ----------
+    @api.get("/export")
+    async def export_cuts(rt=Depends(rt_dep)):
+        try:
+            payload, filename = await run(export_service.export_bytes, rt.cfg, rt.db)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from None
+        disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+        return Response(
+            content=payload,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": disposition},
+        )
+
     @api.get("/surface")
     async def surface(limit: int = Query(300, ge=20, le=1000),
-                      algorithm: str = Query("RF_LSTM"), rt=Depends(rt_dep)):
+                      algorithm: str | None = Query(None), rt=Depends(rt_dep)):
         """工作面压力分布：历史 N 刀的实测矩阵 + 指定算法的未来 horizon 预测。"""
+        algorithm = algorithm or primary_algorithm(rt.cfg)
+        row = store.get_face(rt.face_id) or {}
+        onboarding = str(row.get("onboarding") or "draft")
+        if onboarding not in ("ready", "draft"):
+            raise HTTPException(409, f"工作面尚未完成四算法训练（{onboarding}），不能生成曲面")
         rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, limit=limit, desc=True))
         rows.reverse()
         items = []
@@ -478,19 +1137,129 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
 
     @api.get("/train/requests")
     async def train_requests(rt=Depends(rt_dep)):
-        return await run(rt.db.list_train_requests)
+        return await run(jobs.list, face_id=rt.face_id, kind="train")
 
     @api.post("/train")
     async def train(req: TrainReq, rt=Depends(rt_dep)):
         enabled = enabled_algorithms(rt.cfg)
         algorithm = req.algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
         if algorithm not in enabled:
-            raise HTTPException(422, f"算法未启用：{algorithm}（见工作面 profile）")
-        rid = await run(rt.db.add_train_request, req.mode, "大屏", algorithm)
+            raise HTTPException(422, f"算法未启用：{algorithm}（见工作面配置）")
+        try:
+            job = await run(jobs.submit, "train", rt.face_id, algorithm=algorithm, mode=req.mode)
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
         hub.publish(rt.face_id, "train_progress", {"stage": "queued", "mode": req.mode,
                                                    "algorithm": algorithm,
                                                    "message": "训练请求已提交，等待训练器处理"})
-        return {"id": rid, "status": "queued", "algorithm": algorithm}
+        return {"id": job["id"], "status": "queued", "algorithm": algorithm, "job": job}
+
+    # ---------- 任务 / 训练器 / 系统 ----------
+    @api.get("/jobs")
+    async def list_jobs(face: str | None = None, kind: str | None = None,
+                        status: str | None = None,
+                        limit: int = Query(100, ge=1, le=500)):
+        return await run(jobs.list, face_id=face, kind=kind, status=status, limit=limit)
+
+    @api.get("/jobs/{job_id}")
+    async def get_job(job_id: int):
+        job = await run(jobs.get, job_id)
+        if job is None:
+            raise HTTPException(404, "任务不存在")
+        job = dict(job)
+        job["log_tail"] = await run(jobs.tail, job_id, 200)
+        return job
+
+    @api.post("/jobs/{job_id}/cancel")
+    async def cancel_job(job_id: int):
+        try:
+            return await run(jobs.cancel, job_id)
+        except KeyError:
+            raise HTTPException(404, "任务不存在") from None
+
+    @api.get("/jobs/{job_id}/log")
+    async def job_log(job_id: int, lines: int = Query(200, ge=1, le=2000)):
+        try:
+            return {"job_id": job_id, "text": await run(jobs.tail, job_id, lines)}
+        except KeyError:
+            raise HTTPException(404, "任务不存在") from None
+
+    @api.get("/trainer")
+    async def trainer_status():
+        row = await run(store.get_process, "trainer", "")
+        return {"running": supervisor.trainer_running(), "process": row,
+                "queued": len(await run(store.list_jobs, kind=None, status="queued", limit=500)),
+                "running_jobs": len(await run(store.list_jobs, kind=None, status="running", limit=500))}
+
+    @api.post("/trainer/start")
+    async def trainer_start():
+        await run(supervisor.ensure_trainer)
+        return {"running": True, "process": await run(store.get_process, "trainer", "")}
+
+    @api.post("/trainer/stop")
+    async def trainer_stop():
+        await run(supervisor.stop_trainer)
+        return {"running": False}
+
+    @api.get("/system/config")
+    async def system_config():
+        sections = await run(store.list_global)
+        # 旧配置库可能还没有新增的字段；展示时合并代码默认值，保存后即落库。
+        defaults = default_global_sections()
+        for name, item in list(sections.items()):
+            base = dict(defaults.get(name) or {})
+            base.update(item.get("data") or {})
+            for key in REMOVED_GLOBAL_KEYS.get(name, ()):
+                base.pop(key, None)
+            sections[name] = {**item, "data": base}
+        return {"sections": sections,
+                "digest": store.global_digest(),
+                "boot_digest": app.state.boot_digest,
+                "restart_required": store.global_digest() != app.state.boot_digest}
+
+    @api.put("/system/config/{section}")
+    async def update_system_config(section: str, req: GlobalConfigReq):
+        if section not in ("app", "paths", "clean", "alerts", "algorithm", "lightgbm",
+                           "pinn", "pb_hgb", "review", "train", "server"):
+            raise HTTPException(404, f"未知配置段：{section}")
+        if section == "app" and "faces_dir" in req.data:
+            raise HTTPException(422, "faces_dir 已移除；工作面配置在数据库 faces 表")
+        try:
+            saved = await run(store.update_global, section, req.data, req.revision)
+        except RevisionConflict as exc:
+            raise _conflict(exc) from None
+        return {"saved": True, "section": section, "revision": saved["revision"],
+                "restart_required": True}
+
+    @api.post("/system/reset")
+    async def system_reset(req: ResetReq, request: Request):
+        if req.confirm != "RESET-ALL":
+            raise HTTPException(422, "confirm 必须是 RESET-ALL")
+        await opc_tasks.stop_all()
+        trainer_was_running = supervisor.trainer_running()
+        await run(supervisor.stop_trainer)
+        target = cfg.workspaces_dir
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+        except OSError as exc:
+            raise HTTPException(409, f"删除失败，文件可能被占用：{exc}") from exc
+        for face_id in list(registry.face_ids):
+            registry.remove(face_id)
+        if trainer_was_running:
+            with contextlib.suppress(Exception):
+                await run(supervisor.ensure_trainer)
+        store.audit("system.reset", None, {}, _client(request))
+        return {"reset": True, "deleted": str(target)}
+
+    @api.get("/system/logs")
+    async def system_logs(name: str = Query("serve", pattern="^(serve|trainer)$"),
+                          lines: int = Query(200, ge=1, le=2000)):
+        path = cfg.var_dir / "logs" / f"{name}.log"
+        if not path.is_file():
+            return {"name": name, "text": ""}
+        content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return {"name": name, "text": "\n".join(content[-lines:])}
 
     app.include_router(api)
 
@@ -514,6 +1283,9 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
         rt = registry.get(face_id)
         await ws.accept()
         q = hub.add(ws, face_id)
+        # 在构建快照前拍照：之后发布的消息 seq 一定大于它，会走增量队列；
+        # 快照已包含的状态若又被重放，前端按 seq<=last_seq 忽略。
+        last_seq = hub.current_seq(face_id)
         client = f"{ws.client.host}:{ws.client.port}" if ws.client else "未知"
         log.info("WebSocket 客户端连接：%s（face=%s，在线 %d）", client, face_id, hub.count)
         try:
@@ -521,7 +1293,8 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
             snap = await run(rt.svc.status)
             latest = await run(rt.db.recent_cuts, rt.cfg.face.id, 1)
             snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"]} if latest else None),
-                         "prediction": rt.svc.latest_prediction, "alerts": list(rt.svc.alerts)[:20]})
+                         "prediction": rt.svc.latest_prediction, "alerts": list(rt.svc.alerts)[:20],
+                         "last_seq": last_seq})
             await ws.send_text(message("snapshot", snap))
             if (time.perf_counter() - t0) * 1000 >= SLOW_MS:
                 log.warning("WebSocket 快照发送耗时 %.0f ms（客户端 %s）",
@@ -560,7 +1333,16 @@ def create_app(cfg: Config, source=None, background: bool = True, no_ingest: boo
     web = cfg.base_dir / "web"
     dist = web / "dist"
     if (dist / "index.html").exists():
-        # 最后挂载，避免覆盖 /api 与 /ws
+        @app.get("/{path:path}", include_in_schema=False)
+        async def spa_fallback(path: str):
+            if path.startswith(("api/", "ws/", "docs", "openapi.json", "redoc")):
+                raise HTTPException(404)
+            target = dist / path
+            if path and target.is_file():
+                return FileResponse(target)
+            return FileResponse(dist / "index.html")
+
+        # 最后挂载静态资源；上面的 SPA fallback 保证 /faces/<id> 刷新不 404。
         app.mount("/", StaticFiles(directory=dist, html=True), name="web")
     else:
         log.warning("未找到 web/dist，大屏不可用；请先执行：cd web && npm install && npm run build")

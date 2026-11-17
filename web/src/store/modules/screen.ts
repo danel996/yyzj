@@ -4,10 +4,11 @@ import type {
   AlertItem,
   AlgorithmSeries,
   AlgorithmStatus,
-  FaceInfo,
+  FaceSummary,
   HydraulicCut,
   LiveMae,
   ModelInfo,
+  OpcStatus,
   Prediction,
   RealtimeMessage,
   Settings,
@@ -44,8 +45,11 @@ export const useScreenStore = defineStore('screen', () => {
   const nSupports = ref(0);
   const source = ref('-');
   /** 可用工作面列表与当前面 */
-  const faces = ref<FaceInfo[]>([]);
+  const faces = ref<FaceSummary[]>([]);
   const faceId = ref('');
+  /** OPC UA 连接概况：顶栏胶囊与弹层 */
+  const opcStatus = ref<OpcStatus | null>(null);
+  const opcStatusError = ref('');
   const model = ref<ModelInfo | null>(null);
   const liveMae = ref<LiveMae | null>(null);
   const pendingCount = ref(0);
@@ -152,10 +156,10 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   // ---------- 工作面 ----------
-  async function loadFaces() {
-    const list = await api.fetchFaces();
+  async function loadFaces(preferred?: string) {
+    const list = await api.fetchFaceList();
     faces.value = list;
-    const current = faceId.value || list.find((f) => f.default)?.id || list[0]?.id || '';
+    const current = preferred || faceId.value || list.find((f) => f.default)?.id || list[0]?.id || '';
     if (current) {
       faceId.value = current;
       api.setActiveFace(current);
@@ -163,9 +167,20 @@ export const useScreenStore = defineStore('screen', () => {
     return list;
   }
 
+  /** 拉取当前工作面的 OPC 概况；失败时保留上一次值并记录错误，避免顶栏闪烁。 */
+  async function loadOpcStatus() {
+    try {
+      opcStatus.value = await api.fetchOpcStatus();
+      opcStatusError.value = '';
+    } catch (error) {
+      opcStatusError.value = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   /** 切换工作面：清空当前面的实时/曲面/审核缓存，重连 WebSocket。 */
   function setFace(id: string) {
     if (!id || id === faceId.value) return;
+    const paused = connectionPaused.value;
     faceId.value = id;
     api.setActiveFace(id);
     // active 模式：通知服务端停止旧 OPC 连接并启动新连接；all 模式下仅更新默认面。
@@ -180,20 +195,34 @@ export const useScreenStore = defineStore('screen', () => {
     surfaceCache.clear();
     pendingCount.value = 0;
     pendingBacklog.value = false;
+    opcStatus.value = null;
+    opcStatusError.value = '';
     reviewTick.value += 1;
     modelTick.value += 1;
     disconnect();
-    connect();
+    // 用户手动断开实时连接时，切换工作面不应强制重连。
+    if (!paused) connect();
+    void loadOpcStatus();
     void loadSurface();
   }
 
-  async function init() {
+  async function init(initialFace?: string) {
+    if (initialFace) {
+      faceId.value = initialFace;
+      api.setActiveFace(initialFace);
+    }
     try {
       await loadFaces();
     } catch {
-      // 旧服务端没有 /faces 时仍按默认工作面连接
+      // 列表页/路由会展示错误，实时连接仍尝试当前面。
+    }
+    if (initialFace) {
+      faceId.value = initialFace;
+      api.setActiveFace(initialFace);
+      void api.activateFace(initialFace).catch(() => undefined);
     }
     connect();
+    void loadOpcStatus();
   }
 
   // ---------- WebSocket ----------
@@ -201,6 +230,30 @@ export const useScreenStore = defineStore('screen', () => {
   let reconnectTimer: number | undefined;
   let reconnectDelay = RECONNECT_MIN_DELAY;
   let manualClose = false;
+  /** 当前连接已处理到的 per-face 消息序号；用于忽略重复、发现丢包 */
+  let lastSeq = 0;
+  /** 服务端每 20 秒一条 ping；超过 60 秒没有任何报文视为半开连接，主动重连。 */
+  const WS_STALE_MS = 60000;
+  let lastMessageAt = 0;
+  let watchdogTimer: number | undefined;
+
+  function stopWatchdog() {
+    if (watchdogTimer) {
+      window.clearInterval(watchdogTimer);
+      watchdogTimer = undefined;
+    }
+  }
+
+  function startWatchdog() {
+    stopWatchdog();
+    watchdogTimer = window.setInterval(() => {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      if (Date.now() - lastMessageAt > WS_STALE_MS) {
+        // close 会触发 onclose → 指数退避重连。
+        socket.close();
+      }
+    }, 15000);
+  }
 
   function applyPending(count: number) {
     pendingCount.value = count;
@@ -225,6 +278,9 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   function pushAlert(alert: AlertItem) {
+    // snapshot 与增量消息可能都带同一条告警（快照构建期间发布），按内容去重。
+    const key = `${alert.time}|${alert.level}|${alert.source ?? ''}|${alert.msg}`;
+    if (alerts.value.some((item) => `${item.time}|${item.level}|${item.source ?? ''}|${item.msg}` === key)) return;
     alerts.value.unshift(alert);
     if (alerts.value.length > 50) alerts.value.length = 50;
   }
@@ -249,12 +305,28 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   function handleMessage(message: RealtimeMessage) {
+    // snapshot 自带宽高水位；其余消息用 per-face seq 忽略重复/检测缺口。
+    if (message.type !== 'snapshot' && typeof message.seq === 'number') {
+      if (message.seq <= lastSeq) return;
+      if (lastSeq > 0 && message.seq > lastSeq + 1) {
+        // 队列丢弃或网络断层：直接重连拿新快照，不尝试补历史增量。
+        lastSeq = message.seq;
+        socket?.close();
+        return;
+      }
+      lastSeq = message.seq;
+    }
     switch (message.type) {
-      case 'snapshot':
-        applySnapshot(message.data as Snapshot);
+      case 'snapshot': {
+        const snapshot = message.data as Snapshot;
+        applySnapshot(snapshot);
+        lastSeq = Number(snapshot.last_seq ?? message.seq ?? 0);
         break;
+      }
       case 'reading':
         pushReading(message.data as HydraulicCut);
+        // 新刀到达立即刷新一次曲面；30 秒轮询继续作为兜底。
+        void loadSurface();
         break;
       case 'prediction':
         prediction.value = message.data as Prediction;
@@ -313,9 +385,13 @@ export const useScreenStore = defineStore('screen', () => {
       if (socket !== ws) return;   // 已被手动断开或新连接接管
       connected.value = true;
       reconnectDelay = RECONNECT_MIN_DELAY;
+      lastMessageAt = Date.now();
+      lastSeq = 0;
+      startWatchdog();
     };
     ws.onmessage = (event) => {
       if (socket !== ws) return;
+      lastMessageAt = Date.now();
       try {
         handleMessage(JSON.parse(event.data) as RealtimeMessage);
       } catch {
@@ -326,6 +402,7 @@ export const useScreenStore = defineStore('screen', () => {
       if (socket !== ws) return;   // 旧连接的关闭事件不影响当前开关状态
       connected.value = false;
       socket = null;
+      stopWatchdog();
       if (!manualClose) scheduleReconnect();
     };
     ws.onerror = () => ws.close();
@@ -335,6 +412,7 @@ export const useScreenStore = defineStore('screen', () => {
     manualClose = true;
     connectionPaused.value = true;
     window.clearTimeout(reconnectTimer);
+    stopWatchdog();
     socket?.close();
     socket = null;
     connected.value = false;
@@ -397,7 +475,10 @@ export const useScreenStore = defineStore('screen', () => {
     source,
     faces,
     faceId,
+    opcStatus,
+    opcStatusError,
     loadFaces,
+    loadOpcStatus,
     setFace,
     init,
     model,

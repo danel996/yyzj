@@ -15,9 +15,19 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 
 from yyzj.config import TrainCfg
+from yyzj.core.cancel import Cancelled
 from RF_LSTM import features as fe
 
 VAL_RATIO = 0.15
+
+
+def _train_threads() -> int:
+    """并行训练时由 runner 注入的计算线程数；独立脚本默认使用全部核。"""
+    try:
+        value = int(os.environ.get("YYZJ_TRAIN_THREADS", "0"))
+    except ValueError:
+        return -1
+    return value if value > 0 else -1
 
 
 def _keras():
@@ -97,27 +107,38 @@ def _samples(V: np.ndarray, t_idx: np.ndarray, S: int):
 def _fit_rf(cfg: TrainCfg, X, y, seed: int):
     rf = RandomForestRegressor(
         n_estimators=cfg.rf_trees, max_depth=cfg.rf_max_depth, min_samples_leaf=3,
-        max_features=0.5, n_jobs=-1, random_state=seed,
+        max_features=0.5, n_jobs=_train_threads(), random_state=seed,
     )
     rf.fit(X, y)
     return rf
 
 
-def _fit_lstm(model, Xs, yz, epochs, batch, Xv=None, yv=None, verbose=0):
+def _fit_lstm(model, Xs, yz, epochs, batch, Xv=None, yv=None, verbose=0, cancel=None):
     keras = _keras()
     cb = []
     val = None
     if Xv is not None and len(Xv):
         val = (Xv, yv)
         cb = [keras.callbacks.EarlyStopping(patience=4, restore_best_weights=True)]
+    if cancel is not None:
+        class _Cancel(keras.callbacks.Callback):
+            def on_epoch_end(self, epoch, logs=None):
+                if cancel():
+                    raise Cancelled("RF_LSTM 训练已取消")
+        cb.append(_Cancel())
     if epochs > 0 and len(Xs):
         model.fit(Xs, yz, validation_data=val, epochs=epochs, batch_size=batch,
                   shuffle=True, verbose=verbose, callbacks=cb)
     return model
 
 
+def _check_cancel(cancel):
+    if cancel is not None and cancel():
+        raise Cancelled("RF_LSTM 训练已取消")
+
+
 def train_ensemble(V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, base: Ensemble | None = None,
-                   seed: int = 42, log=print, inv=None) -> Ensemble:
+                   seed: int = 42, log=print, inv=None, cancel=None) -> Ensemble:
     """训练融合模型。base 不为空时 LSTM 在其权重上微调（增量），否则从头训练（全量）。
 
     训练段前 85% 拟合 RF/LSTM，后 15% 拟合融合系数；随后 RF 在全部数据上重训，LSTM 再微调。
@@ -125,6 +146,7 @@ def train_ensemble(V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, base: Ensemble 
     """
     keras = _keras()
     keras.utils.set_random_seed(seed)
+    _check_cancel(cancel)
     V = np.asarray(V, dtype=float)
     T, S = V.shape
     L = cfg.lags
@@ -149,6 +171,7 @@ def train_ensemble(V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, base: Ensemble 
     log(f"训练样本 {len(ytr)}，验证样本 {len(yva)}，{'增量' if base else '全量'}训练")
 
     rf = _fit_rf(cfg, Xtr, ytr, seed)
+    _check_cancel(cancel)
     if base is not None:
         lstm = keras.models.clone_model(base.lstm)
         lstm.set_weights(base.lstm.get_weights())
@@ -157,7 +180,9 @@ def train_ensemble(V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, base: Ensemble 
     else:
         lstm = build_lstm(L, cfg.lstm_units)
         epochs = cfg.lstm_epochs
-    _fit_lstm(lstm, Str, (ytr - mu) / sigma, epochs, cfg.batch_size, Sva, (yva - mu) / sigma)
+    _fit_lstm(lstm, Str, (ytr - mu) / sigma, epochs, cfg.batch_size, Sva, (yva - mu) / sigma,
+              cancel=cancel)
+    _check_cancel(cancel)
 
     rf_va = rf.predict(Xva)
     lstm_va = np.asarray(lstm.predict(Sva, batch_size=4096, verbose=0)).reshape(-1) * sigma + mu
@@ -167,11 +192,13 @@ def train_ensemble(V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, base: Ensemble 
 
     ens = Ensemble(rf=rf, lstm=lstm, lags=L, means=means, mu=mu, sigma=sigma,
                    coef=meta.coef_.astype(float), intercept=float(meta.intercept_))
-    return refit(ens, V, dt, cfg, seed=seed, inv=inv)
+    return refit(ens, V, dt, cfg, seed=seed, inv=inv, cancel=cancel)
 
 
-def refit(ens: Ensemble, V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, seed: int = 42, inv=None) -> Ensemble:
+def refit(ens: Ensemble, V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, seed: int = 42,
+          inv=None, cancel=None) -> Ensemble:
     """在全部数据上补训：RF 重训，LSTM 微调 refit_epochs 轮，融合系数不变。"""
+    _check_cancel(cancel)
     V = np.asarray(V, dtype=float)
     T, S = V.shape
     t_all = fe.valid_inputs(T, ens.lags)[:-1]
@@ -179,8 +206,10 @@ def refit(ens: Ensemble, V: np.ndarray, dt: np.ndarray, cfg: TrainCfg, seed: int
     P = fe.prepare(V, dt, means, inv)
     y, ok = _samples(V, t_all, S)
     rf = _fit_rf(cfg, fe.tabular(P, t_all, ens.lags)[ok], y[ok], seed)
+    _check_cancel(cancel)
     Xs = fe.sequences(P, t_all, ens.lags, ens.mu, ens.sigma)[ok]
-    _fit_lstm(ens.lstm, Xs, (y[ok] - ens.mu) / ens.sigma, cfg.refit_epochs, cfg.batch_size)
+    _fit_lstm(ens.lstm, Xs, (y[ok] - ens.mu) / ens.sigma, cfg.refit_epochs, cfg.batch_size,
+              cancel=cancel)
     return Ensemble(rf=rf, lstm=ens.lstm, lags=ens.lags, means=means, mu=ens.mu, sigma=ens.sigma,
                     coef=ens.coef, intercept=ens.intercept)
 

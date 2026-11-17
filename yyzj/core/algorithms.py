@@ -21,7 +21,7 @@ from yyzj.storage.db import Db
 
 __all__ = [
     "ALGORITHMS", "ALGORITHM_SPECS", "DEFAULT_MAIN", "Predictor", "enabled_algorithms",
-    "load_predictor", "spec_of", "title",
+    "load_predictor", "primary_algorithm", "spec_of", "title",
 ]
 
 
@@ -50,3 +50,17 @@ def enabled_algorithms(cfg: Config) -> list[str]:
     """配置里启用的算法（顺序即面板默认顺序），过滤掉未注册的名字并去重。"""
     names = dict.fromkeys(cfg.algorithm.resolved())
     return [a for a in names if a in ALGORITHMS]
+
+
+def primary_algorithm(cfg: Config) -> str:
+    """顶层预测/告警/评分使用的主算法。
+
+    优先使用 `[algorithm].primary`；如果它未注册或未启用，回退到本面第一个
+    启用算法；再没有就回退 DEFAULT_MAIN。这样 RF_LSTM 被关掉时不会静默
+    产生空 top-level values。
+    """
+    enabled = enabled_algorithms(cfg)
+    configured = str(getattr(cfg.algorithm, "primary", "") or DEFAULT_MAIN)
+    if configured in enabled:
+        return configured
+    return enabled[0] if enabled else DEFAULT_MAIN

@@ -1,186 +1,372 @@
-"""训练器命令行。
+"""训练器：消费配置库中的 jobs，执行 bootstrap / 手动/自动训练。
 
-python -m yyzj.trainer bootstrap [--force] [--algorithm RF_LSTM]
-                                        导入历史数据并训练初始模型
-python -m yyzj.trainer daemon           守护进程：处理手动训练请求，按新增审核通过数据自动更新
-python -m yyzj.trainer once [--mode full] [--algorithm RF_LSTM]
-                                        立即训练一次
+开发/应急仍可用 CLI：
+    python -m yyzj.trainer bootstrap --face <id> --algorithm RF_LSTM
+    python -m yyzj.trainer once --face <id> --mode full
+    python -m yyzj.trainer daemon
+现场主流程由 serve 在 UI 中启停，不再需要 trainer.bat。
 
-清空运行数据请用 `python run.py reset`（等价于删除整个 var/）。
+并发模型：daemon 用有界线程池同时执行多个面级任务；每个任务内部再为每个算法
+启动一个 ``yyzj.trainer worker`` 子进程，由全局 SlotLimiter 限制算法并发数。
 """
 from __future__ import annotations
 
 import argparse
 import logging
+import os
+import signal
 import sys
+import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 from yyzj.config import load_config
-from yyzj.core import bundle
+from yyzj.config_store import ConfigStore, JobConflict, now_text
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
+from yyzj.core.cancel import Cancelled
 from yyzj.logs import setup_logging
-from yyzj.storage.db import APPROVED, Db
-from yyzj.trainer import core
+from yyzj.storage.db import Db
+from yyzj.trainer import core, runner
 
-
-HEARTBEAT_SECONDS = 600
-# 同一算法在“等待数据”后至少隔这么久再自动重试，避免每 2 秒重训/刷日志
-WAIT_COOLDOWN_SECONDS = 60
+HEARTBEAT_SECONDS = 60
+_HISTORY_LOCK = threading.Lock()
 
 
 def log(msg):
-    """训练器日志统一走 logging：控制台与 var/logs/trainer.log 同时可见。
-
-    现场卡顿可能发生在训练器开始重训练之后，日志文件的时间戳便于和服务日志对照。
-    """
     logging.getLogger("yyzj.trainer").info(msg)
 
 
-def run_request(cfg, db, mode, settings, rid=None, algorithm: str = DEFAULT_MAIN) -> str:
-    """执行一次训练请求，返回 done / waiting / failed（waiting 由 daemon 设置冷却）。"""
-    db.add_event("train_progress", {"stage": "started", "mode": mode, "algorithm": algorithm,
-                                    "message": f"开始{title(algorithm)}{'增量' if mode == 'finetune' else '全量'}训练"})
-    if rid:
-        db.update_train_request(rid, "running")
+def _job_log(store, job: dict, msg: str) -> None:
+    log(msg)
+    path = job.get("log_path")
+    if not path:
+        return
     try:
-        r = core.train_once(cfg, db, mode, bool(settings["auto_promote"]), algorithm=algorithm, log=log)
-        core.prune_versions(cfg, db, log=log, algorithm=algorithm)
-        msg = f"{r['version']} {r['status']}，验证 MAE {r['metrics']['holdout_mae']:.3f}"
-        if rid:
-            db.update_train_request(rid, "done", msg)
-        db.add_event("train_progress", {"stage": "finished", "mode": mode, "algorithm": algorithm,
-                                       "message": msg, "result": r})
-        return "done"
-    except core.WaitingForData as e:
-        # 数据还没到齐：记录等待，不当作训练失败（也保留手动请求的完成状态）
-        log(f"{title(algorithm)} 跳过本轮：{e}")
-        if rid:
-            db.update_train_request(rid, "done", str(e))
-        db.add_event("train_progress", {"stage": "waiting", "mode": mode, "algorithm": algorithm,
-                                       "message": str(e)})
-        return "waiting"
-    except Exception as e:  # 训练失败不退出守护进程
-        traceback.print_exc()
-        if rid:
-            db.update_train_request(rid, "failed", str(e))
-        db.add_event("train_progress", {"stage": "failed", "mode": mode, "algorithm": algorithm,
-                                       "message": str(e)})
-        return "failed"
+        from pathlib import Path
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(f"{now_text()} {msg}\n")
+    except Exception:
+        pass
 
 
-def bootstrap_enabled(cfg, db, log=log):
-    """启动时为每个启用算法补一次 bootstrap；缺数据的算法只记录并跳过。
-
-    返回 (启动的算法, [(跳过的算法, 原因)])，供守护进程日志与测试复用。
-    """
-    started: list[str] = []
-    skipped: list[tuple[str, str]] = []
-    for alg in enabled_algorithms(cfg):
-        active = db.active_version(cfg.face.id, alg)
-        # 版本记录存在不等于权重还在：打包/清理/换机后可能出现“active 指向空目录”，
-        # 只看 active 会永远跳过，服务端于是长期加载失败。文件不全时强制重建。
-        if active is not None and bundle.available(cfg.models_dir, active["version"]):
-            started.append(alg)
-            continue
-        if active is not None:
-            log(f"{title(alg)} 的 active 版本 {active['version']} 模型文件缺失，重新 bootstrap")
-        else:
-            log(f"{title(alg)} 没有 active 模型，尝试 bootstrap")
-        try:
-            version = core.bootstrap(cfg, db, log=log, force=active is not None, algorithm=alg)
-        except Exception as e:      # 一个算法缺数据/训练失败不影响其他算法
-            skipped.append((alg, str(e) or e.__class__.__name__))
-            log(f"跳过 {title(alg)} 自举：{e}")
-            continue
-        if version:
-            started.append(alg)
-        else:
-            skipped.append((alg, "无可用历史数据（请先导入历史宽表）"))
-            log(f"{title(alg)} 自举未生成模型，跳过")
-    return started, skipped
+def _cancelled(store, job_id: int, stop_event=None) -> bool:
+    if stop_event is not None and stop_event.is_set():
+        return True
+    job = store.get_job(job_id)
+    return bool(job and job.get("cancel_requested"))
 
 
-def daemon_multi(cfg, face_ids):
-    """一个 trainer 进程按工作面串行处理；每个面独立 DB/模型/设置。"""
-    runtimes = []
-    for fid in face_ids:
-        fc = cfg.for_face(fid)
+def _emit(db, stage: str, message: str, **extra) -> None:
+    try:
+        db.add_event("train_progress", {"stage": stage, "message": message, **extra})
+    except Exception:
+        pass
+
+
+def _tasks_for_job(job: dict, fc) -> list[dict]:
+    """解析任务里的算法批次；兼容旧 job（只有 algorithm/mode 字段）。"""
+    params = job.get("params") or {}
+    if job["kind"] == "bootstrap":
+        algorithms = list(params.get("algorithms") or enabled_algorithms(fc))
+        return [{"algorithm": alg, "mode": "bootstrap"} for alg in algorithms]
+
+    raw = params.get("algorithms")
+    if isinstance(raw, list) and raw:
+        if isinstance(raw[0], dict):
+            return [{"algorithm": str(t["algorithm"]),
+                     "mode": str(t.get("mode") or job.get("mode") or "finetune")}
+                    for t in raw if t.get("algorithm")]
+        return [{"algorithm": str(a), "mode": str(job.get("mode") or "finetune")}
+                for a in raw]
+    alg = job.get("algorithm") or DEFAULT_MAIN
+    return [{"algorithm": alg, "mode": job.get("mode") or "finetune"}]
+
+
+def _parallel_for_job(job: dict, fc) -> bool:
+    value = (job.get("params") or {}).get("parallel")
+    if isinstance(value, bool):
+        return value
+    return bool(fc.train.parallel_training)
+
+
+def _failure_text(results: list[dict]) -> str:
+    return "；".join(
+        f"{title(str(r.get('algorithm') or ''))}: {r.get('error') or r.get('message') or '训练失败'}"
+        for r in results if not r.get("ok") and not r.get("cancelled")
+    )
+
+
+def _mark_cancelled(store: ConfigStore, job_id: int, message: str) -> None:
+    """标记取消；trainer 停止时已经写成 interrupted 的任务不要覆盖。"""
+    current = store.get_job(job_id)
+    if current is not None and current.get("status") == "interrupted":
+        return
+    store.update_job(job_id, status="cancelled", progress=1.0,
+                     finished_at=now_text(), message=message)
+
+
+def run_job(store: ConfigStore, cfg, job: dict, boot_id: str,
+            limiter: runner.SlotLimiter | None = None, stop_event=None) -> None:
+    job_id = int(job["id"])
+    face_id = job["face_id"]
+    store.update_job(
+        job_id, status="running",
+        started_at=job.get("started_at") or now_text(), boot_id=boot_id,
+        message="开始执行",
+    )
+    try:
+        if face_id not in cfg.face_ids:
+            raise RuntimeError(f"工作面 {face_id} 不在当前配置中，可能已被删除")
+        fc = cfg.for_face(face_id)
         db = Db(fc.db_path)
-        log(f"训练器启动 face={fid}（{fc.face.name or '-'}），本地库 {fc.db_path}，"
-            f"启用算法 {', '.join(enabled_algorithms(fc))}")
-        started, skipped = bootstrap_enabled(fc, db)
-        log(f"face={fid} 启动的算法：" + (", ".join(started) or "无")
-            + ("；跳过：" + "；".join(f"{a}（{why}）" for a, why in skipped) if skipped else ""))
-        runtimes.append((fc, db))
+        cancel = lambda: _cancelled(store, job_id, stop_event)
+        if limiter is None:
+            effective, _ = runner.parallel_plan(fc, log=log)
+            limiter = runner.SlotLimiter(effective)
+        threads = runner.parallel_plan(fc)[1]
+        tasks = _tasks_for_job(job, fc)
+        if not tasks:
+            raise RuntimeError("没有启用算法，无法初始化")
+        seen = set()
+        unique_tasks = []
+        for task in tasks:
+            if task["algorithm"] in seen:
+                continue
+            seen.add(task["algorithm"])
+            unique_tasks.append(task)
+        tasks = unique_tasks
 
+        if job["kind"] == "bootstrap":
+            algorithms = [t["algorithm"] for t in tasks]
+            params = job.get("params") or {}
+            parallel = _parallel_for_job(job, fc)
+            mode_text = "并行" if parallel else "串行"
+            store.set_onboarding(face_id, "training", f"{len(algorithms)} 个算法{mode_text}训练中")
+            store.update_job(job_id, progress=0.01,
+                             message=f"准备{mode_text}训练 {len(algorithms)} 个算法")
+            _emit(db, "started", f"开始{mode_text}初始化 {len(algorithms)} 个算法",
+                  algorithms=algorithms, parallel=parallel)
+            _job_log(store, job, f"face={face_id} bootstrap {mode_text}算法："
+                                 f"{', '.join(algorithms)}")
+            # 历史只导入一次；worker 只训练，不会重复写 cuts。
+            with _HISTORY_LOCK:
+                core.prepare_history(
+                    fc, db, log=log,
+                    trust_history=bool(params.get("trust_history")),
+                    reimport=bool(params.get("reimport")),
+                    cancel=cancel,
+                )
+            if cancel():
+                raise Cancelled("任务已请求取消")
+            results = runner.run_batch(
+                store, fc, job, tasks, limiter,
+                force=bool(job["force"]), threads=threads,
+                parallel=parallel, stop_event=stop_event, log=log,
+            )
+            if any(r.get("cancelled") for r in results) or cancel():
+                _mark_cancelled(store, job_id, "已取消")
+                _emit(db, "cancelled", "初始化已取消")
+                store.set_onboarding(face_id, "failed", "训练已取消")
+                return
+            failures = _failure_text(results)
+            if failures:
+                message = f"训练失败：{failures}"
+                store.update_job(job_id, status="failed", progress=1.0,
+                                 finished_at=now_text(), message=message)
+                store.set_onboarding(face_id, "failed", message)
+                _emit(db, "failed", message)
+                _job_log(store, job, message)
+                return
+            message = f"训练完成：{runner.schedule_log_message(results)}"
+            store.update_job(job_id, status="succeeded", progress=1.0,
+                             finished_at=now_text(), message=message)
+            store.set_onboarding(face_id, "ready", "")
+            _emit(db, "finished", message, algorithms=algorithms)
+            _job_log(store, job, message)
+            return
+
+        if job["kind"] == "train":
+            for t in tasks:
+                if t["algorithm"] not in enabled_algorithms(fc):
+                    raise RuntimeError(f"算法未启用：{t['algorithm']}")
+            parallel = _parallel_for_job(job, fc)
+            mode_text = "并行" if parallel else "串行"
+            store.update_job(job_id, progress=0.01,
+                             message=f"正在{mode_text}训练 {len(tasks)} 个算法")
+            _emit(db, "started", f"开始{mode_text}训练 {len(tasks)} 个算法",
+                  algorithms=[t["algorithm"] for t in tasks], parallel=parallel)
+            _job_log(store, job, f"face={face_id} train {mode_text}算法："
+                                 f"{', '.join(t['algorithm'] for t in tasks)}")
+            results = runner.run_batch(
+                store, fc, job, tasks, limiter, force=False, threads=threads,
+                parallel=parallel, stop_event=stop_event, log=log,
+            )
+            if any(r.get("cancelled") for r in results) or cancel():
+                _mark_cancelled(store, job_id, "已取消")
+                _job_log(store, job, "任务取消")
+                return
+            failures = _failure_text(results)
+            message = runner.schedule_log_message(results)
+            if failures:
+                status = "failed"
+                message = f"训练失败：{failures}"
+            else:
+                status = "succeeded"
+            store.update_job(job_id, status=status, progress=1.0,
+                             finished_at=now_text(), message=message)
+            _emit(db, "finished" if status == "succeeded" else "failed", message,
+                  algorithms=[t["algorithm"] for t in tasks])
+            _job_log(store, job, message)
+            return
+
+        raise RuntimeError(f"未知任务类型：{job['kind']}")
+    except core.WaitingForData as exc:
+        store.update_job(job_id, status="succeeded", progress=1.0,
+                         finished_at=now_text(), message=str(exc))
+        _job_log(store, job, f"等待数据：{exc}")
+    except Cancelled as exc:
+        _mark_cancelled(store, job_id, str(exc) or "已取消")
+        _job_log(store, job, f"任务取消：{exc}")
+        if job["kind"] == "bootstrap":
+            store.set_onboarding(face_id, "failed", "训练已取消")
+    except Exception as exc:
+        traceback.print_exc()
+        store.update_job(job_id, status="failed", progress=1.0, finished_at=now_text(),
+                         message=str(exc) or exc.__class__.__name__)
+        _job_log(store, job, f"任务失败：{exc}")
+        if job["kind"] == "bootstrap":
+            store.set_onboarding(face_id, "failed", str(exc) or "训练失败")
+
+
+def _auto_enqueue(store: ConfigStore, cfg, log=log) -> None:
+    """为没有活动任务的工作面创建一批自动训练任务（所有 due 算法同一 job）。"""
+    for face_id in list(cfg.face_ids):
+        if face_id not in cfg.faces:
+            continue
+        if store.active_job(face_id) is not None:
+            continue
+        try:
+            fc = cfg.for_face(face_id)
+            db = Db(fc.db_path)
+            settings = core.load_settings(fc, db)
+            tasks = []
+            for alg in enabled_algorithms(fc):
+                mode = core.due_mode(fc, db, settings, algorithm=alg)
+                if mode:
+                    tasks.append({"algorithm": alg, "mode": mode})
+            if not tasks:
+                continue
+            job = store.create_job(
+                "train", face_id,
+                algorithm=tasks[0]["algorithm"], mode=tasks[0]["mode"],
+                params={"algorithms": tasks, "auto": True,
+                        "parallel": bool(fc.train.parallel_training)},
+            )
+            log(f"自动训练入队 face={face_id} job={job['id']}："
+                + ", ".join(f"{t['algorithm']}/{t['mode']}" for t in tasks))
+        except JobConflict:
+            continue
+        except Exception:
+            traceback.print_exc()
+
+
+def _install_stop_handlers(stop_event: threading.Event) -> None:
+    def _stop(signum, frame):
+        log(f"收到停止信号 {signum}，等待运行中的训练结束")
+        stop_event.set()
+
+    for sig_name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        sig = getattr(signal, sig_name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _stop)
+        except (OSError, ValueError):
+            pass
+
+
+def daemon(store: ConfigStore, cfg, boot_id: str) -> None:
+    log(f"训练器启动 pid={os.getpid()} 配置库={store.path}")
+    stop_event = threading.Event()
+    _install_stop_handlers(stop_event)
+    effective, threads = runner.parallel_plan(cfg, log=log)
+    limiter = runner.SlotLimiter(effective)
+    max_jobs_cap = max(1, runner._as_int(cfg.train.max_parallel_jobs, 4))
+    executor = ThreadPoolExecutor(max_workers=max_jobs_cap, thread_name_prefix="trainer-job")
+    futures: set = set()
     last_heartbeat = 0.0
-    cooldown: dict[tuple[str, str], float] = {}
-    while True:
-        for fc, db in runtimes:
-            try:
-                settings = core.load_settings(fc, db)
-                req = db.next_train_request()
-                if req:
-                    alg = req.get("algorithm") or DEFAULT_MAIN
-                    log(f"face={fc.face.id} 处理手动训练请求 #{req['id']}（{alg} / {req['mode']}）")
-                    cooldown.pop((fc.face.id, alg), None)
-                    run_request(fc, db, req["mode"], settings, req["id"], algorithm=alg)
-                    continue
-                for alg in enabled_algorithms(fc):
-                    key = (fc.face.id, alg)
-                    if cooldown.get(key, 0.0) > time.time():
-                        continue
-                    mode = core.due_mode(fc, db, settings, algorithm=alg)
-                    if mode:
-                        log(f"face={fc.face.id} {title(alg)} 新增审核通过数据达到阈值，"
-                            f"自动{'增量' if mode == 'finetune' else '全量'}训练")
-                        outcome = run_request(fc, db, mode, settings, algorithm=alg)
-                        if outcome == "waiting":
-                            cooldown[key] = time.time() + WAIT_COOLDOWN_SECONDS
-                        else:
-                            cooldown.pop(key, None)
-                        break
-            except Exception:
-                traceback.print_exc()
-        now_ts = time.time()
-        if now_ts - last_heartbeat >= HEARTBEAT_SECONDS:
-            for fc, db in runtimes:
-                for alg in enabled_algorithms(fc):
-                    active = db.active_version(fc.face.id, alg)
-                    if active:
-                        n_new = db.count_status(fc.face.id, APPROVED, after_cut=active["train_to_cut"])
-                        log(f"心跳 face={fc.face.id}：{title(alg)} {active['version']} "
-                            f"训练截止 {active['train_to_cut']}，新增已通过 {n_new} 刀")
-                    else:
-                        log(f"心跳 face={fc.face.id}：{title(alg)} 没有 active 模型")
-                log(f"心跳 face={fc.face.id}：待审 {db.count_status(fc.face.id, 'pending')} 刀")
-            last_heartbeat = now_ts
-        time.sleep(cfg.train.poll_seconds)
+    try:
+        while not stop_event.is_set():
+            # 页面上的工作面增删/配置修改以配置库为准；每轮重新读取。
+            cfg = load_config(store=store)
+            store.upsert_process("trainer", "", pid=os.getpid(), status="running",
+                                 message=f"消费任务队列 · 并发 {limiter.active}/{limiter.limit}",
+                                 heartbeat_at=now_text())
+
+            for future in list(futures):
+                if future.done():
+                    futures.discard(future)
+                    try:
+                        future.result()
+                    except Exception:
+                        traceback.print_exc()
+
+            _auto_enqueue(store, cfg)
+            max_jobs = max_jobs_cap if bool(cfg.train.parallel_training) else 1
+            while len(futures) < max_jobs and not stop_event.is_set():
+                job = store.claim_next_job(boot_id)
+                if job is None:
+                    break
+                futures.add(executor.submit(
+                    run_job, store, cfg, job, boot_id, limiter, stop_event))
+
+            now_ts = time.time()
+            if now_ts - last_heartbeat >= HEARTBEAT_SECONDS:
+                log(f"心跳：queued={len(store.list_jobs(status='queued', limit=100))} "
+                    f"running={len(store.list_jobs(status='running', limit=100))} "
+                    f"并发={limiter.active}/{limiter.limit} 每个 worker {threads} 线程")
+                last_heartbeat = now_ts
+            stop_event.wait(cfg.train.poll_seconds)
+    finally:
+        stop_event.set()
+        executor.shutdown(wait=True)
+        log("训练器退出")
 
 
-def _add_face_args(parser):
+def _add_common(parser):
+    parser.add_argument("--config-db", default=None, help="中心配置库路径")
     parser.add_argument("--face", default=None, help="只处理指定工作面 id")
     parser.add_argument("--all", action="store_true", help="处理所有工作面")
-    parser.add_argument("--faces-dir", default=None, help="工作面 profile 目录")
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # 单算法 worker 有自己的参数集合，直接转交，避免和 daemon 参数混在一起。
+    if argv and argv[0] == "worker":
+        from yyzj.trainer.worker import main as worker_main
+        return worker_main(argv[1:])
+
     ap = argparse.ArgumentParser(description="训练器")
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bootstrap")
     b.add_argument("--force", action="store_true")
-    b.add_argument("--algorithm", default=DEFAULT_MAIN, help="RF_LSTM（默认）")
-    _add_face_args(b)
+    b.add_argument("--algorithm", default=DEFAULT_MAIN)
+    b.add_argument("--trust-history", action="store_true", help="历史数据全部标记为审核通过")
+    b.add_argument("--reimport", action="store_true", help="按刀号覆盖已有历史记录")
+    _add_common(b)
     d = sub.add_parser("daemon")
-    _add_face_args(d)
+    _add_common(d)
     o = sub.add_parser("once")
     o.add_argument("--mode", choices=["finetune", "full"], default="finetune")
-    o.add_argument("--algorithm", default=DEFAULT_MAIN, help="RF_LSTM（默认）")
-    _add_face_args(o)
+    o.add_argument("--algorithm", default=DEFAULT_MAIN)
+    _add_common(o)
     args = ap.parse_args(argv)
 
-    cfg = load_config(faces_dir=getattr(args, "faces_dir", None))
+    store = ConfigStore(args.config_db)
+    cfg = load_config(store=store)
     setup_logging(cfg.var_dir, "trainer")
     if args.face and args.face not in cfg.face_ids:
         print(f"未知工作面：{args.face}；可选：{', '.join(cfg.face_ids)}")
@@ -189,22 +375,23 @@ def main(argv=None):
                 (cfg.face_ids if (args.all or args.cmd == "daemon") else [cfg.app.default_face]))
     if args.cmd == "bootstrap":
         for fid in face_ids:
+            if not fid:
+                continue
             fc = cfg.for_face(fid)
             db = Db(fc.db_path)
-            try:
-                core.bootstrap(fc, db, log=log, force=args.force, algorithm=args.algorithm)
-            except Exception as e:
-                log(f"face={fid} bootstrap 失败：{e}")
+            core.bootstrap(fc, db, log=log, force=args.force, algorithm=args.algorithm,
+                           trust_history=getattr(args, "trust_history", False),
+                           reimport=getattr(args, "reimport", False))
     elif args.cmd == "daemon":
-        try:
-            daemon_multi(cfg, face_ids)
-        except KeyboardInterrupt:
-            pass
+        daemon(store, cfg, os.environ.get("YYZJ_BOOT_ID", "dev"))
     elif args.cmd == "once":
+        effective, _ = runner.parallel_plan(cfg, log=log)
+        limiter = runner.SlotLimiter(effective)
         for fid in face_ids:
-            fc = cfg.for_face(fid)
-            db = Db(fc.db_path)
-            run_request(fc, db, args.mode, core.load_settings(fc, db), algorithm=args.algorithm)
+            if not fid:
+                continue
+            job = store.create_job("train", fid, algorithm=args.algorithm, mode=args.mode)
+            run_job(store, cfg, job, os.environ.get("YYZJ_BOOT_ID", "dev"), limiter)
     return 0
 
 

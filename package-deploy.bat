@@ -1,5 +1,5 @@
 @echo off
-rem Build field deployment package: keeps .pixi/, excludes web/node_modules/ and var/.
+rem Build field deployment package: keeps root .pixi/ only, excludes nested .pixi/, web/node_modules/, var/.
 rem Output: packages\yyzj-deploy-YYYYMMDD-HHMMSS.zip
 rem ASCII only; no labels/goto.
 chcp 65001 >nul

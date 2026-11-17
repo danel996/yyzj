@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>方案 A · 空态引导</title>
+<style>
+  :root{
+    --border:#1a4a7a; --border-soft:#1e3a5a; --accent:#4fc3f7; --dim:#90caf9; --text:#e3f2fd;
+    --safe:#00e676; --warn:#ff9100; --danger:#ff1744; --mono:'Consolas','Courier New',monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{width:1600px;height:900px;overflow:hidden;}
+  body{background:linear-gradient(160deg,#081726 0%,#060d18 45%,#04080e 100%);color:var(--text);
+    font-family:'Microsoft YaHei','PingFang SC',sans-serif;-webkit-font-smoothing:antialiased;}
+  .grid-bg{position:fixed;inset:0;pointer-events:none;
+    background-image:linear-gradient(rgba(79,195,247,.045) 1px,transparent 1px),
+                      linear-gradient(90deg,rgba(79,195,247,.045) 1px,transparent 1px);
+    background-size:48px 48px;mask-image:radial-gradient(circle at 50% 30%,#000 0%,transparent 80%);}
+  .header{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 28px;
+    background:linear-gradient(90deg,#070f1a 0%,#0c2848 40%,#0c2848 60%,#070f1a 100%);
+    border-bottom:1px solid var(--border);position:relative;z-index:2;}
+  .header::after{content:'';position:absolute;bottom:-1px;left:8%;right:8%;height:1px;
+    background:linear-gradient(90deg,transparent,#4fc3f7,transparent);box-shadow:0 0 8px #4fc3f7;}
+  .h-left{display:flex;align-items:center;gap:14px;}
+  .sys{font-size:15px;letter-spacing:.5px;text-shadow:0 0 12px rgba(79,195,247,.5);}
+  .sep{width:1px;height:16px;background:rgba(79,195,247,.35);}
+  .page-name{font-size:14px;color:var(--dim);letter-spacing:1px;}
+  .h-right{display:flex;align-items:center;gap:9px;}
+  .chip{font-size:12px;color:var(--dim);padding:5px 11px;border:1px solid var(--border-soft);border-radius:12px;
+    background:rgba(18,45,77,.55);display:flex;align-items:center;gap:6px;}
+  .chip b{color:#fff;font-weight:400;}
+  .dot{width:6px;height:6px;border-radius:50%;display:inline-block;}
+  .dot.safe{background:var(--safe);box-shadow:0 0 6px var(--safe);}
+  .dot.warn{background:var(--warn);box-shadow:0 0 6px var(--warn);}
+  .dot.idle{background:#5b7794;}
+  .icon-btn{width:30px;height:30px;border:1px solid var(--border-soft);border-radius:8px;background:rgba(18,45,77,.55);
+    color:var(--dim);display:flex;align-items:center;justify-content:center;}
+  .btn{font-family:inherit;font-size:12px;border-radius:8px;padding:8px 15px;border:1px solid rgba(79,195,247,.42);
+    background:rgba(79,195,247,.10);color:var(--accent);white-space:nowrap;}
+  .btn.primary{background:linear-gradient(180deg,#2fa8e0,#1878ad);border-color:#4fc3f7;color:#fff;font-weight:600;
+    box-shadow:0 0 14px rgba(79,195,247,.35),inset 0 1px 0 rgba(255,255,255,.25);}
+  .btn.ghost{background:transparent;border-color:var(--border-soft);color:var(--dim);}
+  .btn.lg{padding:11px 22px;font-size:13px;border-radius:9px;}
+
+  .wrap{padding:22px 40px 24px;height:844px;display:flex;flex-direction:column;}
+  .strip{display:grid;grid-template-columns:repeat(8,1fr);gap:9px;}
+  .kpi{position:relative;overflow:hidden;padding:12px 16px 13px;border-radius:10px;border:1px solid var(--border-soft);
+    background:linear-gradient(180deg,rgba(14,45,78,.7),rgba(7,18,30,.85));}
+  .kpi::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:#2b5f8c;opacity:.7;}
+  .kpi .k{font-size:11px;color:#7fa7c9;letter-spacing:.5px;}
+  .kpi .v{font-size:25px;font-weight:700;margin-top:5px;line-height:1;font-family:var(--mono);color:#7fa7c9;}
+  .kpi .v small{font-size:11px;font-weight:400;color:#5f88ab;margin-left:5px;font-family:inherit;}
+
+  .guide{margin:26px 0 0;border:1px solid rgba(79,195,247,.28);border-radius:12px;overflow:hidden;
+    background:linear-gradient(170deg,rgba(13,42,72,.92),rgba(6,16,28,.95));position:relative;
+    box-shadow:0 18px 40px rgba(0,0,0,.35);}
+  .guide::before{content:'';position:absolute;top:0;left:22%;right:22%;height:2px;
+    background:linear-gradient(90deg,transparent,#4fc3f7,transparent);}
+  .g-head{padding:26px 34px 20px;display:flex;align-items:flex-start;justify-content:space-between;gap:30px;
+    border-bottom:1px solid rgba(30,58,90,.8);}
+  .g-title{font-size:23px;letter-spacing:.5px;display:flex;align-items:center;gap:11px;}
+  .g-icon{width:34px;height:34px;border-radius:9px;border:1px solid rgba(79,195,247,.45);
+    background:rgba(79,195,247,.12);display:flex;align-items:center;justify-content:center;font-size:17px;color:var(--accent);}
+  .g-sub{margin-top:9px;font-size:12px;color:#8fc7ee;line-height:1.8;max-width:860px;}
+  .g-actions{display:flex;gap:10px;flex:0 0 auto;padding-top:4px;}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:0;}
+  .step{padding:24px 26px 22px;position:relative;border-right:1px solid rgba(30,58,90,.8);}
+  .step:last-child{border-right:none;}
+  .step::after{content:'';position:absolute;right:-13px;top:50%;margin-top:-9px;width:16px;height:16px;
+    border-right:1px solid rgba(79,195,247,.35);border-top:1px solid rgba(79,195,247,.35);
+    transform:rotate(45deg);background:#0a2038;z-index:2;}
+  .step:last-child::after{display:none;}
+  .num{font-family:var(--mono);font-size:12px;color:var(--accent);border:1px solid rgba(79,195,247,.35);
+    width:34px;height:23px;border-radius:5px;display:flex;align-items:center;justify-content:center;
+    background:rgba(79,195,247,.08);}
+  .s-title{font-size:15px;color:#fff;margin-top:14px;letter-spacing:.3px;}
+  .s-desc{margin-top:9px;font-size:11px;color:#8fb6d4;line-height:1.9;min-height:74px;}
+  .s-desc em{font-style:normal;color:#cfe8ff;}
+  .s-foot{display:flex;align-items:center;justify-content:space-between;margin-top:14px;}
+  .s-foot .est{font-size:10px;color:#5f88ab;}
+  .s-link{font-size:11px;color:var(--accent);}
+  .s-viz{height:52px;margin-top:14px;border-radius:8px;border:1px dashed rgba(79,195,247,.2);
+    background:rgba(8,22,38,.6);display:flex;align-items:center;justify-content:center;gap:7px;
+    font-size:10px;color:#6f97b8;}
+  .bar{height:4px;border-radius:2px;background:rgba(79,195,247,.18);width:46px;}
+  .pulse{width:7px;height:7px;border-radius:50%;background:var(--safe);}
+
+  .g-foot{padding:16px 34px 18px;display:flex;align-items:center;justify-content:space-between;
+    background:rgba(6,18,32,.75);border-top:1px solid rgba(30,58,90,.8);}
+  .g-foot .label{font-size:11px;color:#7fa7c9;letter-spacing:.5px;}
+  .checks{display:flex;gap:26px;}
+  .ck{display:flex;align-items:center;gap:7px;font-size:11px;color:#cfe8ff;}
+  .ck .n{color:#7fa7c9;}
+  .ck .v{font-family:var(--mono);font-size:10px;color:#6f97b8;}
+  .hintbar{margin-top:16px;display:flex;align-items:center;gap:10px;font-size:11px;color:#8fc7ee;
+    padding:11px 16px;border-radius:8px;border:1px dashed rgba(79,195,247,.24);background:rgba(79,195,247,.05);}
+  .hintbar b{color:var(--accent);}
+  .spacer-t,.spacer-b{flex:1;}
+  .docs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px;}
+  .doc{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:9px;
+    border:1px solid rgba(30,58,90,.9);background:rgba(9,24,40,.6);}
+  .doc .ic{width:30px;height:30px;border-radius:7px;border:1px solid rgba(79,195,247,.28);
+    background:rgba(79,195,247,.08);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:13px;}
+  .doc .tx{flex:1;min-width:0;}
+  .doc .t{font-size:12px;color:#e3f2fd;}
+  .doc .d{font-size:10px;color:#7fa7c9;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .doc .ar{font-size:11px;color:#6f9bc0;}
+</style>
+</head>
+<body>
+<div class="grid-bg"></div>
+
+<div class="header">
+  <div class="h-left">
+    <div class="sys">液压支架立柱压力智能监测与预测系统</div>
+    <div class="sep"></div>
+    <div class="page-name">工作面总览</div>
+  </div>
+  <div class="h-right">
+    <div class="chip"><i class="dot safe"></i>serve 运行中</div>
+    <div class="chip">最后更新 <b>12:03:41</b></div>
+    <div class="icon-btn">⟳</div>
+    <button class="btn">运维中心</button>
+    <button class="btn primary">+ 新建工作面</button>
+  </div>
+</div>
+
+<div class="wrap">
+  <div class="strip">
+    <div class="kpi"><div class="k">工作面总数</div><div class="v">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">已连接 OPC</div><div class="v">0<small>/ 0</small></div></div>
+    <div class="kpi"><div class="k">采集中</div><div class="v">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">模拟运行</div><div class="v">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">检修中</div><div class="v">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">待重启生效</div><div class="v">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">模型缺失</div><div class="v">0<small>个</small></div></div>
+    <div class="kpi"><div class="k">待处理刀数</div><div class="v">0<small>刀</small></div></div>
+  </div>
+
+  <div class="spacer-t"></div>
+  <div class="guide">
+    <div class="g-head">
+      <div>
+        <div class="g-title"><span class="g-icon">◈</span>还没有工作面，3 步完成首次部署</div>
+        <div class="g-sub">工作面是本系统的最小监控单元，一个工作面 = 一组液压支架 + 一个 OPC UA 数据源 + 一套切刀模型。按下面三步配置后即可进入大屏。</div>
+      </div>
+      <div class="g-actions">
+        <button class="btn ghost lg">查看部署文档</button>
+        <button class="btn primary lg">+ 新建第一个工作面</button>
+      </div>
+    </div>
+
+    <div class="steps">
+      <div class="step">
+        <div class="num">01</div>
+        <div class="s-title">新建工作面</div>
+        <div class="s-desc">填写<em>名称、支架数量、每刀推进、OPC 地址</em>，可先点「测试」验证通不通。<br />保存后需重启 serve 才会加载。</div>
+        <div class="s-viz"><span class="pulse"></span>示例地址 opc.tcp://…:60020<span style="color:#00e676">测试通过</span></div>
+        <div class="s-foot"><span class="est">约 2 分钟</span><span class="s-link">去新建 →</span></div>
+      </div>
+
+      <div class="step">
+        <div class="num">02</div>
+        <div class="s-title">接入历史数据</div>
+        <div class="s-desc">在「配置 → 历史数据」上传历史 <em>xlsx</em>，系统会识别支架数与刀数，并给出 step_m、起始刀号、起始距离建议，可一键应用。</div>
+        <div class="s-viz"><span style="width:16px;height:16px;border:1px solid rgba(79,195,247,.4);border-radius:3px"></span>40201_历史压力.xlsx · 128 刀 · 建议已生成</div>
+        <div class="s-foot"><span class="est">约 3 分钟</span><span class="s-link">上传数据 →</span></div>
+      </div>
+
+      <div class="step">
+        <div class="num">03</div>
+        <div class="s-title">初始化模型并进入大屏</div>
+        <div class="s-desc">在「运维 → 初始化」导入历史并训练初始预测模型。看到「模型就绪」后即可进入大屏，查看实时曲线与下一刀预测。</div>
+        <div class="s-viz"><span style="color:#00e676">✓</span>切刀模型就绪 · 可进入大屏</div>
+        <div class="s-foot"><span class="est">约 5 分钟</span><span class="s-link">去初始化 →</span></div>
+      </div>
+    </div>
+
+    <div class="g-foot">
+      <div class="label">系统自检 · 环境正常，可以开始配置</div>
+      <div class="checks">
+        <div class="ck"><i class="dot safe"></i><span class="n">serve</span><span class="v">pid 8241 运行中</span></div>
+        <div class="ck"><i class="dot safe"></i><span class="n">训练器</span><span class="v">空闲</span></div>
+        <div class="ck"><i class="dot idle"></i><span class="n">模拟数据源</span><span class="v">未启动</span></div>
+        <div class="ck"><i class="dot safe"></i><span class="n">数据目录</span><span class="v">datas/uploads 可写</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hintbar">
+    <i class="dot safe" style="background:#4fc3f7;box-shadow:0 0 6px #4fc3f7"></i>
+    <span>没有真实 OPC 设备？可在<b>运维中心 → 模拟数据源</b>启动本地 mock（默认 <b>127.0.0.1:4890</b>），用假数据先跑通全流程。</span>
+  </div>
+
+  <div class="docs">
+    <div class="doc">
+      <div class="ic">▤</div>
+      <div class="tx"><div class="t">部署与运行</div><div class="d">serve / trainer 启动、端口与目录约定</div></div>
+      <div class="ar">打开 →</div>
+    </div>
+    <div class="doc">
+      <div class="ic">◇</div>
+      <div class="tx"><div class="t">OPC UA 接入</div><div class="d">点位命名、namespace、采集周期与故障排查</div></div>
+      <div class="ar">打开 →</div>
+    </div>
+    <div class="doc">
+      <div class="ic">≡</div>
+      <div class="tx"><div class="t">界面术语表</div><div class="d">刀、推进、检修、待处理、预测就绪等口径说明</div></div>
+      <div class="ar">打开 →</div>
+    </div>
+  </div>
+  <div class="spacer-b"></div>
+</div>
+</body>
+</html>

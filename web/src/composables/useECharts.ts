@@ -1,4 +1,5 @@
-import * as echarts from 'echarts';
+import echarts from '@/utils/echarts';
+import type { EChartsType } from 'echarts/core';
 
 export type ChartOption = Record<string, any>;
 
@@ -9,7 +10,7 @@ export type ChartOption = Record<string, any>;
  * - 组件卸载时 dispose，避免大屏长跑泄漏。
  */
 export function useECharts<T extends HTMLElement>(elRef: Ref<T | undefined>) {
-  let chart: echarts.ECharts | null = null;
+  let chart: EChartsType | null = null;
   let observer: ResizeObserver | null = null;
   let pending: ChartOption | null = null;
 

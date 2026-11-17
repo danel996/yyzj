@@ -11,7 +11,8 @@ MiningPressurePINN_singlefile_package/
 ├─ artifacts/cache/          # 3 个集成权重
 └─ outputs/                  # 运行后生成预测结果与指标
 ````
-数据统一读取仓库根目录的 `../datas/40109总推进距离矿压数据集.xlsx`，本目录不再复制数据文件。
+数据统一读取仓库根目录的 `../datas/40109总推进距离矿压数据.xlsx`（宽表），
+也可用 `--data` 指向长表 `40109总推进距离矿压数据集.xlsx`；本目录不再复制数据文件。
 
 > 平台运行时按工作面 profile 的 `history_xlsx` 和该面数据库训练/导入；固定 40109 路径只用于
 > 独立脚本示例。PINN 需要与工作面匹配的预训练包，缺少时应在 profile 的 `algorithms` 中禁用。
@@ -57,11 +58,13 @@ python main.py
 - PDE 残差 RMS
 - 预测结果预览
 
-当前 3-seed 集成结果：MAE **3.7230 MPa**、RMSE **5.4236 MPa**、P10 **57.35%**、P30 **95.90%**。
+当前 3-seed 集成结果：MAE **3.7115 MPa**、RMSE **5.4192 MPa**、P10 **57.26%**、P30 **95.78%**、PICP(ACI 80%) **78.7%**。
 
 ## 说明
 
-- `main.py` 会自动读取 `../datas/40109总推进距离矿压数据集.xlsx` 和本目录下的 `artifacts/cache`。
+- `main.py` 默认读取 `../datas/40109总推进距离矿压数据.xlsx`（宽表/长表自动识别，
+  可用 `--data <xlsx>` 覆盖）；宽表无法推断几何时用 `--spacing/--step` 指定。
+  权重缓存仍在本目录下的 `artifacts/cache`。
 - 默认使用 CPU 即可完成预测；若安装了 CUDA 版 PyTorch，会自动使用 GPU。
 - 重新运行会覆盖 `outputs/` 中的同名结果文件。
 
@@ -70,7 +73,22 @@ python main.py
 如果更换了数据集，需要重新训练 3 个种子（默认 tag=rawtarget）：
 
 ```powershell
-python main.py --mode train --tag newdata --overwrite
+python main.py --mode train --tag newdata --overwrite --data ..\datas\40109总推进距离矿压数据.xlsx
+```
+
+提速后的默认参数：
+
+- Adam `--epochs 60`、`--patience 20`（验证损失不再改善即早停）；
+- `--batch 1024`、`--lr 8e-4`；
+- `--n-pde 128`、`--pde-every 2`（PDE 隔步，损失按 2 放大）；
+- L-BFGS `--lbfgs-outer 5` 外层（原为 4096 配点跑满 8 轮）；
+- `--jobs 0` 自动按成员并行（`--jobs 1` 串行）；`--no-cache` 可跳过预处理缓存；
+- 其余参数可用 `python main.py --help` 查看。
+
+先测速再训练（不写权重）：
+
+```powershell
+python main.py --mode bench --bench-epochs 3
 ```
 
 训练完成后会立即在同一份数据上输出预测结果和指标。CPU 训练较慢；有 NVIDIA GPU 时安装 CUDA 版 PyTorch 会自动加速。

@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>方案 B · 左导航 + 列表</title>
+<style>
+  :root{
+    --border:#1a4a7a; --border-soft:#1e3a5a; --accent:#4fc3f7; --dim:#90caf9; --text:#e3f2fd;
+    --safe:#00e676; --warn:#ff9100; --danger:#ff1744; --mono:'Consolas','Courier New',monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{width:1600px;height:900px;overflow:hidden;}
+  body{background:#060d18;color:var(--text);font-family:'Microsoft YaHei','PingFang SC',sans-serif;
+    -webkit-font-smoothing:antialiased;display:flex;}
+  .dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:0 0 auto;}
+  .dot.safe{background:var(--safe);box-shadow:0 0 6px var(--safe);}
+  .dot.warn{background:var(--warn);box-shadow:0 0 6px var(--warn);}
+  .dot.danger{background:var(--danger);box-shadow:0 0 6px var(--danger);}
+  .dot.idle{background:#5b7794;}
+  .dot.cyan{background:var(--accent);box-shadow:0 0 6px var(--accent);}
+
+  /* ---------- 侧栏 ---------- */
+  .side{width:214px;flex:0 0 214px;height:100%;background:linear-gradient(180deg,#081a2c,#050e18);
+    border-right:1px solid var(--border);display:flex;flex-direction:column;position:relative;}
+  .side::after{content:'';position:absolute;top:0;bottom:0;right:-1px;width:1px;
+    background:linear-gradient(180deg,transparent,rgba(79,195,247,.5),transparent);}
+  .brand{padding:18px 18px 16px;border-bottom:1px solid rgba(30,58,90,.8);}
+  .brand .mark{width:30px;height:30px;border-radius:8px;border:1px solid rgba(79,195,247,.5);
+    background:rgba(79,195,247,.12);display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:15px;}
+  .brand .n{margin-top:9px;font-size:13px;color:#fff;line-height:1.5;letter-spacing:.3px;}
+  .brand .s{margin-top:4px;font-size:10px;color:#5f88ab;}
+  .nav{padding:14px 10px;flex:1;}
+  .nav .grp{font-size:10px;color:#54758f;letter-spacing:1.5px;padding:10px 8px 6px;}
+  .item{display:flex;align-items:center;gap:10px;height:36px;padding:0 11px;border-radius:7px;
+    font-size:12px;color:#a9cce4;margin-bottom:2px;}
+  .item .ic{width:16px;color:#6f9bc0;font-size:12px;text-align:center;}
+  .item.on{background:rgba(79,195,247,.14);color:#fff;box-shadow:inset 2px 0 0 var(--accent);}
+  .item.on .ic{color:var(--accent);}
+  .item .cnt{margin-left:auto;font-size:10px;color:#6f97b8;}
+  .side-foot{padding:12px 16px 16px;border-top:1px solid rgba(30,58,90,.8);font-size:10px;color:#5f88ab;}
+  .side-foot .row{display:flex;justify-content:space-between;margin-bottom:5px;}
+  .side-foot b{color:#cfe8ff;font-weight:400;}
+
+  /* ---------- 主区 ---------- */
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;
+    background:linear-gradient(160deg,#081726 0%,#060d18 50%,#04080e 100%);}
+  .top{height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 26px;
+    border-bottom:1px solid rgba(30,58,90,.85);background:rgba(8,22,38,.55);}
+  .crumb{display:flex;align-items:center;gap:10px;}
+  .crumb .t{font-size:16px;color:#fff;}
+  .crumb .p{font-size:11px;color:#5f88ab;}
+  .top-right{display:flex;align-items:center;gap:9px;}
+  .chip{font-size:12px;color:var(--dim);padding:5px 11px;border:1px solid var(--border-soft);border-radius:12px;
+    background:rgba(18,45,77,.5);display:flex;align-items:center;gap:6px;}
+  .chip b{color:#fff;font-weight:400;}
+  .btn{font-family:inherit;font-size:12px;border-radius:8px;padding:8px 15px;border:1px solid rgba(79,195,247,.42);
+    background:rgba(79,195,247,.10);color:var(--accent);}
+  .btn.primary{background:linear-gradient(180deg,#2fa8e0,#1878ad);border-color:#4fc3f7;color:#fff;font-weight:600;
+    box-shadow:0 0 14px rgba(79,195,247,.32),inset 0 1px 0 rgba(255,255,255,.2);}
+  .btn.ghost{background:transparent;border-color:var(--border-soft);color:var(--dim);}
+  .icon-btn{width:30px;height:30px;border:1px solid var(--border-soft);border-radius:8px;background:rgba(18,45,77,.5);
+    color:var(--dim);display:flex;align-items:center;justify-content:center;}
+
+  .body{padding:20px 26px 0;flex:1;min-height:0;}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;}
+  .kpi{padding:13px 16px;border-radius:9px;border:1px solid var(--border-soft);
+    background:linear-gradient(180deg,rgba(14,45,78,.7),rgba(7,18,30,.85));position:relative;}
+  .kpi .k{font-size:11px;color:#8fb6d4;}
+  .kpi .v{font-size:23px;font-family:var(--mono);margin-top:6px;line-height:1;}
+  .kpi .v small{font-size:10px;color:#5f88ab;font-family:inherit;margin-left:4px;}
+  .kpi .x{position:absolute;right:14px;top:14px;font-size:10px;color:#6f97b8;}
+
+  .sec{display:flex;align-items:center;justify-content:space-between;margin:22px 0 10px;}
+  .sec .l{display:flex;align-items:baseline;gap:12px;}
+  .sec .h{font-size:16px;}
+  .sec .s{font-size:10px;color:#6f97b8;}
+  .seg{display:flex;border:1px solid var(--border-soft);border-radius:15px;overflow:hidden;}
+  .seg span{font-size:11px;padding:4px 12px;color:#8fb6d4;}
+  .seg span.on{background:rgba(79,195,247,.16);color:#fff;}
+
+  table{width:100%;border-collapse:separate;border-spacing:0;border:1px solid rgba(79,195,247,.18);
+    border-radius:9px;overflow:hidden;background:rgba(9,24,40,.55);}
+  thead th{font-size:10px;color:#7fa7c9;text-align:left;font-weight:400;padding:10px 14px;
+    background:rgba(18,45,77,.45);border-bottom:1px solid rgba(30,58,90,.9);letter-spacing:.5px;}
+  tbody td{font-size:11px;padding:13px 14px;border-bottom:1px solid rgba(30,58,90,.6);color:#cfe8ff;vertical-align:middle;}
+  tbody tr:last-child td{border-bottom:none;}
+  tbody tr.hl{background:rgba(79,195,247,.06);}
+  .fname{font-size:13px;color:#fff;}
+  .fid{font-family:var(--mono);font-size:9px;color:#5f88ab;margin-top:3px;}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:10px;padding:3px 9px;border-radius:9px;
+    border:1px solid currentColor;}
+  .pill.safe{color:var(--safe);background:rgba(0,230,118,.09);}
+  .pill.warn{color:var(--warn);background:rgba(255,145,0,.1);}
+  .pill.idle{color:var(--dim);background:rgba(144,202,249,.07);}
+  .num{font-family:var(--mono);}
+  .muted{color:#6f97b8;}
+  .algo{font-family:var(--mono);font-size:9px;padding:2px 6px;border:1px solid rgba(225,190,231,.3);
+    color:#e1bee7;border-radius:6px;margin-right:4px;}
+  .ops{display:flex;gap:6px;}
+  .mini{font-size:10px;padding:4px 10px;border-radius:6px;border:1px solid rgba(79,195,247,.35);
+    color:var(--accent);background:rgba(79,195,247,.08);}
+  .mini.ghost{border-color:var(--border-soft);color:#8fb6d4;background:transparent;}
+  .mini.dim{opacity:.5;}
+
+  .bottom{display:grid;grid-template-columns:1.4fr 1fr;gap:12px;margin-top:14px;}
+  .panel{border:1px solid var(--border-soft);border-radius:9px;background:rgba(9,24,40,.6);padding:12px 16px;}
+  .p-title{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--accent);margin-bottom:8px;}
+  .p-title a{font-size:10px;color:#79a7c8;text-decoration:none;}
+  .row-line{display:flex;align-items:center;gap:10px;font-size:11px;padding:6px 0;
+    border-bottom:1px dashed rgba(30,58,90,.7);}
+  .row-line:last-child{border-bottom:none;}
+  .row-line .tag{width:46px;color:#9fc3dd;font-size:10px;}
+  .row-line .tx{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d7e7f7;}
+  .row-line .st{font-size:9px;padding:2px 7px;border-radius:8px;border:1px solid currentColor;}
+  .row-line .st.ok{color:var(--safe);} .row-line .st.run{color:var(--accent);}
+  .row-line .tm{font-family:var(--mono);font-size:9px;color:#6f97b8;}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  .ck{padding:8px 10px;border-radius:7px;border:1px solid rgba(79,195,247,.14);background:rgba(18,45,77,.35);}
+  .ck .n{font-size:9px;color:#7fa7c9;}
+  .ck .v{font-size:11px;margin-top:4px;display:flex;align-items:center;gap:5px;}
+  .ck .m{font-size:9px;color:#54758f;margin-top:3px;font-family:var(--mono);}
+  .trend{margin-top:12px;border:1px solid var(--border-soft);border-radius:9px;background:rgba(9,24,40,.6);
+    padding:12px 16px 8px;display:flex;flex-direction:column;}
+  .trend .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+  .trend .hd .t{font-size:12px;color:var(--accent);}
+  .trend .hd .lg{display:flex;gap:14px;font-size:9px;color:#7fa7c9;}
+  .trend .hd .lg i{display:inline-block;width:9px;height:2px;vertical-align:middle;margin-right:4px;}
+  .trend svg{width:100%;height:118px;display:block;}
+  .axis{display:flex;justify-content:space-between;font-size:9px;color:#54758f;font-family:var(--mono);padding:2px 2px 0;}
+</style>
+</head>
+<body>
+  <aside class="side">
+    <div class="brand">
+      <div class="mark">◈</div>
+      <div class="n">液压支架压力<br />监测与预测系统</div>
+      <div class="s">v1.4 · 内网部署</div>
+    </div>
+    <nav class="nav">
+      <div class="grp">监控</div>
+      <div class="item on"><span class="ic">▣</span>概览<span class="cnt">3</span></div>
+      <div class="item"><span class="ic">▤</span>工作面</div>
+      <div class="grp">运维</div>
+      <div class="item"><span class="ic">◇</span>数据源</div>
+      <div class="item"><span class="ic">⚙</span>任务与训练<span class="cnt">1</span></div>
+      <div class="grp">系统</div>
+      <div class="item"><span class="ic">≡</span>全局配置</div>
+      <div class="item"><span class="ic">▦</span>系统操作</div>
+      <div class="item"><span class="ic">✎</span>日志与审计</div>
+    </nav>
+    <div class="side-foot">
+      <div class="row"><span>serve</span><b>运行中</b></div>
+      <div class="row"><span>训练器</span><b>1 个任务</b></div>
+      <div class="row"><span>版本</span><b>2026.11</b></div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <div class="crumb">
+        <span class="t">概览</span>
+        <span class="p">/ 工作面 3 个 · 在线 2 个</span>
+      </div>
+      <div class="top-right">
+        <div class="chip"><i class="dot safe"></i>serve 运行中</div>
+        <div class="chip">更新 <b>12:03:41</b></div>
+        <div class="icon-btn">⟳</div>
+        <button class="btn ghost">批量操作</button>
+        <button class="btn primary">+ 新建工作面</button>
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="kpis">
+        <div class="kpi"><div class="k">工作面</div><div class="v">3<small>个</small></div><div class="x">全部</div></div>
+        <div class="kpi"><div class="k">已连接 OPC</div><div class="v" style="color:#00e676">2<small>/ 3</small></div><div class="x">实时</div></div>
+        <div class="kpi"><div class="k">待重启生效</div><div class="v" style="color:#ff9100">1<small>个</small></div><div class="x">需处理</div></div>
+        <div class="kpi"><div class="k">待处理刀数</div><div class="v" style="color:#ff9100">12<small>刀</small></div><div class="x">阈值 30</div></div>
+      </div>
+
+      <div class="sec">
+        <div class="l"><div class="h">工作面</div><div class="s">点击行进入大屏；状态与待办在看板统一呈现</div></div>
+        <div class="seg"><span class="on">全部</span><span>已连接 2</span><span>未就绪 1</span><span>待重启 1</span></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width:210px">工作面</th>
+            <th style="width:92px">状态</th>
+            <th style="width:78px">支架</th>
+            <th style="width:88px">每刀推进</th>
+            <th style="width:80px">历史刀数</th>
+            <th style="width:130px">算法</th>
+            <th style="width:150px">OPC</th>
+            <th style="width:120px">最近采集</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="hl">
+            <td><div class="fname">40201 工作面</div><div class="fid">face-40201-a · 默认</div></td>
+            <td><span class="pill safe"><i class="dot safe"></i>已连接</span></td>
+            <td class="num">172</td>
+            <td class="num">0.865 m</td>
+            <td class="num">128</td>
+            <td><span class="algo">RF_LSTM</span><span class="algo">LightGBM</span></td>
+            <td class="num muted">192.168.54.22<br />:60020</td>
+            <td class="num">12:03:37</td>
+            <td><div class="ops"><span class="mini">进入大屏</span><span class="mini ghost">配置</span></div></td>
+          </tr>
+          <tr>
+            <td><div class="fname">40202 工作面</div><div class="fid">face-40202-b</div></td>
+            <td><span class="pill warn"><i class="dot warn"></i>待重启</span></td>
+            <td class="num">168</td>
+            <td class="num">0.800 m</td>
+            <td class="num">64</td>
+            <td><span class="algo">RF_LSTM</span><span class="algo">PB_HGB</span></td>
+            <td class="num muted">192.168.54.31<br />:60020</td>
+            <td class="num muted">—</td>
+            <td><div class="ops"><span class="mini dim">进入大屏</span><span class="mini">重启 serve</span></div></td>
+          </tr>
+          <tr>
+            <td><div class="fname">40203 工作面</div><div class="fid">face-40203-c · mock</div></td>
+            <td><span class="pill idle"><i class="dot idle"></i>未就绪</span></td>
+            <td class="num">150</td>
+            <td class="num">0.750 m</td>
+            <td class="num">0</td>
+            <td><span class="algo">RF_LSTM</span></td>
+            <td class="num muted">127.0.0.1<br />:4890</td>
+            <td class="num muted">—</td>
+            <td><div class="ops"><span class="mini dim">进入大屏</span><span class="mini">去初始化</span></div></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="bottom">
+        <div class="panel">
+          <div class="p-title"><span>最近任务</span><a>任务与训练 →</a></div>
+          <div class="row-line"><span class="tag">初始化</span><span class="tx">40201 工作面 · 导入历史并训练初始模型</span><span class="st ok">成功</span><span class="tm">12:01:22</span></div>
+          <div class="row-line"><span class="tag">训练</span><span class="tx">40202 工作面 · 增量微调 RF_LSTM</span><span class="st run">运行中</span><span class="tm">11:47:05</span></div>
+          <div class="row-line"><span class="tag">模拟源</span><span class="tx">40203 工作面 · mock 4890 启动</span><span class="st ok">成功</span><span class="tm">11:32:11</span></div>
+        </div>
+        <div class="panel">
+          <div class="p-title"><span>系统自检</span><a>日志与审计 →</a></div>
+          <div class="grid2">
+            <div class="ck"><div class="n">serve</div><div class="v"><i class="dot safe"></i>运行中</div><div class="m">pid 8241</div></div>
+            <div class="ck"><div class="n">训练器</div><div class="v"><i class="dot safe"></i>运行中</div><div class="m">队列 0</div></div>
+            <div class="ck"><div class="n">模拟数据源</div><div class="v"><i class="dot warn"></i>已启动</div><div class="m">:4890</div></div>
+            <div class="ck"><div class="n">数据目录</div><div class="v"><i class="dot safe"></i>可写</div><div class="m">4.2 GB</div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="trend">
+        <div class="hd">
+          <span class="t">采集与预警趋势 · 近 24 小时</span>
+          <span class="lg"><span><i style="background:#4fc3f7"></i>采集点数</span><span><i style="background:#ff9100"></i>预警次数</span></span>
+        </div>
+        <svg viewBox="0 0 1320 118" preserveAspectRatio="none">
+          <line x1="0" y1="30" x2="1320" y2="30" stroke="rgba(79,195,247,.12)" />
+          <line x1="0" y1="60" x2="1320" y2="60" stroke="rgba(79,195,247,.12)" />
+          <line x1="0" y1="90" x2="1320" y2="90" stroke="rgba(79,195,247,.12)" />
+          <path d="M0,96 L55,92 L110,94 L165,80 L220,84 L275,70 L330,74 L385,58 L440,62 L495,50 L550,55 L605,40 L660,46 L715,36 L770,41 L825,30 L880,36 L935,26 L990,31 L1045,24 L1100,29 L1155,22 L1210,26 L1265,20 L1320,24 L1320,118 L0,118 Z"
+            fill="rgba(79,195,247,.13)" />
+          <polyline fill="none" stroke="#4fc3f7" stroke-width="1.6"
+            points="0,96 55,92 110,94 165,80 220,84 275,70 330,74 385,58 440,62 495,50 550,55 605,40 660,46 715,36 770,41 825,30 880,36 935,26 990,31 1045,24 1100,29 1155,22 1210,26 1265,20 1320,24" />
+          <polyline fill="none" stroke="#ff9100" stroke-width="1.4" opacity=".9"
+            points="0,104 110,104 220,98 330,104 440,92 550,100 660,86 770,96 880,84 990,94 1100,78 1210,90 1320,76" />
+          <circle cx="1100" cy="78" r="3" fill="#ff9100" />
+          <circle cx="1210" cy="90" r="3" fill="#ff9100" />
+        </svg>
+        <div class="axis"><span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span><span>24:00</span></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

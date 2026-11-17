@@ -13,11 +13,12 @@ def build_ctx(cfg, db, cuts):
 
 def train(cfg, ctx, first, mode, base=None, log=print):
     return models.train_bundle(ctx["V"][:first], ctx["dt"][:first], cfg, base=base,
-                               log=log, inv=ctx["inv"][:first])
+                               log=log, inv=ctx["inv"][:first], cancel=ctx.get("cancel"))
 
 
 def refit(cfg, model, ctx, log=print):
-    return models.refit(model, ctx["V"], ctx["dt"], cfg, inv=ctx["inv"], log=log)
+    return models.refit(model, ctx["V"], ctx["dt"], cfg, inv=ctx["inv"],
+                        log=log, cancel=ctx.get("cancel"))
 
 
 def evaluate(cfg, model, ctx, first):
@@ -33,4 +34,10 @@ def load(models_dir, version):
 
 
 def make_predictor(cfg, db, model, version):
+    n = int(cfg.face.n_supports)
+    if len(model.means) != n:
+        raise ValueError(f"PB_HGB 模型支架数 {len(model.means)} 与当前面 {n} 不一致")
+    expected = int(model.lags) + 20
+    if int(model.n_features) and int(model.n_features) != expected:
+        raise ValueError(f"PB_HGB 特征数 {model.n_features} 与 lags+20={expected} 不一致")
     return PbHgbPredictor(cfg=cfg, db=db, model=model, version=version)

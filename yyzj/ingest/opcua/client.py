@@ -1,15 +1,97 @@
 """主项目内置 OPC UA 采集客户端（只保留批量读取）。"""
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from asyncua import Client
+from asyncua import Client, ua
+from asyncua.client.ua_client import UaClientState
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID
+from asyncua.crypto.cert_gen import generate_self_signed_app_certificate
 
 from yyzj.config import SourceCfg
 
 log = logging.getLogger("yyzj.opcua")
+
+_SECURITY_POLICIES = {
+    "Basic128Rsa15",
+    "Basic256",
+    "Basic256Sha256",
+    "Aes128_Sha256_RsaOaep",
+    "Aes256_Sha256_RsaPss",
+}
+
+# 连接/传输层异常：必须抛给采集循环重建连接，不能当成单点坏值吞掉，
+# 否则顶栏会一直显示“已连接”，实际读取已全部失败。
+_CONNECTION_ERRORS = (ConnectionError, OSError, asyncio.TimeoutError)
+
+# 服务端关闭会话/通道时，批量读可能不抛异常，而是把点位状态统一置为 Bad；
+# 这些状态同样代表连接不可用。BadNodeIdUnknown 等配置类错误不在其中。
+_LOST_STATUS_CODES = {
+    "BadConnectionClosed",
+    "BadNotConnected",
+    "BadServerNotConnected",
+    "BadSessionClosed",
+    "BadSessionIdInvalid",
+    "BadSessionNotActivated",
+    "BadSecureChannelClosed",
+    "BadSecureChannelIdInvalid",
+    "BadShutdown",
+    "BadServerHalted",
+    "BadCommunicationError",
+    "BadTimeout",
+}
+
+
+def is_connection_loss(exc: BaseException) -> bool:
+    """判断异常是否代表连接/会话不可用（需要重连），而非单点或配置错误。"""
+    if isinstance(exc, _CONNECTION_ERRORS):
+        return True
+    code = getattr(exc, "code", None)
+    if code is None:
+        return False
+    try:
+        return ua.StatusCode(code).name in _LOST_STATUS_CODES
+    except (TypeError, ValueError):
+        return False
+
+
+def _client_certificate() -> tuple[Path, Path]:
+    """生成/复用客户端自签名证书；安全策略非 None 时 asyncua 需要证书和私钥。"""
+    base = Path.cwd() / "var" / "opcua"
+    base.mkdir(parents=True, exist_ok=True)
+    cert_path = base / "client_cert.pem"
+    key_path = base / "client_key.pem"
+    if cert_path.is_file() and key_path.is_file():
+        return cert_path, key_path
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cert = generate_self_signed_app_certificate(
+        key, "yyzj-opc-client", {"organizationName": "yyzj"}, [],
+        [ExtendedKeyUsageOID.CLIENT_AUTH], days=3650,
+    )
+    key_path.write_bytes(key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    ))
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    return cert_path, key_path
+
+
+def _format_timestamp(value) -> str | None:
+    """OPC SourceTimestamp → 本机本地时间字符串；失败时退回原值。"""
+    if value is None:
+        return None
+    try:
+        return value.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    except (AttributeError, ValueError, OSError):
+        return str(value)
 
 
 @dataclass
@@ -19,6 +101,15 @@ class Target:
     node_id: str
     value: object = None
     error: str = ""
+    source_timestamp: object = None
+
+
+def node_id_for(source: SourceCfg, index: int, point: str) -> str:
+    """按现场字符串模板生成一个点位的 NodeId。"""
+    point_id = str((source.point_ids or {}).get(point, point))
+    return str(source.node_id_template).format(
+        namespace=int(source.namespace_index), index=index, index_num=index,
+        point=point, point_id=point_id)
 
 
 def build_targets(source: SourceCfg) -> list[Target]:
@@ -29,27 +120,65 @@ def build_targets(source: SourceCfg) -> list[Target]:
     points = [str(p) for p in source.points]
     for index in range(int(source.index_start), int(source.index_end) + 1, int(source.index_step)):
         for point in points:
-            point_id = str((source.point_ids or {}).get(point, point))
-            node_id = str(source.node_id_template).format(
-                namespace=int(source.namespace_index), index=index, index_num=index,
-                point=point, point_id=point_id)
-            targets.append(Target(index=index, point=point, node_id=node_id))
+            targets.append(Target(index=index, point=point,
+                                  node_id=node_id_for(source, index, point)))
+    return targets
+
+
+def build_targets_for_indices(source: SourceCfg, indices: list[int]) -> list[Target]:
+    """只构造指定支架的目标，供首/中/尾抽查使用。"""
+    if str(source.node_id_mode).lower() != "string":
+        raise ValueError("当前主项目 OPC 采集只支持 node_id_mode='string'")
+    targets: list[Target] = []
+    points = [str(p) for p in source.points]
+    for index in indices:
+        for point in points:
+            targets.append(Target(index=int(index), point=point,
+                                  node_id=node_id_for(source, int(index), point)))
     return targets
 
 
 class OpcUaReader:
     """一次连接、多轮批量读取；断线由外层循环负责重连。"""
 
-    def __init__(self, source: SourceCfg):
+    def __init__(self, source: SourceCfg,
+                 on_connection_lost: Callable[[Exception], Awaitable[None]] | None = None,
+                 time_provider: Callable[[], tuple[datetime, str]] | None = None):
         self.source = source
         self.client: Client | None = None
         self.targets = build_targets(source)
         self.cycle = 0
         self._batch = 200
         self._clock: datetime | None = None
+        self.last_time_source = "local"
+        self._time_provider = time_provider
+        # asyncua 的 supervisor 每秒探活；断开后用它立即更新大屏状态，
+        # 不必等到下一轮采集才发现。
+        self._on_connection_lost = on_connection_lost
+
+    def _now_provider(self) -> tuple[datetime, str]:
+        """采集时间来源：优先 OPC 服务器时钟，不可用时回退本机时间。"""
+        if callable(self._time_provider):
+            try:
+                return self._time_provider()
+            except Exception:
+                log.warning("读取 OPC 时钟失败，回退本机时间", exc_info=True)
+        return datetime.now(), "local"
 
     async def connect(self):
         self.client = Client(url=self.source.url, timeout=float(self.source.timeout_seconds))
+        self.client.connection_lost_callback = self._on_connection_lost
+        username = str(getattr(self.source, "username", "") or "").strip()
+        if username:
+            self.client.set_user(username)
+            self.client.set_password(str(getattr(self.source, "password", "") or ""))
+        security_policy = str(getattr(self.source, "security_policy", "None") or "None")
+        if security_policy not in ("None", ""):
+            if security_policy not in _SECURITY_POLICIES:
+                raise ValueError(f"不支持的 OPC 安全策略：{security_policy}")
+            cert_path, key_path = _client_certificate()
+            self.client.set_security_string(
+                f"{security_policy},SignAndEncrypt,{cert_path},{key_path}")
         await self.client.connect()
         log.info("OPC UA 已连接：%s，点位 %d 个", self.source.url, len(self.targets))
 
@@ -61,19 +190,36 @@ class OpcUaReader:
                 pass
             self.client = None
 
-    async def read_rows(self) -> list[dict]:
-        """读取一轮，返回 Excel 识别内核要求的行（每支架一行）。"""
+    async def read_server_time(self):
+        """读取标准节点 ServerStatus.CurrentTime（i=2258，UTC）。"""
+        self._ensure_connected()
+        node = self.client.get_node("i=2258")
+        return await node.read_value()
+
+    def _ensure_connected(self) -> None:
+        """连接不可用时立即抛错，让采集循环进入重连而不是继续“假在线”。"""
         if self.client is None:
             raise RuntimeError("OPC UA 未连接")
+        state = self.client.state
+        if state is not UaClientState.CONNECTED:
+            raise ConnectionError(f"OPC UA 连接已断开（{getattr(state, 'value', state)}），等待重连")
+
+    async def read_rows(self) -> list[dict]:
+        """读取一轮，返回 Excel 识别内核要求的行（每支架一行）。"""
+        self._ensure_connected()
         for target in self.targets:
             target.value = None
             target.error = ""
+            target.source_timestamp = None
         for offset in range(0, len(self.targets), self._batch):
             chunk = self.targets[offset:offset + self._batch]
             nodes = [self.client.get_node(t.node_id) for t in chunk]
             try:
                 values = await self.client.read_attributes(nodes)
             except Exception as exc:
+                # 断线/超时是整条连接的问题：抛给外层关闭连接并重连。
+                if is_connection_loss(exc) or self.client.state is not UaClientState.CONNECTED:
+                    raise ConnectionError(f"OPC UA 连接已断开：{exc}") from exc
                 for target in chunk:
                     target.error = f"读取失败：{exc}"
                 continue
@@ -83,6 +229,16 @@ class OpcUaReader:
                     target.error = status.name
                     continue
                 target.value = data_value.Value.Value if data_value.Value is not None else None
+                target.source_timestamp = getattr(data_value, "SourceTimestamp", None)
+
+        # 服务端可能在两次批量读之间断开：状态变化要立即上报。
+        self._ensure_connected()
+        # 全部点位都返回“连接已关闭”类状态时，同样按断线处理。
+        if self.targets:
+            errors = [t.error for t in self.targets]
+            lost = [error for error in errors if error in _LOST_STATUS_CODES]
+            if lost and all(errors):
+                raise ConnectionError(f"OPC UA 连接已断开（{lost[0]}），等待重连")
 
         step = float(getattr(self.source, "time_step_seconds", 0.0) or 0.0)
         if step > 0:
@@ -96,8 +252,13 @@ class OpcUaReader:
             else:
                 self._clock += timedelta(seconds=step)
             stamp = self._clock.strftime("%Y-%m-%d %H:%M:%S")
+            self.last_time_source = "mock"
         else:
-            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            # 采集时间以 OPC 服务器时钟为准（现场机与服务器时钟不保证一致，
+            # 见设计定稿 Q20/Q26）；服务器时间不可用时回退本机时间并标记来源。
+            now_local, source = self._now_provider()
+            stamp = now_local.strftime("%Y-%m-%d %H:%M:%S")
+            self.last_time_source = source
         self.cycle += 1
         points = [str(p) for p in self.source.points]
         by_index: dict[int, dict[str, Target]] = {}
@@ -107,6 +268,7 @@ class OpcUaReader:
         for index in sorted(by_index):
             values = []
             errors = []
+            stamps = []
             for point in points:
                 target = by_index[index].get(point)
                 if target is None or target.error:
@@ -115,8 +277,13 @@ class OpcUaReader:
                         errors.append(f"{point}:{target.error}")
                 else:
                     values.append(target.value)
+                if target is not None and target.source_timestamp is not None:
+                    text = _format_timestamp(target.source_timestamp)
+                    if text:
+                        stamps.append(text)
             rows.append({"采集时间": stamp, "轮次": self.cycle, "支架编号": index,
                          "左前立柱压力": values[0] if len(values) > 0 else None,
                          "右前立柱压力": values[1] if len(values) > 1 else None,
+                         "源时间": max(stamps) if stamps else None,
                          "异常": "; ".join(errors)})
         return rows

@@ -12,13 +12,13 @@
           {{ algorithmShort(name) }}
         </el-checkbox>
       </el-checkbox-group>
-      <!-- 默认所有已勾选曲线同等显示；勾选后在已选算法中高亮留出 MAE 最优，其余变暗 -->
+      <!-- 默认所有已勾选曲线同等显示；勾选后高亮最优曲线，其余变暗 -->
       <el-checkbox
         v-if="!isActual && seriesList.length > 1"
         v-model="highlightBest"
         size="small"
         class="best-toggle"
-        title="在已勾选算法中高亮训练留出 MAE 最优的曲线，其余曲线变暗"
+        title="在已勾选算法中高亮最优曲线，其余曲线变暗"
       >
         高亮最优
       </el-checkbox>
@@ -33,19 +33,6 @@
     <div class="chart-wrap">
       <div ref="chartEl" class="module-chart"></div>
       <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
-    </div>
-    <!-- 全部已启用算法的训练留出 MAE：未勾选也显示，便于切换前对比；“高亮最优”只影响曲线高亮 -->
-    <div v-if="maeRows.length" class="mae-row" title="训练留出集 MAE（MPa）；列出全部算法，加粗为最优，与是否勾选/“高亮最优”无关">
-      <span class="mae-label">MAE</span>
-      <span
-        v-for="row in maeRows"
-        :key="row.name"
-        class="mae-item"
-        :class="{ best: row.best }"
-      >
-        <span class="mae-dot" :style="{ background: row.color }"></span>
-        {{ row.short }} {{ row.maeText }}
-      </span>
     </div>
   </ModulePanel>
 </template>
@@ -89,8 +76,7 @@ const chart = useECharts(chartEl);
 
 /** 面板本地勾选：与 store 的全局选择双向同步 */
 const picked = ref<string[]>([...store.selectedAlgorithms]);
-/** 是否高亮最优：默认关闭，已勾选曲线同等显示；勾选后高亮留出 MAE 最优、其余变暗。
- *  各算法 MAE 文本固定显示，本开关只控制曲线高亮。 */
+/** 是否高亮最优：默认关闭，已勾选曲线同等显示；勾选后高亮留出 MAE 最优、其余变暗。 */
 const highlightBest = ref(false);
 watch(
   () => store.selectedAlgorithms,
@@ -127,17 +113,7 @@ function holdoutMae(name: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-/** 全部已启用算法中留出 MAE 最低（至少 2 个有指标才标最优），与是否勾选无关 */
-const allMaeBestAlgorithm = computed<string | null>(() => {
-  if (isActual.value) return null;
-  const scored = store.algorithmOptions
-    .map((name) => ({ name, mae: holdoutMae(name) }))
-    .filter((item): item is { name: string; mae: number } => item.mae !== null);
-  if (scored.length < 2) return null;
-  return scored.reduce((a, b) => (b.mae < a.mae ? b : a)).name;
-});
-
-/** 已勾选算法中留出 MAE 最优：只用于“高亮最优”曲线，MAE 文本行按全部算法单独判定 */
+/** 已勾选算法中留出 MAE 最优：只用于“高亮最优”曲线 */
 const selectedBestAlgorithm = computed<string | null>(() => {
   if (isActual.value) return null;
   const scored = seriesList.value
@@ -148,25 +124,10 @@ const selectedBestAlgorithm = computed<string | null>(() => {
 });
 
 /** 曲线高亮算法：仅在开启“高亮最优”时返回已勾选算法中的 MAE 最优；
- *  未开启时不造“最优”，所有曲线按普通样式显示（MAE 文本行照常显示）。 */
+ *  未开启时不造“最优”，所有曲线按普通样式显示。 */
 const bestAlgorithm = computed<string | null>(() =>
   isActual.value || !highlightBest.value ? null : selectedBestAlgorithm.value
 );
-
-/** 全部已启用算法的留出 MAE 文本行：预测面板固定显示，未勾选也列出 */
-const maeRows = computed(() => {
-  if (isActual.value) return [];
-  return store.algorithmOptions.map((name, index) => {
-    const mae = holdoutMae(name);
-    return {
-      name,
-      short: algorithmShort(name),
-      color: algorithmColor(name, index),
-      maeText: mae === null ? '—' : fmt(mae, 2),
-      best: name === allMaeBestAlgorithm.value
-    };
-  });
-});
 
 /** 绘制顺序：最优置顶（最后绘制、层级最高），其余保持勾选顺序 */
 const orderedSeries = computed<AlgorithmSeries[]>(() => {
@@ -397,17 +358,15 @@ function renderLine() {
           if (name === bestAlgorithm.value) return `★ ${algorithmShort(name)}（最优）`;
           return algorithmShort(name);
         },
-        // 图例悬浮：完整名称 + 版本 + 留出 MAE，说明“最优”的判定依据
+        // 图例悬浮：完整名称 + 版本；最优项加 ★
         tooltip: {
           show: true,
           formatter: (params: { name?: string }) => {
             const name = params?.name ?? '';
             const meta = seriesMeta.value[name];
-            const mae = holdoutMae(name);
             const title = `${algorithmText(name)}${meta?.version ? ` ${meta.version}` : ''}`;
-            const metric = mae === null ? '留出集 MAE 未知' : `留出集 MAE ${fmt(mae, 2)} MPa`;
-            const badge = name === bestAlgorithm.value ? '<br>★ 最优：所选算法中留出集 MAE 最低' : '';
-            return `${title}<br>${metric}${badge}`;
+            const badge = name === bestAlgorithm.value ? '<br>★ 最优' : '';
+            return `${title}${badge}`;
           }
         }
       },
@@ -592,41 +551,5 @@ onMounted(() => render());
 
 .best-toggle.is-checked :deep(.el-checkbox__input.is-checked + .el-checkbox__label) {
   color: #1a2634;
-}
-
-/* 各算法 MAE：色点与曲线颜色一致；最优项提亮并加 ★ */
-.mae-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 2px 4px 0;
-  font-size: 10px;
-  color: #90caf9;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.mae-label {
-  color: #78909c;
-  letter-spacing: 0.5px;
-}
-
-.mae-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.mae-item.best {
-  color: #fff;
-  font-weight: 600;
-}
-
-.mae-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 </style>

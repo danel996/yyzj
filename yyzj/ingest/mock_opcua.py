@@ -1,84 +1,58 @@
-"""OPC UA mock 服务器：本地演示/测试，替代旧的 SQL 仿真器。
+"""OPC UA mock：固定回放 40109 历史逐刀表，用于本地链路/格式验证。
 
-python run.py sim --face alz_mock
-python run.py sim --face 40109_mock --scenario replay
+只保留两个启动参数：--port / --host。
+数据、支架数、点位、地址空间和类型全部固定为 40109 的现场形态：
+    opcua_mock_server.bat
+    opcua_mock_server.bat --port 4891
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
 import math
-from datetime import datetime, timedelta
-from urllib.parse import urlparse
 
 import numpy as np
 from asyncua import Server, ua
 
-from yyzj.config import Config, load_config
+from yyzj.config import Config, FaceCfg, SourceCfg
 from yyzj.core import data as core_data
 
+# 与现场 UaExpert 截图一致的地址空间根/分组。
+ROOT_NAME = "Alz液压支架"
+GROUP_NAME = "传感器"
 
-class MockGenerator:
-    """与真实 OPC 数据形态一致的简化压力发生器。"""
-
-    def __init__(self, n_supports: int, step_m: float, seed: int = 42,
-                 start: dict | None = None):
-        self.n = int(n_supports)
-        self.step = float(step_m)
-        self.rng = np.random.default_rng(seed)
-        self.base = np.linspace(28.0, 34.0, self.n)
-        self.g = 0.0
-        self.e = np.zeros(self.n)
-        self.cut_no = 0
-        self.distance = 0.0
-        self.time = datetime.now().replace(microsecond=0)
-        if start:
-            self.cut_no = int(start.get("cut_no") or 0)
-            self.distance = float(start.get("distance_m") or 0.0)
-            t = start.get("cut_time")
-            if t:
-                try:
-                    self.time = datetime.strptime(str(t)[:19], "%Y-%m-%d %H:%M:%S")
-                except ValueError:
-                    pass
-
-    def step_cut(self) -> dict:
-        self.g = 0.85 * self.g + self.rng.normal(0, 1.2)
-        pulse = 2.5 * math.sin(self.cut_no / 6.0)
-        self.e = 0.6 * self.e + self.rng.normal(0, 1.0, self.n)
-        values = np.clip(self.base + self.g + pulse + self.e, 8.0, 58.0)
-        values = np.round(values, 1)
-        if self.rng.random() < 0.02:
-            values[self.rng.choice(self.n, size=max(1, self.n // 50), replace=False)] = -1.0
-        self.cut_no += 1
-        self.distance = round(self.distance + self.step, 3)
-        self.time += timedelta(minutes=1)
-        return {"cut_no": self.cut_no, "distance_m": self.distance,
-                "cut_time": self.time.strftime("%Y-%m-%d %H:%M:%S"),
-                "values": values.tolist()}
+DEMO_PORT = 4890
+# mock 固定 1 秒/刀，仅为本地测试加速；不代表现场 60 秒刷新周期。
+MOCK_INTERVAL = 1.0
 
 
 class HistoryReplay:
-    """把工作面标准逐刀表按顺序写到 OPC UA 点位，用于回放验证。
+    """把 40109 历史逐刀表按顺序写到 OPC UA 点位。
 
-    逐刀表只有每刀的压力快照，没有1分钟时序；回放时每个快照占用一个
-    `time_step_seconds` 判断周期，用于验证“OPC → 识别 → 入库/推送”链路，
-    不代表现场真实时间间隔。
+    历史宽表只有每支架一个压力值；右前压力按确定性的小幅偏移生成，
+    保证左右两路不相等，同时保持回放结果可复现。
     """
 
     def __init__(self, cfg: Config):
         tb = core_data.load_history(cfg)
         self.total = len(tb)
+        self.n = int(cfg.face.n_supports)
         if not self.total:
             raise ValueError(f"工作面 {cfg.face.id} 的历史表为空，无法回放")
-        if tb.values.shape[1] != int(cfg.face.n_supports):
+        if tb.values.shape[1] != self.n:
             raise ValueError(
-                f"历史表支架列数 {tb.values.shape[1]} 与 n_supports={cfg.face.n_supports} 不一致，无法回放")
+                f"历史表支架列数 {tb.values.shape[1]} 与 n_supports={self.n} 不一致，无法回放")
         self.cut_no = [int(x) for x in tb.cut_no]
         self.distance = [float(x) for x in tb.distance_m]
         self.times = list(tb.cut_time)
         self.values = tb.values
         self.index = 0
+
+    @staticmethod
+    def _right_value(value: float | None, index: int) -> float | None:
+        if value is None or value <= 0:
+            return value
+        return round(max(8.0, min(58.0, value - 1.1 + 0.6 * math.sin(index / 3.0))), 1)
 
     def next(self) -> dict | None:
         if self.index >= self.total:
@@ -86,38 +60,42 @@ class HistoryReplay:
         i = self.index
         self.index += 1
         row = self.values[i]
-        values = [None if not np.isfinite(v) else float(v) for v in row]
+        left = [None if not np.isfinite(v) else float(v) for v in row]
+        right = [self._right_value(v, j) for j, v in enumerate(left)]
         return {"cut_no": self.cut_no[i], "distance_m": self.distance[i],
-                "cut_time": self.times[i], "values": values}
+                "cut_time": self.times[i], "values": left, "right": right}
 
 
-def _start_point(cfg: Config) -> dict | None:
-    try:
-        tb = core_data.load_history(cfg)
-        if len(tb):
-            return {"cut_no": int(tb.cut_no[-1]), "distance_m": float(tb.distance_m[-1]),
-                    "cut_time": tb.cut_time[-1]}
-    except Exception:
-        pass
-    return None
+def _node_points(source: SourceCfg) -> list[tuple[str, str]]:
+    """返回要创建的 (点位中文名, NodeId 后缀) 列表。"""
+    point_ids = {str(k): str(v) for k, v in (source.point_ids or {}).items()}
+    return [(str(point), point_ids.get(str(point), str(point)))
+            for point in source.points]
 
 
-def _port_from_url(url: str, default: int = 4840) -> int:
-    try:
-        p = urlparse(url)
-        return int(p.port or default)
-    except (ValueError, TypeError):
-        return default
+def _display_name(index: int, point: str) -> str:
+    return f"{ROOT_NAME}/{index}/{GROUP_NAME}/{point}"
 
 
-async def serve(cfg: Config, interval: float, count: int, port: int | None,
-                scenario: str, seed: int) -> None:
+async def _set_display_name(node, text: str) -> None:
+    await node.write_attribute(
+        ua.AttributeIds.DisplayName,
+        ua.DataValue(ua.Variant(ua.LocalizedText(text), ua.VariantType.LocalizedText)),
+    )
+
+
+async def serve(cfg: Config, port: int, host: str = "127.0.0.1") -> None:
     source = cfg.source
-    n = int(cfg.face.n_supports)
+    start = int(source.index_start)
+    end = int(source.index_end)
+    step = max(1, int(source.index_step or 1))
+    indices = list(range(start, end + 1, step))
+    if not indices:
+        raise ValueError("支架范围为空，无法启动 mock")
+
     points = [str(p) for p in source.points]
-    point_ids = {p: str((source.point_ids or {}).get(p, p)) for p in points}
-    endpoint_port = port or _port_from_url(source.url)
-    endpoint = f"opc.tcp://127.0.0.1:{endpoint_port}"
+    node_points = _node_points(source)
+    endpoint = f"opc.tcp://{host}:{port}"
 
     server = Server()
     await server.init()
@@ -130,84 +108,100 @@ async def serve(cfg: Config, interval: float, count: int, port: int | None,
     if ns != int(source.namespace_index):
         raise RuntimeError(f"无法创建 namespace={source.namespace_index}，当前为 {ns}")
 
+    # 与现场截图一致的树：Objects / Alz液压支架 / <支架> / 传感器 / <点位>
+    root = await server.nodes.objects.add_object(
+        ua.NodeId(ROOT_NAME, ns), ua.QualifiedName(ROOT_NAME, ns))
+
     variables: dict[int, dict[str, object]] = {}
-    for index in range(int(source.index_start), int(source.index_end) + 1):
-        obj = await server.nodes.objects.add_object(
-            ua.NodeId(f"shields/{index}", ns), str(index))
+    for index in indices:
+        obj = await root.add_object(
+            ua.NodeId(f"shields/{index}", ns), ua.QualifiedName(str(index), ns))
+        group = await obj.add_object(
+            ua.NodeId(f"shields/{index}/sensor", ns), ua.QualifiedName(GROUP_NAME, ns))
         variables[index] = {}
-        for point in points:
+        for point, point_id in node_points:
             node_id = str(source.node_id_template).format(
                 namespace=ns, index=index, index_num=index, point=point,
-                point_id=point_ids[point])
+                point_id=point_id)
             # 模板通常形如 ns=2;s=shields/1/sensor/left_pressure1；
             # asyncua 的 NodeId 需要 identifier 本体，不能再带 ns=..;s= 前缀。
             identifier = node_id.split(";s=", 1)[1] if ";s=" in node_id else node_id
-            node = await obj.add_variable(ua.NodeId(identifier, ns), point_ids[point],
-                                          ua.Variant("0", ua.VariantType.String))
+            node = await group.add_variable(
+                ua.NodeId(identifier, ns), ua.QualifiedName(point, ns),
+                ua.Variant("0", ua.VariantType.String))
+            await _set_display_name(node, _display_name(index, point))
             variables[index][point] = node
 
-    replay = HistoryReplay(cfg) if scenario == "replay" else None
-    gen = None if replay else MockGenerator(n, cfg.face.step_m, seed=seed,
-                                             start=_start_point(cfg))
-
+    replay = HistoryReplay(cfg)
     await server.start()
-    mode = f"replay={replay.total} rows" if replay else f"scenario={scenario}"
     print(f"[mock] face={cfg.face.id} endpoint={endpoint} ns={ns} "
-          f"supports={source.index_start}..{source.index_end} interval={interval}s {mode}",
-          flush=True)
-    cycle = 0
+          f"supports={start}..{end} interval={MOCK_INTERVAL:.0f}s "
+          f"replay={replay.total} rows points={len(node_points)}", flush=True)
+    print(f"[mock] 固定 {MOCK_INTERVAL:.0f} 秒/刀，约 "
+          f"{replay.total * MOCK_INTERVAL / 60:.0f} 分钟回放完；仅用于本地测试", flush=True)
     try:
-        while not count or cycle < count:
-            cycle += 1
-            if replay is not None:
-                cut = replay.next()
-                if cut is None:
-                    print(f"[mock] 历史回放完成：{replay.total} 刀", flush=True)
-                    break
-            else:
-                cut = gen.step_cut()
+        while True:
+            cut = replay.next()
+            if cut is None:
+                print(f"[mock] 历史回放完成：{replay.total} 刀", flush=True)
+                break
             values = cut["values"]
-            if scenario == "faulty" and cycle % 7 == 0:
-                values[0] = -1.0
-            for i, index in enumerate(range(int(source.index_start), int(source.index_end) + 1)):
+            right_values = cut["right"] or values
+            series = {points[0]: values}
+            if len(points) > 1:
+                series[points[1]] = right_values
+            for i, index in enumerate(indices):
                 for point in points:
-                    v = values[i] if i < len(values) else None
-                    node = variables[index][point]
-                    await node.write_value(ua.Variant("-1" if v is None else str(v),
-                                                       ua.VariantType.String))
-            print(f"[mock] 第 {cut['cut_no']} 刀 {cut['distance_m']:.3f} m {cut['cut_time']}", flush=True)
-            await asyncio.sleep(max(0.5, interval))
+                    arr = series.get(point, values)
+                    v = arr[i] if i < len(arr) else None
+                    node = variables[index].get(point)
+                    if node is None:
+                        continue
+                    await node.write_value(ua.Variant(
+                        "-1" if v is None else str(v), ua.VariantType.String))
+            print(f"[mock] 第 {cut['cut_no']} 刀 {cut['distance_m']:.3f} m {cut['cut_time']}",
+                  flush=True)
+            await asyncio.sleep(MOCK_INTERVAL)
     finally:
         await server.stop()
 
 
+def _mock_source(url: str, n_supports: int) -> SourceCfg:
+    return SourceCfg(
+        type="opcua", url=url,
+        namespace_index=2, index_start=1, index_end=int(n_supports), index_step=1,
+        points=["左前立柱压力", "右前立柱压力"],
+        point_ids={"左前立柱压力": "left_pressure1", "右前立柱压力": "right_pressure1"},
+        refresh_seconds=MOCK_INTERVAL, tag="mock",
+    )
+
+
+def demo_config(port: int) -> Config:
+    """固定 40109 演示配置。"""
+    cfg = Config()
+    cfg.face = FaceCfg(
+        id="40109", name="40109", n_supports=172, step_m=0.865,
+        support_spacing_m=1.75, face_length_m=301.0,
+        history_xlsx="datas/40109总推进距离矿压数据.xlsx",
+    )
+    cfg.source = _mock_source(f"opc.tcp://127.0.0.1:{port}", cfg.face.n_supports)
+    return cfg
+
+
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="OPC UA mock 服务器（替代旧 SQL 仿真器）")
-    ap.add_argument("--face", default=None, help="工作面 id；默认 default_face")
-    ap.add_argument("--faces-dir", default=None, help="工作面 profile 目录")
-    ap.add_argument("--interval", type=float, default=None, help="每轮秒数；默认取 source.refresh_seconds")
-    ap.add_argument("--count", type=int, default=0, help="生成 N 轮后退出；0=一直运行")
-    ap.add_argument("--port", type=int, default=None, help="本地监听端口；默认从 source.url 提取")
-    ap.add_argument("--scenario", choices=["normal", "faulty", "replay"], default="normal",
-                    help="normal=合成压力；faulty=注入异常；replay=回放 history_xlsx 逐刀快照")
-    ap.add_argument("--seed", type=int, default=42)
+    ap = argparse.ArgumentParser(description="OPC UA mock：固定回放 40109 历史数据")
+    ap.add_argument("--port", type=int, default=DEMO_PORT, help="监听端口；默认 4890")
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="监听/宣告地址；需要其他机器连接时用 0.0.0.0")
     args = ap.parse_args(argv)
 
-    cfg = load_config(faces_dir=args.faces_dir)
-    face_id = cfg.app.default_face if args.face is None else args.face
     try:
-        cfg = cfg.for_face(face_id)
-    except KeyError:
-        print(f"未知工作面：{face_id}")
-        return 1
-    if cfg.source.type != "opcua":
-        print(f"工作面 {face_id} 的 source.type={cfg.source.type}，mock 只支持 opcua profile")
-        return 1
-    interval = cfg.source.refresh_seconds if args.interval is None else args.interval
-    try:
-        asyncio.run(serve(cfg, float(interval), int(args.count), args.port, args.scenario, args.seed))
+        asyncio.run(serve(demo_config(args.port), args.port, args.host))
     except KeyboardInterrupt:
         pass
+    except ValueError as exc:
+        print(f"[mock] 启动失败：{exc}")
+        return 1
     return 0
 
 

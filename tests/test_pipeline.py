@@ -93,6 +93,7 @@ def test_ingest_ws_and_review(client):
     with client.websocket_connect("/ws/realtime") as ws:
         snap = json.loads(ws.receive_text())
         assert snap["type"] == "snapshot" and snap["data"]["n_supports"] == 172
+        assert isinstance(snap["data"].get("last_seq"), int)
         face_id = client.app.state.registry.default_face
         for t, d in svc.poll_source():          # 接入 12 刀（hybrid：质检通过的自动通过）
             client.app.state.hub.publish(face_id, t, d)
@@ -218,7 +219,7 @@ def test_version_pruning_keeps_meta(cfg, bootstrapped):
 def test_train_request_and_purge_sim(client, cfg, bootstrapped):
     db = bootstrapped
     rid = client.post("/api/v1/train", json={"mode": "full"}).json()["id"]
-    assert db.next_train_request()["id"] == rid
+    assert client.app.state.store.get_job(rid)["status"] == "queued"
 
     res = core.purge_sim(cfg, db, log=lambda *_: None)
     assert res["cuts"] == 16 and res["active"] == "v0001"      # 12 + 3 待审 + 1 自动剔除用例

@@ -1,7 +1,7 @@
 """PINN 统一算法接口（训练器/服务通过本模块调用）。
 
-PINN 当前使用交付包预训练权重：`bootstrap_import` 负责导入版本，
-`train` 明确拒绝平台内重训（`auto_train=False`）。
+默认在当前工作面历史数据上训练；`bootstrap_import` 只保留为旧 40109 交付包迁移入口。
+`refit` 默认沿用训练阶段权重（`cfg.pinn.refit="none"`），避免训练成本翻倍。
 """
 from __future__ import annotations
 
@@ -16,11 +16,11 @@ def build_ctx(cfg, db, cuts):
 
 
 def train(cfg, ctx, first, mode, base=None, log=print):
-    raise RuntimeError("PINN 当前使用交付包预训练权重，暂不支持在平台内重训")
+    return adapter.train_face(cfg, ctx, first, mode, base=base, log=log)
 
 
 def refit(cfg, model, ctx, log=print):
-    return model
+    return adapter.refit_face(cfg, model, ctx, log=log)
 
 
 def evaluate(cfg, model, ctx, first):

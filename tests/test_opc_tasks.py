@@ -14,6 +14,7 @@ class _Registry:
 
 
 async def _fake_loop(rt, registry, hub, publish, run):
+    rt.starts = getattr(rt, "starts", 0) + 1
     try:
         await asyncio.Event().wait()
     finally:
@@ -35,5 +36,24 @@ def test_opc_tasks_activate_stops_previous_face():
         await tasks.stop_all()
         assert tasks.active_ids() == []
         assert registry.get("b").stopped is True
+
+    asyncio.run(run())
+
+
+def test_restart_only_target_face():
+    async def run():
+        registry = _Registry(["a", "b"])
+        tasks = OpcTasks(registry, None, None, None, loop_fn=_fake_loop)
+        await tasks.start_all(["a", "b"])
+        await asyncio.sleep(0)
+        b_starts = registry.get("b").starts
+
+        result = await tasks.restart("a")
+        await asyncio.sleep(0)
+        assert result["restarted"] is True
+        assert registry.get("a").starts == 2
+        assert registry.get("b").starts == b_starts
+        assert sorted(tasks.active_ids()) == ["a", "b"]
+        await tasks.stop_all()
 
     asyncio.run(run())

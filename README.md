@@ -2,27 +2,20 @@
 
 以工作面历史矿压数据为基础，通过 **OPC UA** 实时读取现场支架压力，识别新进刀，
 预测每个支架**下一刀**的压力，并通过大屏把「现场实测」与「模型预测」放在一起展示。
-一个 `serve` 进程可同时管理多个工作面，前端通过顶栏选择器切换；每个工作面使用独立的
-数据库、模型和识别状态。训练与预测分离：训练器是独立进程，在后台按确认后的新数据
-持续更新模型，不阻塞大屏。
 
-当前示例：
+**当前版本使用中心配置库 `config/yyzj.db`，不再读取任何 TOML。** 打开页面先看到工作面列表，
+在 UI 内新建工作面，并按“新建工作面 → 配置 OPC → 导入历史数据 → 训练模型”完成首次部署；卡片展示后三步进度，进入工作面后是大屏，可随时返回列表。
+OPC mock 是独立程序 `opcua_mock_server.bat`，和现场 OPC 服务器一样需要提前启动；其余操作在页面内完成。
 
-- `configs/faces.example/alz.toml`：现场 221 台支架工作面；
-- `configs/faces.example/40109_mock.toml`：40109 历史 172 台支架的 OPC mock 回放。
-
-工作面 profile 必需；`config.toml` 只保存全局配置，不再包含 `[face]` / `[source]`。
-
-设计细节（数据特征、模型、数据检查、接口、实施结果）已并入本文第 2、5、7 节；
-现场部署前的 mock 验收步骤见 [`docs/Mock运行.md`](docs/Mock运行.md)；
-已知问题与待办见 [`TODO.md`](TODO.md)。
+每个工作面仍使用独立业务库 `var/faces/<id>/yyzj.db`、模型版本和识别 state；
+训练由 `serve` 管理的 trainer 子进程执行，不阻塞大屏。
 
 ---
 
 ## 1. 运行方式
 
 **现场不安装 Python，也不安装 pixi。** Python 解释器与全部依赖已随项目放在 `.pixi/envs/default/` 里，
-把整个项目目录拷过去就能跑。所有启动都通过 `run.py` 这一个入口，`.bat` 只是它的双击封装。
+把整个项目目录拷过去就能跑。
 
 ### 1.1 环境
 
@@ -33,53 +26,63 @@
 | 操作系统 | Windows 10 / 11 64 位。运行库（MSVC vcruntime、UCRT）已随 `.pixi` 一并携带                                        |
 | Node.js  | **不需要**。前端产物 `web/dist` 已随项目提供                                                                      |
 
-**只使用 `.pixi/envs/default/python.exe`**：`.bat` 直接调用它，找不到就报错退出，不会回退到系统 `python`
-（避免现场机器上一个版本不对的 Python 被误用）。手工执行命令时请写完整路径：
+**只使用 `.pixi/envs/default/python.exe`**：`.bat` 直接调用它，找不到就报错退出，不会回退到系统 `python`。
+手工执行命令时请写完整路径：
 
 ```bat
 .pixi\envs\default\python.exe run.py check
 ```
 
-`check.bat` 第一行会打印实际使用的解释器，并核对它是不是项目自带的那个。
-
 ### 1.2 部署：复制目录
 
-1. 在开发机上清空运行数据：双击 `reset.bat`（等价于直接删除 `var/` 目录），避免把本地 mock 数据和模型带到现场。
-2. 把**整个项目目录**复制到现场机器，建议放在类似 `D:\yyzj\` 的英文短路径（中文与空格路径经实测可用，但批处理日志更易读）。
-3. 双击 **`check.bat`**，应看到 `解释器：...\.pixi\envs\default\python.exe（项目自带 .pixi）` 和全绿勾选。
-4. 准备 `configs/faces/<工作面>.toml`，再按该面启用的算法逐个执行
-   `bootstrap.bat --face <工作面> --algorithm <算法>`（导入历史数据并训练初始版本）。
+1. 开发机上删除 `var/` 和 `config/`，避免把本地运行数据带到现场。
+2. 把**整个项目目录**复制到现场机器，建议放在类似 `D:\yyzj\` 的英文短路径。
+3. 双击 **`check.bat`**，应看到解释器为项目自带 `.pixi`、依赖齐全、配置库可创建。
+4. 双击 **`serve.bat`**，浏览器打开 <http://127.0.0.1:8000/>。
 
-复制时可以**不带**、以减小体积：`web/node_modules\`（只在改前端时需要）、`var\`（本地库与模型，首次运行会重建）、
+复制时可以**不带**、以减小体积：`web/node_modules\`（只在改前端时需要）、`var\`（首次运行重建）、
 `wheels\`（离线安装包，自带解释器时用不到）。
 
-**不能删**：`.pixi/` 必须保持相对位置不变（解释器按自身目录定位依赖，路径可以变，但相对结构不能变）。
-不要用 `git clone` 或只拷源码——`.pixi/` 在 `.gitignore` 里，克隆下来不会有解释器。推荐用 U 盘/压缩包整目录复制。
+**不能删**：`.pixi/` 必须保持相对位置不变。不要只拷源码——`.pixi/` 在 `.gitignore` 里，
+克隆下来不会有解释器。推荐用 U 盘/压缩包整目录复制。
 
-### 1.3 启动（本地验收）
+### 1.3 启动与首次配置
 
-双击顺序不限，**建议先 `bootstrap.bat` 跑完再开 `serve` / `trainer`；本地 mock 时先开 `serve` 再开 `opcua_mock_server.bat`**：
+现场启动 `serve.bat`。首次配置：
 
-| 双击 | 等价命令 | 作用 |
-| --- | --- | --- |
-| `bootstrap.bat` | `python run.py bootstrap` | 按工作面 profile 导入历史并训练/恢复初始模型；每次训练一个算法 |
-| `opcua_mock_server.bat` | `python run.py sim` | 启动 OPC UA mock 服务器；支持 `normal` / `faulty` / `replay` |
-| `serve.bat` | `python run.py serve` | 多工作面大屏 <http://127.0.0.1:8000/>，接口文档 `/docs` |
-| `trainer.bat` | `python run.py trainer` | 训练器守护进程，按工作面遍历并自动更新模型 |
-| `check.bat` | `python run.py check` | 环境与工作面 profile 自检 |
+1. 浏览器打开 `http://127.0.0.1:8000/`，看到**工作面列表**（首次为空）。
+2. 点“新建工作面”，先选“使用场景”：`ALZ 现场（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）` 或 `40109 回放（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:4890 / 1 s）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，适合 mock 连续回放），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
+3. 继续“配置 OPC 服务器”：预设已带出地址和范围；测试连接会抽查首/中/尾支架，并显示命名空间、数据类型、源时间和逐点结果。
+4. 保存 OPC 后点顶部“重启 serve”加载工作面；这是首次部署唯一一次整机重启。
+5. 按引导“导入历史数据”上传 xlsx，点“保存并进入训练”；支架数必须一致，间距/步距超过容差会阻塞，缺失/重复/非单调会显示在体检结果中。
+6. 保存后自动打开训练对话框，但**不会立即开始训练**；选择并行/串行（默认串行）后手动点“开始训练”。训练器自动启动；四算法全部就绪前，“进入大屏”保持禁用并显示原因。训练完成后从顶部“进入大屏”进入。
+7. 直接访问 `/faces/<id>` 也会经过门禁：未完成四算法训练时只显示原因和进度，不建立实时连接；条件满足后自动进入。门禁失败会显示“立即重试”，并每 5 秒自动重试。
 
-所有命令后面的参数原样透传，例如 `serve.bat --host 0.0.0.0 --port 8080`、`serve.bat --opc-mode active`、
-`opcua_mock_server.bat --face alz_mock`。
+本地 mock：先双击 `opcua_mock_server.bat` 启动独立 OPC UA mock（默认 `opc.tcp://127.0.0.1:4890`、40109 172 架），
+再在“配置 OPC 服务器”里填写该地址并测试。mock 不随 serve 启动或停止。
+mock 固定对应 40109 数据；ALZ 221 架现场直接连真实 OPC 服务器，不需要用 mock 模拟 221 架。
 
-> 当前版本只支持多工作面 profile。启动前必须把 `configs/faces.example/*.toml` 复制到
-> `configs/faces/` 并按现场修改；没有 profile 时服务会直接报错。详见 **1.12 节**。
-> 现场部署前请按 [`docs/Mock运行.md`](docs/Mock运行.md) 用 mock 跑一遍完整链路。
+OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → 重连 OPC”中提供立即重试；连接类错误每 5 秒自动重连，前端在未连接时每 5 秒刷新一次状态，不需要重启 serve。
 
-所有 `.bat` 都通过 `scripts/launch.py` 启动：它在 Windows Job Object 中运行 `run.py`，
-按 Ctrl+C 或关闭控制台时会结束整棵 Python 进程树，不会留下后台 `python.exe`。
-直接执行 `python run.py ...` 时不经过这层保护，由 Python 自身处理 Ctrl+C。
+`serve.bat` 通过 `scripts/launch.py` 启动：Ctrl+C 或关窗会结束整棵 Python 进程树，
+不会留下后台 `python.exe`。收到重启请求时 `serve` 优雅退出（退出码 75），启动器等待 2 秒后拉起。
 
-不启动 `opcua_mock_server.bat` 或现场 OPC UA 时，`serve` 会等待数据接入，大屏无新数据——这是预期行为，不是故障。
+### 1.4 保留的命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `serve.bat` | 现场主入口：服务 + 页面 + 训练器 |
+| `check.bat` | 环境、依赖、配置库、工作面与前端产物自检 |
+| `opcua_mock_server.bat` | 独立 OPC UA mock 服务器；和现场 OPC 服务器一样需提前启动 |
+| `python run.py serve` | 不开守护时手工启动（不会自动重启） |
+| `python run.py trainer ...` | 开发/应急 CLI；现场请用页面训练步骤 |
+| `python run.py sim ...` | 独立 mock / replay CLI；不依赖 serve |
+
+旧 `bootstrap.bat`、`reset.bat`、`trainer.bat` 已删除；
+旧 `config.toml`、`configs/faces/*.toml` 不再读取。`opcua_mock_server.bat` 作为独立测试程序保留。
+
+> 本文后面部分章节保留了一些历史说明（例如旧 mock 演练步骤）；凡涉及 TOML、profile 文件、
+> `bootstrap.bat`、`trainer.bat`、`reset.bat` 的段落均已过时，以本节和页面引导为准。
 
 ### 1.4 没有 `.pixi` 目录时
 
@@ -99,10 +102,12 @@
 | `python run.py reset`                              | 清空整个 `var/`；`reset --face <id>` 只清某个面，`reset --all` 清所有面工作区                 |
 | `python run.py trainer once --face <id> --mode full` | 立即训练指定工作面一次，不跑守护进程                                                     |
 | `python run.py trainer bootstrap --face <id> --algorithm LightGBM` | 训练指定面的 LightGBM 初始版本                                            |
-| `python run.py trainer bootstrap --face <id> --algorithm PINN` | 导入 PINN 交付包预训练权重为平台版本                                            |
-| `python run.py trainer bootstrap --face <id> --algorithm PB_HGB` | 训练 PB_HGB（物理基线+HGB 修正）初始版本                                      |
+| `python run.py trainer bootstrap --face <id> --algorithm PINN` | 按当前面历史训练 PINN 初始版本（旧 40109 预训练包仅显式迁移） |
+| `python run.py trainer bootstrap --face <id> --algorithm PB_HGB` | 训练 PB_HGB（物理基线+HGB 修正）初始版本 |
+| `python run.py trainer bootstrap --face <id> --trust-history` | 历史数据全部标记审核通过（仅限现场已确认数据） |
+| `python run.py trainer bootstrap --face <id> --reimport` | 按刀号覆盖重导历史数据 |
 | `python run.py serve --opc-mode active`            | 只连接当前工作面；切换面时停止旧 OPC 连接、启动新连接                                        |
-| `python run.py sim --face <id> --scenario replay`  | 用该面 `history_xlsx` 回放 OPC UA mock，验证完整链路                                        |
+| `python run.py sim`  | 启动 OPC UA mock：固定回放 40109 历史数据 |
 | `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
 | `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |
 
@@ -231,18 +236,24 @@ npm install
 npm run dev       # http://localhost:5173，/api 与 /ws 代理到 8000
 npm run build     # 产物 web/dist，由 serve 直接托管
 npm run typecheck
+npm run test      # Vitest：入口判定/部署进度
+npm run check     # typecheck + test + build
 ```
 
 Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
+
+前端构建产物由 serve 托管，并带有固定的交付策略：`/assets/*` 长缓存、`index.html` 每次校验、
+文本资源 gzip。因此 **重新构建后普通刷新即可生效，不需要强制刷新**；旧页面请求到已删除 chunk 时，
+路由会提示并自动刷新一次。
 
 #### 1.6.5 开发与现场部署对照
 
 | 场景                  | 推荐方式           | 关键命令                                                         | 说明                                                       |
 | --------------------- | ------------------ | ---------------------------------------------------------------- | ---------------------------------------------------------- |
 | 开发机，已有 `.pixi/` | 直接用项目环境     | `.pixi\envs\default\python.exe run.py check`                     | 最快；不需要安装 pixi，也不需要重建依赖                    |
-| 开发机，首次/重建     | pixi               | `pixi install` → `pixi run bootstrap --face <id> --algorithm <算法>` | 推荐；按 `pixi.lock` 锁定版本                              |
-| 开发机，不想装 pixi   | pip + venv         | `pip install -r requirements.txt` → `python run.py ...`          | 备用方案；不要用 `.bat`                                    |
-| 现场，标准部署        | 整目录复制         | 复制 profile → `check.bat` → `bootstrap.bat`                     | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
+| 开发机，首次/重建     | pixi               | `pixi install` → `pixi run serve`                                | 推荐；按 `pixi.lock` 锁定版本                              |
+| 开发机，不想装 pixi   | pip + venv         | `pip install -r requirements.txt` → `python run.py serve`        | 备用方案；不要用 `.bat`                                    |
+| 现场，标准部署        | 整目录复制         | 复制目录 → `check.bat` → `serve.bat` → 页面新建工作面            | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
 | 现场，`.pixi` 损坏    | 重新复制或异地重建 | 在联网 Windows 机器 `pixi install`，再整目录复制                 | 不建议在现场重新装 Python 依赖                             |
 
 pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动路径始终是 `.bat` + 自带 `.pixi` 解释器**。
@@ -251,12 +262,11 @@ pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动�
 
 现场实时数据只走 OPC UA：
 
-1. 在 `configs/faces/<id>.toml` 的 `[source]` 配置现场 OPC UA 地址、命名空间、NodeId 模板、
-   支架范围、点位和刷新周期；
+1. 在页面工作面的“OPC连接”步骤填现场 OPC UA 地址、命名空间、NodeId 模板、支架范围、点位和刷新周期；
 2. `serve` 在后台按 `refresh_seconds` 采集，交给内置 `CutService` 识别候选刀，
    再调用 `Service.ingest_cut` 入库并推送；
-3. 本地验收用 `opcua_mock_server.bat` 启动 OPC UA mock，走同一条 `source.type = "opcua"` 链路；
-4. `history_xlsx` 只用于 bootstrap 和 mock 的 `replay`，不作为实时数据源。
+3. 本地验收先启动独立的 `opcua_mock_server.bat`，页面 OPC 地址指向 `opc.tcp://127.0.0.1:4890`，走同一条 `source.type = "opcua"` 链路；
+4. `history_xlsx` 只用于初始化和 mock 的 `replay`，不作为实时数据源。
 
 旧 SQL 数据源（`SqlPollingSource`）和 `xlsx` 轮询源已移除；不要再配置其他
 `source.type`，否则启动时会直接报错。
@@ -267,21 +277,22 @@ pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动�
 check.bat
 ```
 
-会检查每个 profile 的 `source.type=opcua`、支架范围与 `n_supports` 是否一致、
-历史表是否存在。OPC 地址和点位在 profile 中配置，不需要安装数据库驱动。
+会检查配置库、每个工作面的 `source.type=opcua`、支架范围与 `n_supports` 是否一致、
+历史表/模型是否存在。OPC 地址和点位在页面配置，不需要安装数据库驱动。
 
 ### 1.9 打包（开发包 / 现场部署包）
 
-项目根目录提供两个双击脚本，使用 Windows 自带的 `robocopy` 与 PowerShell `Compress-Archive`，无需安装额外打包工具：
+项目根目录提供两个双击脚本，通过项目自带 Python（`scripts/package.py`）打包，无需安装额外打包工具：
 
 | 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
 | -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
-| `package-dev.bat`    | 开发源码包 | 源码、`web/dist`、配置、文档、测试                       | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、`PB_HGB/shuju/`、`PB_HGB/models/*.joblib`、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip`    |
-| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**`.pixi/` 完整运行环境（含 `.pyc`）** | `.venv/`、`web/node_modules/`、`var/`、`packages/`、`PB_HGB/shuju/`、`PB_HGB/models/*.joblib`、缓存                    | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
+| `package-dev.bat`    | 开发源码包 | 源码、`web/dist`、配置、文档、测试                       | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、`PB_HGB/shuju/`、`PB_HGB/models/*.joblib`、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip`    |
+| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**根目录 `.pixi/` 完整运行环境（含 `.pyc`）** | 子目录下的 `.pixi/`（如 `LightGBM/.pixi/`）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、`PB_HGB/shuju/`、`PB_HGB/models/*.joblib`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
 `.code-review-graph/`，并跳过外部参考目录的符号链接；开发包还会排除 `*.pyc`。
-部署包**不排除 `.pixi` 内的任何文件**，避免破坏自带解释器。
+部署包保留根目录 `.pixi/` 内的全部文件，避免破坏自带解释器；各算法子目录下的
+`.pixi/` 是开发环境，两种包都不会打包。
 
 使用方式：
 
@@ -292,7 +303,7 @@ package-deploy.bat
 
 - 输出目录统一为项目根目录下的 `packages/`，不会重复打包自身。
 - 脚本先把文件复制到 `%TEMP%` 下的临时目录，再压缩为 zip；部署包包含约 2 GB 的 `.pixi/`，需要预留足够磁盘空间，压缩可能需要几分钟。
-- 现场部署包解压后直接运行 `check.bat`；首次使用按工作面执行 `bootstrap.bat --face <id> --algorithm <算法>`，不需要安装 Python 或 pixi。
+- 现场部署包解压后直接运行 `check.bat`，再运行 `serve.bat`，在页面新建工作面并按引导配置；不需要安装 Python 或 pixi。
 - 开发源码包解压后按 1.6 节选择 `pixi install` 或 `pip install -r requirements.txt`，前端按 1.6.4 节安装依赖。
 
 ---
@@ -320,7 +331,7 @@ package-deploy.bat
 | 文件 | 进程 | 主要内容 |
 | --- | --- | --- |
 | `var/logs/serve.log` | `serve.bat` | WebSocket 连接、数据源拉取、每刀处理分段耗时、模型热加载、慢请求、事件循环阻塞 |
-| `var/logs/trainer.log` | `trainer.bat` | 训练触发、各阶段耗时、心跳、异常堆栈 |
+| `var/logs/trainer.log` | trainer 子进程 | 训练触发、各阶段耗时、心跳、异常堆栈 |
 
 每行带毫秒时间戳与线程名，例如：
 
@@ -336,7 +347,9 @@ package-deploy.bat
 4. 把 `serve.log` 与 `trainer.log` 按时间对齐：若卡顿紧跟在训练器“开始……训练”之后，说明重训练与在线推理在争抢 CPU/GIL。
 
 默认 INFO；需要更细的线程与缓存信息时，启动前设置环境变量 `YYZJ_LOG_LEVEL=DEBUG`（或在 `.bat` 里加一行 `set YYZJ_LOG_LEVEL=DEBUG`）。
-日志目录随 `var/` 一起被 `reset.bat` 清空，不会进入仓库。
+日志目录随 `var/` 一起由 `python run.py reset` 清空，不会进入仓库。
+
+日志文件为 UTF-8（新建文件带 BOM），可直接用记事本、VS Code 打开；在 cmd 里用 `type` 查看前先 `chcp 65001`，否则中文会按 GBK 显示成乱码。
 
 ---
 
@@ -345,65 +358,52 @@ package-deploy.bat
 **配置结构**：
 
 ```text
-config.toml                 # 全局配置：[app]/[paths]/[algorithm]/[train]/...
-configs/faces/              # 一个工作面一个 TOML profile
-  alz.toml
-  alz_mock.toml
-var/faces/<face_id>/        # 每个面独立的 DB、模型、识别状态
-var/logs/                   # serve/trainer 全局日志，行内带 face=<id>
+config/yyzj.db              # 中心配置库：全局配置、工作面、任务、进程、审计
+var/faces/<face_id>/        # 每个面独立的业务库、模型版本、识别状态
+var/logs/                   # serve/trainer/任务日志，行内带 face=<id>
+datas/uploads/<face_id>/    # 上传的历史 xlsx
 ```
 
-- 工作面 profile 目录可用 `--faces-dir` 或 `YYZJ_FACES_DIR` 指定；
-- 新增工作面 = 新增一个 `.toml`，不需要改代码或全局 `config.toml`；
-- 没有 profile 时服务直接报错，不再回退旧单面模式；
-- 示例见 `configs/faces.example/`，复制到 `configs/faces/` 后生效；
-- 开发阶段不提供旧 `var/` 迁移工具；旧数据如不需要，直接 `reset.bat` 清空。
+- 配置库路径可用 `--config-db` 或 `YYZJ_CONFIG_DB` 指定，默认 `config/yyzj.db`；
+- 新增/修改工作面全部在页面完成；不再扫描 TOML；
+- 配置库为空时服务正常启动，页面显示“还没有工作面”；
+- 新增工作面保存后需重启 `serve` 生效；删除工作面会立即停采集并从 API 隐藏；
+- 不再提供旧 `var/`、旧 TOML、旧 `train_requests` 迁移；开发阶段从空库开始。
 
 **数据源**：
 
 `source.type` 只支持 `opcua`：
 
-- 现场 profile 指向真实 OPC UA 地址；
-- 本地验收 profile 指向 OPC UA mock 地址；
-- `history_xlsx` 只用于 bootstrap 和 `replay`，不是实时数据源。
+- 现场工作面指向真实 OPC UA 地址；
+- mock 演示使用独立程序 `opcua_mock_server.bat`，不通过 UI 启停；
+- `history_xlsx` 只用于初始化（bootstrap）和 mock `replay`，不是实时数据源。
 
 旧的 `SqlPollingSource`、`xlsx` 轮询源和 `sim_remote.db` 已全部移除。
 
 **OPC UA mock**：
 
 ```bat
-opcua_mock_server.bat --face alz_mock
+opcua_mock_server.bat
 serve.bat
 ```
 
-`opcua_mock_server.bat`（或 `python run.py sim`）启动 OPC UA mock 服务器，`serve` 内置 `OpcUaCutSource` 采集并调用内置切刀识别内核；候选刀直接进入 `Service.ingest_cut`，前端/数据库/训练数据同步更新。
+`opcua_mock_server.bat` 无参数启动，固定回放 40109 历史逐刀表，监听 `opc.tcp://127.0.0.1:4890`；`serve` 内置 OPC UA 采集并调用切刀识别内核，候选刀直接进入 `Service.ingest_cut`。
 
-mock 支持三种场景：
+- 地址空间与现场一致：`Objects/Alz液压支架/{支架号}/传感器/{点位}`，点位 BrowseName 为中文、namespace 为 2；
+- 只建两个契约压力点（左前/右前），左右压力独立生成；
+- 固定回放 `datas/40109总推进距离矿压数据.xlsx`：422 刀、172 台；
+- 固定 1 秒/刀，约 7 分钟回放完，仅用于本地测试，不代表现场 60 秒刷新周期；
+- 只保留 `--port` 和 `--host` 两个参数；不提供 `--interval`、`--count`、`--face`、`--server-name`；
+- `--host 0.0.0.0` 允许其他机器连接；
+- 回放只用于验证“OPC → 识别 → 入库/推送”链路，不代表真实进刀时刻或模型精度。
 
-| `--scenario` | 数据 | 用途 |
-| --- | --- | --- |
-| `normal` | 合成压力随机游走 | 演示连接、前端刷新；不保证触发候选刀 |
-| `faulty` | 合成压力 + 周期异常值 | 演示数据检查/异常处理 |
-| `replay` | 回放 profile 的 `history_xlsx` 逐刀快照 | 用真实历史压力验证“OPC → 识别 → 入库/推送”链路 |
-
-`replay` 示例（40109，172 台）：
+如果要用 `alz-opc-ua/03-opcua-client-demo.py` 验证 mock 的格式，把范围显式限制在 172 架：
 
 ```bat
-copy configs\faces.example\40109_mock.toml configs\faces\40109_mock.toml
-rem bootstrap 每次训练一个算法；示例 profile 启用了三个，需要各跑一次
-bootstrap.bat --face 40109_mock --algorithm LightGBM
-bootstrap.bat --face 40109_mock --algorithm PB_HGB
-bootstrap.bat --face 40109_mock --algorithm RF_LSTM
-opcua_mock_server.bat --face 40109_mock --scenario replay
-serve.bat
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 --start 1 --end 172 check
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 --start 1 --end 3 read --no-csv
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 discover
 ```
-
-> `replay` 把逐刀表每个快照当作一个判断周期，时间是压缩的，只用于链路验收，
-> 不能用于评估真实进刀时刻或模型精度。40109 示例复用 221 台切刀模型，现场
-> 必须换成 172 台专用模型。
->
-> 完整的部署前 mock 验收步骤、检查项和常见问题见
-> [`docs/Mock运行.md`](docs/Mock运行.md)。
 
 **现场测试：两个工作面同时运行 / 按面切换**
 
@@ -424,7 +424,7 @@ serve.bat --opc-mode active
 
 ```bat
 rem 40109 用 OPC mock
-opcua_mock_server.bat --face 40109_mock --scenario replay
+opcua_mock_server.bat
 serve.bat --opc-mode active
 ```
 
@@ -437,23 +437,36 @@ POST /api/v1/faces/activate?face=<id>
 服务端停止旧面的 OPC 采集任务，再启动新面的采集任务；`all` 模式下该接口只更新默认面，不停止其他连接。
 
 > `serve` 只负责连接 OPC server，不负责启动 mock。`active` 模式下切换到某个 mock 面前，
-> 需要先单独运行对应的 `opcua_mock_server.bat --face <id>`。多个 mock 面可开多个
+> 需要先单独运行对应的 `opcua_mock_server.bat`。多个 mock 面可开多个
 > `opcua_mock_server` 进程。
 >
 > `active` 是全局模式：多个大屏同时切换不同工作面时，以最后一次切换为准。
 
-**前端**：顶栏增加工作面选择器；所有 API 自动带 `face` 参数，WebSocket 使用 `/ws/realtime?face=<id>`；切换工作面会清空当前缓存并重连。
+**前端**：顶栏显示当前工作面名称（只有一个配置时显示名称，多于一个时显示选择器）；OPC 状态胶囊悬停/点击可查看地址、IP/端口、设备与测点数量、最近采集和错误；所有 API 自动带 `face` 参数，WebSocket 使用 `/ws/realtime?face=<id>`；切换工作面会清空当前缓存并重连。
 
 **训练器**：
 
 ```bat
 python run.py trainer                         # 遍历所有工作面（daemon）
-python run.py trainer --face alz              # 只处理一个面
+python run.py trainer --face alz-40180-opc-prod              # 只处理一个面
 python run.py trainer bootstrap --all --algorithm LightGBM  # 所有面训练 LightGBM
-python run.py trainer bootstrap --face alz --algorithm RF_LSTM
+python run.py trainer bootstrap --face alz-40180-opc-prod --algorithm RF_LSTM
 ```
 
-> `bootstrap` 每次只训练一个算法；profile 启用了多个算法时，需要对每个算法各执行一次。
+> `bootstrap` CLI 每次只训练一个算法；页面里的“开始训练/重新训练”会把该面启用的算法作为一个批次提交，
+> 由用户选择串行或并行。自动增量训练也会把同一面所有到期的算法合成一个批次，按该面 `parallel_training` 执行。
+
+**串行/并行训练**：
+
+- “训练模型”对话框可选择**并行/串行**，默认串行；默认取该面 `[train] parallel_training`，也可在“算法参数 → 通用训练”按面覆盖；
+- 串行：同一工作面的算法逐个训练，训练器默认一次只执行一个面任务；
+- 并行：一个面 bootstrap 时，四个算法各起一个训练子进程，父任务只负责导入历史、汇总进度和失败原因；
+- 两个面同时并行训练时，两个面级任务并行，算法进程总数最多 `max_parallel_algorithms`（默认 8）；
+- 两个面首次部署时，建议先分别创建工作面、完成 OPC 配置，再重启一次 `serve` 让两个面都加载，然后分别导入历史并提交训练；
+- 全局并发由 `[train] max_parallel_jobs`、`max_parallel_algorithms` 控制，并按 CPU/内存自适应下调；
+  默认 8 是上限，内存或核数不足时会降到更低；需要强制 8 路时设 `parallel_adaptive=false`；
+- 每个 worker 独立进程、独立日志（`var/logs/jobs/<job>-<算法>.log`），取消任务只终止当前批次的 worker；
+- 8 路并行不是 8 倍速；总 CPU 工作量不变，收益主要是缩短等待和避免 PINN 等长任务独占训练器。
 
 **模型**：
 
@@ -464,7 +477,7 @@ python run.py trainer bootstrap --face alz --algorithm RF_LSTM
 
 ### 1.13 Mock 验收要点
 
-现场部署前用 `opcua_mock_server.bat --scenario replay` 回放真实历史逐刀表，验证：
+现场部署前双击 `opcua_mock_server.bat`（无参数，默认回放 40109 历史逐刀表），验证：
 
 ```text
 OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数据
@@ -498,29 +511,24 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 
 **操作顺序**
 
-1. 复制 `configs/faces.example/40109_mock.toml` 到 `configs/faces/`；
-2. `check.bat`；
-3. 按算法逐个 bootstrap；
-4. 先启动 `serve.bat`；
-5. 再启动 `opcua_mock_server.bat --face 40109_mock --scenario replay`；
-6. 检查 `/faces`、`/status`、`/cuts/latest`、WebSocket、`/surface`、审核、训练器；
-7. 测试结束执行 `reset.bat --face 40109_mock`。
+1. 双击 `opcua_mock_server.bat`（默认 `opc.tcp://127.0.0.1:4890`、172 台支架、每分钟一刀）；
+2. `serve.bat`；
+3. 页面里新建工作面，或进入已有的 40109 工作面，把 OPC 端点填成 `opc.tcp://127.0.0.1:4890` 并测试；
+4. 导入 40109 历史并训练，随后查看首页卡片和大屏；
+5. 测试结束关闭 mock 窗口（重新双击即可再次回放）。
 
 **关键现象**
 
-- 422 刀按 1 秒/行回放约 7 分钟；`time_step_seconds=300` 表示每个快照前进 5 分钟。
+- 422 刀固定按 1 秒/刀回放，约 7 分钟结束；只用于本地链路验证，不代表现场 60 秒节奏。
 - 40109 实测在回放早期触发第 423 刀；没有候选刀时先查模型、`start_cut`、检修窗口、
   `time_step_seconds`、有效支架比例，**不要调低 threshold**。
 - `serve` 在 mock 启动前会打印连接失败并自动重连，这是预期现象。
 - 只新增 1 刀时 `trainer once --mode finetune` 会提示等待 30 刀验证窗口，这是正常保护。
 - 多工作面同时在线用 `opc_mode = "all"`；只连当前面用 `serve.bat --opc-mode active`。
 
-完整操作清单见 [`docs/Mock运行.md`](docs/Mock运行.md)。
-
 ### 1.14 现场使用要点
 
-现场只连接真实 OPC UA，不启动 mock。操作步骤见
-[`docs/现场运行.md`](docs/现场运行.md)；现场与 mock 同时运行见
+现场只连接真实 OPC UA，不启动 mock。现场与 mock 的操作步骤见
 [`docs/现场与Mock运行.md`](docs/现场与Mock运行.md)。
 
 **profile**
@@ -539,15 +547,13 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 
 ```text
 check.bat
-bootstrap.bat --face <id> --algorithm <算法>   # 每个启用算法执行一次
 serve.bat
-trainer.bat
+# 页面：新建工作面 → 配置 OPC → 重启 serve → 导入历史并训练
 ```
 
-- `serve` 默认 `opc_mode="all"`，连接所有 profile；现场只允许一个连接时用
-  `serve.bat --opc-mode active`。
-- `trainer` 默认遍历所有工作面；只训练一个面时加 `--face <id>`。
-- `serve` 不启动 mock，也不会回退旧单面配置；没有 profile 直接报错。
+- `serve` 默认 `opc_mode="all"`，连接所有已加载工作面；现场只允许一个连接时，在“设置 → 通用参数 → app”改成 `active` 并重启。
+- 训练器由 `serve` 在提交训练任务时自动拉起，不需要单独启动。
+- 页面是唯一入口：`serve` 不启动 mock；没有工作面时显示空态引导，不会回退旧单面配置。
 
 **验证**
 
@@ -605,7 +611,9 @@ trainer.bat
 
 算法注册表与统一推理协议见 `yyzj/core/algorithms.py`（`ALGORITHMS` / `DEFAULT_MAIN` / `Predictor`），具体实现由各目录的 `plugin.py` 提供；新增算法的完整步骤见 [`docs/算法接入指南.md`](docs/算法接入指南.md)。
 
-算法是否启用由 `config.toml [algorithm]` 控制（四个开关，默认都 `true`）。禁用的算法不加载模型、不进入大屏勾选列表，`POST /predict` 与 `POST /train` 也会返回“算法未启用”；`GET /models?algorithm=` 仍可查看它的历史版本。改完重启 `serve` / `trainer` 生效。
+算法启用范围在**新建工作面时选择**（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB），保存在配置库 `faces.algorithms`，创建后不可修改；未指定时沿用全局 `[algorithm]` 配置。未启用的算法不加载模型、不进入大屏勾选列表，`POST /predict` 与 `POST /train` 也会返回“算法未启用”；`GET /models?algorithm=` 仍可查看它的历史版本。四算法全部 ready 后工作面才允许进入大屏。
+
+按工作面的算法参数（`train/lags`、LightGBM `lag_steps/valid_min/roll_windows`、PINN `members/epochs/patience/finetune_epochs/refit/device`、PB_HGB `half_life`、清洗阈值）在首页卡片右上角“更多操作 → 算法参数”中设置；保存后需重新训练对应算法，部分参数需重启 serve 生效。
 
 **RF_LSTM**
 
@@ -629,10 +637,11 @@ trainer.bat
 
 **PINN（物理信息神经网络）**
 
-- **数据与特征**：把 `cuts` 还原为 0.865 m × 1.75 m 的推进/工作面网格，取最近 8 个断面 × 5 个支架位置窗口 + 9 个工程特征，预测下一断面压力。
-- **模型**：3 个 Modified-MLP 集成，带扩散方程 PDE 残差约束；区间由 conformal/ACI 校准。
-- **版本**：`python run.py trainer bootstrap --face <id> --algorithm PINN` 会把 `PINN/artifacts/cache` 中的 3 个预训练成员和当前历史拟合的 scaler 导入为一个平台版本；当前不支持在平台内重训 PINN，重训请使用 `PINN/main.py --mode train`。
-- **与 RF_LSTM 的区别**：PINN 是网格输入，推理时边缘 2 列不参与窗口，平台用最近列补齐到该面 `n_supports` 个支架；版本包为 `member_*.pt / scaler.joblib / meta.json`。
+- **数据与特征**：把 `cuts` 还原为当前面 `step_m × support_spacing_m` 的推进/工作面网格，取最近 8 个断面 × 5 个支架位置窗口 + 9 个工程特征，预测下一断面压力。
+- **模型**：Modified-MLP 集成，带扩散方程 PDE 残差约束；区间由 conformal/ACI 校准。
+- **训练**：`python run.py trainer bootstrap --face <id> --algorithm PINN` 在当前面历史数据上训练；默认 CPU、1 成员、50 epochs、patience 20（早停）、batch 1024、PDE 128 配点隔步，可按面在“算法参数”中调大。`finetune` 从冠军权重微调 8 轮；训练通过后默认不重复补训（`refit="none"`，可改 `"light"`），训练进度按成员/epoch 写入任务日志。
+- **迁移**：`PINN/artifacts/cache` 的旧 40109 预训练包只允许 172 架 / 1.75 m / 0.865 m 的显式迁移，不作为新面默认路径。
+- **与 RF_LSTM 的区别**：PINN 是网格输入，推理时边缘 `half_w` 列不参与窗口，平台用最近列补齐到该面 `n_supports` 个支架；版本包为 `member_*.pt / scaler.joblib / meta.json`，成员数按 meta 动态检查。
 
 **PB_HGB（物理基线+HGB 修正模型）**
 
@@ -653,12 +662,11 @@ trainer.bat
 
 **OPC UA mock**
 
-- `opcua_mock_server.bat` / `python run.py sim` 启动 `yyzj/ingest/mock_opcua.py`；
-- `normal`：合成压力随机游走，用于演示连接和前端刷新；
-- `faulty`：注入异常值，用于演示数据检查；
-- `replay`：按 profile 的 `history_xlsx` 逐刀快照回放，用于验证真实历史压力下的完整链路；
-- mock 数据写入 `cuts.source = "mock"`，训练器把它视为合成数据；`trainer.core.purge_sim` 可清理 `sim`/`mock` 数据；
-- 不再写 `var/sim_remote.db`；节奏、场景、种子分别用 `--interval` / `--scenario` / `--seed` 控制。
+- `opcua_mock_server.bat` 是**独立的 OPC UA mock 程序**：双击即可，无参数；默认回放 `datas/40109总推进距离矿压数据.xlsx`（422 刀、172 台支架），监听 `opc.tcp://127.0.0.1:4890`；
+- 用法与现场 OPC 服务器一致：先启动 mock，再在首页“配置 OPC”里填 `opc.tcp://127.0.0.1:4890` 并测试连接；serve 不启动/停止 mock，设置页也没有“OPC 模拟”；
+- 固定 1 秒/刀，约 7 分钟回放完；回放结束后进程退出，重新双击 bat 即可再次回放；
+- 只支持 `--port` 和 `--host`；不再提供 `--interval`、`--count`、`--face`、`--server-name`；
+- mock 数据写入 `cuts.source = "mock"`，训练器把它视为合成数据；`trainer.core.purge_sim` 可清理 `sim`/`mock` 数据。
 
 **切刀识别参数**
 
@@ -715,7 +723,7 @@ trainer.bat
 config.toml                全局配置（见第 4 节）
 configs/
   faces/                   本地工作面 profile（现场配置，不建议入库）
-  faces.example/           示例 profile：alz / alz_mock / 40109_mock
+  faces.example/           示例 profile：alz-40180-opc-prod / alz-40180-opc-mock / alz-40109-opc-mock
 datas/                     历史宽表（40109 等示例数据）
 docs/                      术语、算法接入、现场 mock 验收
 models/activity/alz/       221 台切刀识别模型（历史交付）
@@ -732,9 +740,9 @@ LightGBM/                   算法：轻量级梯度提升树
   bundle.py                版本包读写：point/low/high.joblib + meta.json
 PINN/                       算法：物理信息神经网络
   main.py                  原单文件训练/预测/评估脚本
-  adapter.py               平台适配：cuts→网格、预训练导入、下一刀推理
+  adapter.py               平台适配：cuts→网格、按面训练/迁移导入、下一刀推理
   bundle.py                版本包读写：member_*.pt + scaler.joblib + meta.json
-  artifacts/cache/         3 个预训练成员与评估缓存
+  artifacts/cache/         旧 40109 预训练成员与评估缓存（仅迁移/回归）
 PB_HGB/                    算法：物理基线+HGB 修正模型
   features.py              物理基线（EWMA）+ 修正特征（训练与推理共用）
   models.py                残差 HGB + 分位回归 + 共形校准
@@ -762,7 +770,9 @@ yyzj/
     recognizer/*.py        压力/空间特征
     mock_opcua.py          OPC UA mock：normal / faulty / replay
   trainer/core.py          bootstrap、冠军/挑战者训练迭代、版本清理、清理合成数据
-  trainer/__main__.py      CLI：bootstrap / daemon / once，支持 --face / --all
+  trainer/__main__.py      CLI / daemon：任务调度、自动触发、并行批次
+  trainer/runner.py        算法并发槽位、worker 子进程与结果收集
+  trainer/worker.py        单算法训练子进程（内部使用）
   server/app.py            FastAPI 路由 + WebSocket + 静态托管 + face 参数
   server/faces.py          多工作面注册表与每面 Db/Service/source 运行时
   server/service.py        业务流水线：接入→数据检查→入库→评分→预测→推送
@@ -791,16 +801,18 @@ var/                       运行期数据（不入库）
 
 多工作面部署分两层：
 
-- **全局 `config.toml`**：`[app]`、`[paths]`、`[clean]`、`[alerts]`、`[review]`、`[algorithm]`、`[pb_hgb]`、`[train]`、`[server]`；
-- **工作面 `configs/faces/<id>.toml`**：顶层 `id/name/n_supports/step_m/history_xlsx/algorithms` + `[source]` + `[recognizer]`；
-- profile 必需；没有 `configs/faces/*.toml` 时服务直接报错。
+- **中心配置库 `config/yyzj.db`**：
+- `global_config`：`app/paths/clean/alerts/review/algorithm/pb_hgb/train/server` 各一段 JSON；
+- `faces`：工作面基本信息、OPC、识别参数、算法开关；
+- `jobs/processes/audit_log`：任务、子进程与高风险操作记录；
+- 页面是唯一编辑入口；首页右上角“设置 → 通用参数”保存后需重启 `serve`。
 
-#### 4.1.1 全局 config.toml
+#### 4.1.1 全局配置（设置 → 通用参数）
 
 | 项 | 默认 | 现场是否要改 | 作用 |
 | --- | --- | --- | --- |
-| `[app] default_face` | `""` | 多面时建议指定 | 前端/API 未显式传 `face` 时使用的工作面 id；空=按文件名排序取第一个 profile |
-| `[app] faces_dir` | `configs/faces` | 换目录时改 | 工作面 profile 目录；可用 `--faces-dir` 或 `YYZJ_FACES_DIR` 覆盖 |
+| `[app] default_face` | `""` | 多面时可选 | 启动时默认面；空=排序后的第一个工作面 |
+| ~~`[app] faces_dir`~~ | 已移除 | - | 工作面来自配置库 `faces` 表 |
 | `[app] opc_mode` | `all` | 单连接现场改 `active` | `all`=连接所有面；`active`=只连接当前面，切面时自动换连 |
 | `[paths] var_dir` | `var` | 换盘时改 | 全局运行目录（日志等） |
 | `[paths] workspaces_dir` | `var/faces` | 换盘时改 | 每个面的工作区根：`<workspaces_dir>/<face_id>/` |
@@ -825,19 +837,25 @@ var/                       运行期数据（不入库）
 | `[algorithm] LightGBM` / `PINN` / `PB_HGB` | `true` / `true` / `true` | 停用算法时改 `false` | 新算法启用开关；同样影响大屏勾选列表与训练/预测请求 |
 | `[pb_hgb] half_life` | `22.0` | 调整物理基线时改 | PB_HGB 的 EWMA 半衰期（刀）；改后需重训 PB_HGB |
 | `[pb_hgb] hgb_*` | `max_iter=200` 等 | 调参时改 | PB_HGB 的 HGB 超参与分位/共形参数；改后需重训 |
+| `[train] max_parallel_algorithms` | `8` | 现场机器较弱时调低 | 全局同时训练的算法进程上限；2 个面 × 4 个算法 = 8 |
+| `[train] max_parallel_jobs` | `4` | 按工作面数量调 | 同时执行的面级训练任务数 |
+| `[train] parallel_adaptive` | `true` | 需要强制满并发时改 `false` | 按 CPU 核数和可用内存下调实际算法并发 |
+| `[train] parallel_training` | `false` | 需要默认并行时改 `true` | `true`=算法并行；`false`=同一任务内算法逐个串行训练，训练器一次只执行一个面任务（默认） |
 | `[server] host` | `127.0.0.1` | 内网共享时改 `0.0.0.0` | 监听地址；非本机时会打印安全提示（无需登录，仅限内网） |
-| `[server] port` | `8000` | 端口冲突时改 | 大屏与 API 端口 |
+| `[server] port` | `8000` | 端口冲突时改 | 大屏与 API 端口；启动前先探测端口，被占用时直接退出并提示查找占用进程，不再先初始化工作面和训练器 |
 
-#### 4.1.2 工作面 profile（configs/faces/<id>.toml）
+#### 4.1.2 工作面配置（新建/OPC/历史向导，存 `faces` 表）
 
 | 项 | 示例/默认 | 说明 |
 | --- | --- | --- |
-| `id` | `alz` | 工作面唯一标识；只允许字母、数字、下划线、短横线 |
-| `name` | `ALZ 工作面` | 前端选择器显示名称，可用中文 |
+| `id` | `alz-40180-opc-prod` | 工作面唯一标识；只允许字母、数字、下划线、短横线 |
+| `name` | `ALZ 40180 工作面（现场 OPC UA）` | 前端选择器显示名称，可用中文 |
 | `n_supports` | `221` | 支架数；必须与历史表列数、OPC 点位数、切刀模型训练支架数一致 |
 | `step_m` | `1.0` | 每刀推进距离（米） |
+| `support_spacing_m` | `1.75` | 相邻支架间距（米/架）；宽表需录入，长表可推断 |
+| `face_length_m` | `386.75` | 工作面长度；为空时按 `n_supports × support_spacing_m` 推导 |
 | `history_xlsx` | `datas/...xlsx` | 历史标准逐刀表；bootstrap 和 replay 使用 |
-| `algorithms` | `["RF_LSTM","LightGBM","PB_HGB"]` | 该面启用的预测算法；PINN 需匹配预训练包 |
+| `algorithms` | `["RF_LSTM","LightGBM","PINN","PB_HGB"]` | 该面启用的预测算法；默认四算法全选 |
 | `[source] type` | `opcua` | 只允许 `opcua`（现场或 mock） |
 | `[source] url` | `opc.tcp://...` | 现场 OPC UA 地址；mock 时指向本机端口 |
 | `[source] namespace_index` | `2` | 现场命名空间索引 |
@@ -856,24 +874,25 @@ var/                       运行期数据（不入库）
 | `[recognizer] decision_minutes` | `5` | 判断周期（分钟），必须能整除 60，并与模型训练周期一致 |
 | `[recognizer] start_cut` | `1` | 第一条输出候选刀的相对刀号 |
 | `[recognizer] base_distance_m` | `0.0` | 第一条输出刀之前的累计推进距离（米） |
-| `[recognizer] maintenance_start_hour/end_hour` | `8 / 16` | 检修时段（小时，左闭右开）；该时段不新增候选刀 |
+| `[recognizer] maintenance_start_hour/end_hour` | `8 / 16` | 检修时段（小时，左闭右开）；该时段暂停 OPC 采集与重连，到点自动恢复；`0/0` 关闭，支持跨零点 |
 | `[recognizer] pressure_min/max` | `0 / 85` | 预处理压力有效范围，必须与模型训练时一致 |
 | `[recognizer] fill_value` | `30.0` | 缺失压力补齐值，必须与模型训练时一致 |
 | `[recognizer] threshold` | 空 | 留空使用模型内置阈值；写入会覆盖 |
 | `[recognizer] min_gap_bins` | 空 | 留空使用模型内置值；候选刀最小间隔（判断周期数） |
 | `[recognizer] valid_ratio_min` | 空 | 留空使用模型内置值；有效支架比例下限 |
 
-> `config.toml` 不再包含 `[face]` / `[source]`；工作面参数只放在
-> `configs/faces/<id>.toml`。没有 profile 时服务会直接报错，不会回退旧单面模式。
+> 工作面参数只存在 `faces` 表。页面新建时只填写名称、支架数、每刀推进、启用算法和检修窗口；
+> OPC 参数在卡片“OPC连接”步骤填写；历史 xlsx 在“导入历史数据”步骤上传。
+> 这些参数保存后均不可修改，需要变更只能删除工作面后重建。
+> 新面保存后需重启 `serve` 才加载；删除面会立即停采集并从 API 隐藏。
 
-### 4.2 yyzj/config.py 中的默认值（需要时把整段写回 config.toml）
+### 4.2 yyzj/config.py 中的默认值（需要时在全局配置中修改）
 
-改代码默认值会影响所有部署与测试；临时调整请把**同名分组**写回 `config.toml`，例如想改训练触发阈值：
+改代码默认值会影响所有部署与测试；临时调整请在“设置 → 通用参数”对应 section 中修改，
+保存后重启 `serve`。例如训练触发阈值在 `train` section 中把 `train_every_n_cuts` 改为 15。
 
-```toml
-[train]
-train_every_n_cuts = 15
-```
+> 下表用于对照代码默认值；其中 `faces_dir`、profile/TOML 相关描述是历史实现，当前工作面
+> 来源与可编辑范围以 4.1、`web/README.md` 为准。
 
 | 分组（`yyzj/config.py`） | 关键项 | 作用 / 相关位置 |
 | --- | --- | --- |
@@ -885,12 +904,12 @@ train_every_n_cuts = 15
 | `AlgorithmCfg` | `RF_LSTM=true`、`LightGBM=true`、`PINN=true`、`PB_HGB=true` | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表 |
 | `PbHgbCfg` | `half_life=22.0`、`hgb_max_iter=200`、`hgb_learning_rate=0.08`、`hgb_max_leaf_nodes=31`、`hgb_min_samples_leaf=40`、`hgb_l2=1.0`、`low_quantile=0.1`、`high_quantile=0.9`、`conformal_q=None` | PB_HGB 训练超参（`PB_HGB/models.py`）；已写入 `config.toml [pb_hgb]`，改后需重训 PB_HGB |
 | `ReviewCfg` | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50` | 数据检查阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警；已写入 `config.toml [review]` |
-| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5` | 训练超参与上线策略（`trainer/core.py`）、RF_LSTM 模型结构（`RF_LSTM/models.py`）；`lags` 会随模型包保存，改它需要重训 |
+| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、上线策略与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `RF_LSTM/models.py`，`lags` 会随模型包保存，改它需要重训 |
 | `ServerCfg` | `allowed_origins=[]` | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加 |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
 
-以下值默认取 `config.toml` / 代码默认值；一旦在大屏修改，就以当前工作面
+以下值默认取全局配置 / 代码默认值；一旦在大屏修改，就以当前工作面
 `var/faces/<id>/yyzj.db` 的 `settings` 表为准：
 
 | 设置键                    | 初始来源                | 大屏位置                        |
@@ -913,7 +932,7 @@ train_every_n_cuts = 15
 
 | 区域 | 内容                                                                                                                                           | 数据来源             |
 | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
-| 顶栏 | 系统标题、工作面选择器、数据源（OPC UA / mock）、在线版本、近 30 刀实测 MAE（含基线）、训练陈旧度（距上次训练 / 落后刀数）、实时连接开关、历史数据、待处理 N（积压时高亮）；不显示工作面编号 | 服务端               |
+| 顶栏 | 系统标题、工作面选择器、数据源（OPC UA / mock）、在线版本、近 30 刀实测 MAE（含基线）、训练陈旧度（距上次训练 / 落后刀数）、历史数据、待处理 N（积压时高亮）；不显示工作面编号 | 服务端               |
 | 左上 | 液压支架立柱压力实测：各支架实测（实线）+ 预警/危险阈值线，支架数按实际数据长度确定                                                                                  | WebSocket 推送       |
 | 右上 | 液压支架立柱压力预测：下一刀各支架预测（实线）+ 预警/危险阈值线                                                                           | WebSocket 推送       |
 | 左下 | 工作面压力分布实测：默认最近 100 刀 × 实际支架数（`SURFACE_WINDOW_CUTS`），x=工作面距离、y=工作面长度、z=顶板压力，按参考图绘制 3D 颜色映射曲面（jet 色板、固定 0–60 MPa 色标、浅色坐标网格） | `/api/v1/surface`    |
@@ -923,7 +942,7 @@ train_every_n_cuts = 15
 
 - 顶栏在线版本旁显示训练陈旧度：`X 前 · 落后 N 刀`；超过 48 小时或 60 刀显示黄色，超过 7 天或 150 刀显示红色。多个算法时顶栏显示各自的算法名与版本，陈旧度取最陈旧的一条，悬停看各自明细。
 - 液压面板（预测模式）可勾选 `RF_LSTM` / `LightGBM` / `PINN` / `PB_HGB`，支持只选 1 个或同时叠加多条预测曲线（紫 / 黄 / 青 / 绿）；选择写入 `settings.algorithms`，刷新页面保持，且与右侧支架立柱压力数据表、历史抽屉共享。
-- 同时画出 ≥2 条预测曲线时，按训练留出集 MAE（`/status.algorithms[x].metrics.holdout_mae`）自动判定“最优”算法：最优曲线加粗、置顶、不透明，图例标记为 `★ 算法（最优）`，图例悬浮显示各算法 MAE 与判定依据；统计块标注算法短名。只有 1 条曲线或缺指标时不显示“最优”。
+- 同时画出 ≥2 条预测曲线时，按训练留出集 MAE（`/status.algorithms[x].metrics.holdout_mae`）自动判定“最优”算法：最优曲线加粗、置顶、不透明，图例标记为 `★ 算法（最优）`；图例悬浮只显示算法完整名称与版本。预测面板不再展示 MAE 文本行，MAE 指标在“设置”抽屉的模型信息中查看。只有 1 条曲线或缺指标时不显示“最优”。
 - 左侧 2×2 面板与右侧支架立柱压力数据表宽度比例为 **4:1**；压力表逐支架显示“实测 / 预测 / 差值”，并可在实测、预测、全部三种视图之间切换。
 - 顶栏“历史数据”打开历史抽屉：可按刀或按推进距离查看当前刀各支架的实测/预测/偏差，下方同步显示当前刀的实测与预测曲线，并用「上一刀 / 下一刀」逐刀浏览；表格每行「查看」按钮会弹出独立对话框显示该支架的跨刀实测曲线，可导出曲线数据，不占用当前刀曲线区域；支持支架号筛选、异常过滤、排序和 CSV 导出。刀列表覆盖到服务端当前最新一刀。
 - 审核列表支持表头全选、多选；可对选中行“批量确认/批量作废”，也可对全部待处理执行“全部确认/全部作废”。单条审核仍支持忽略支架、确认/作废。
@@ -934,6 +953,12 @@ train_every_n_cuts = 15
 - 审核“通过”前弹出警告框（确认/取消），确认后才把审核后的数据导入训练集；60 s 无操作自动收起抽屉。
 - 模型管理由顶栏「设置」打开，支持版本列表与指标、上线/回滚、手动增量/全量训练、自动上线开关、告警阈值。
 - 无需登录：审核、改设置、上线模型、触发训练均可直接操作；服务只应部署在内网。
+- 顶栏工作面：只有一个 profile 时直接显示名称；两个及以上时显示切换器。
+- 顶栏「OPC 已连接/未连接」胶囊：悬停或点击查看 `opc.tcp://IP:端口`、数据源（现场/mock）、液压支架台数、每台测点与总点位数、采集周期、最近采集时间、检修状态、本地时间 / OPC 时间 / 偏差和最近错误；状态每 5 秒刷新一次。偏差 ≥60 秒或疑似时区不一致时高亮提示，但不会写入 profile/config.toml。
+- 大屏门禁：直接访问 `/faces/<id>` 时先加载工作面列表判断是否可进入；未加载、待重启、模型缺失或训练未完成时只显示原因/进度，不建立 WebSocket、不切换服务端 OPC 连接。失败时提供“立即重试”并每 5 秒自动重试，训练完成后自动进入。
+- 工作面无编辑入口：新建、OPC、历史数据和训练参数保存后均不可修改，需要变更只能删除后重建；大屏不再提供“工作面配置”抽屉。
+- 前端静态资源由 serve 直接托管：`/assets/*` 带 hash 长缓存、`index.html` 每次校验、文本资源 gzip；重新构建后普通刷新即可生效，不需要强制刷新。
+- `serve.bat` 使用 `scripts/launch.py` 守护：`serve` 收到重启请求后优雅退出（退出码 75），启动器等待 2 秒自动拉起，最多连续 5 次；直接 `python run.py serve` 不会自动重启，`POST /system/restart` 会返回 409。
 - 工作面压力分布（实测）是**由支架压力估算的压力场**，不是独立的 3D 实测数据；使用最近 100 刀的实际支架数矩阵，无效读数按两侧最近有效值线性插值，避免曲面出现 0 值深坑。预测面板按所选算法绘制从当前刀之后连续 N 刀的递推曲面（N 可选 10/20/30，算法可选 RF_LSTM / LightGBM / PINN / PB_HGB），从当前推进位置接续实测，不覆盖已推进距离。
 - 前端开发与组件说明见 [`web/README.md`](web/README.md)。
 
@@ -945,9 +970,27 @@ train_every_n_cuts = 15
 | --- | --- |
 | `GET /faces`                                     | 工作面列表：`id/name/n_supports/algorithms/default`                                                                                                        |
 | `POST /faces/activate?face=<id>`                 | 切换当前工作面；`active` 模式下停止旧 OPC 连接、启动新连接；`all` 模式只更新默认面 |
+| `POST /faces/{id}/opc/reconnect`                 | 手动让该面 OPC 立即重连；保留自动重连，不需要重启 serve |
 | `POST /faces/reload`                             | 首版占位；新增/删除 profile 后需重启 `serve`                                                                                                              |
-| `GET /healthz`                                   | 存活检查；带 `model_loaded` 与 `faces`                                                                                                                    |
+| `GET /healthz`                                   | 存活检查；带 `model_loaded`、`faces` 与 `boot_id`（进程启动标识，重启后变化）                                                                             |
 | `GET /status?face=<id>`                          | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、`algorithms`（每个算法的版本/陈旧度）、近 30 刀实测 MAE（含基线）、待处理数、`pending_backlog` / `pending_threshold`、数据源 |
+| `GET /opc/status?face=<id>`                      | OPC UA 连接概况：`connected/task_running`、`url/host/port`、`source_type/tag`、`device_type/device_count`、`points/point_count/tag_count`、`refresh_seconds`、`last_read_at`、`last_error/last_error_at`、`paused_at`、`maintenance`（窗口/暂停/手动恢复）、`clock`（本地/OPC/偏差/来源/警告） |
+| `POST /opc/maintenance?face=<id>&action=resume\|auto` | 检修期间手动恢复采集 / 恢复自动暂停；任务未运行或未启用检修窗口时返回 409 |
+| `GET /faces`                                     | 工作面列表：配置库 + 运行态合并（`loaded/running/connected/model_ready/restart_required`） |
+| `GET /faces/{id}`                                | 工作面详情 + `revision` + 运行时摘要（DB 最大刀号、state） |
+| `POST /faces/validate`                           | 只校验，返回 `errors/warnings/impact`（hot/restart_required/blocked） |
+| `POST /faces`                                    | 新建工作面；保存后需重启 `serve` |
+| `PUT /faces/{id}`                                | 修改工作面；按字段矩阵热应用或返回 `restart_required`；`revision` 冲突返回 409 |
+| `DELETE /faces/{id}?confirm=&delete_data=`       | 删除工作面；可同时删除 `var/faces/<id>/` |
+| `POST /faces/{id}/history?filename=`             | 原始字节上传 xlsx，解析到 `datas/uploads/<id>/` |
+| `POST /faces/{id}/bootstrap`                     | 提交 bootstrap 任务（算法列表、force） |
+| `POST /faces/{id}/reset`                         | 清空该面运行数据，保留配置 |
+| `GET /jobs` / `GET /jobs/{id}`                   | 任务列表/详情（进度、消息、日志尾部） |
+| `POST /jobs/{id}/cancel`                         | 请求取消任务 |
+| `GET /trainer` / `POST /trainer/start\|stop`     | 训练器状态与启停 |
+| `GET /system/config` / `PUT /system/config/{section}` | 全局配置读写；修改后需重启 serve |
+| `POST /system/reset`                             | 清空所有工作面运行数据，保留配置库 |
+| `POST /system/restart`                           | `{confirm:true, reason?}`；仅在 `serve.bat`/守护下优雅重启，否则 409 |
 | `POST /predict?face=<id>&algorithm=RF_LSTM\|LightGBM\|PINN\|PB_HGB` | `{supports?, history?:[{values:[n_supports]}...]}`；不传 history 用库中最新数据，固定预测下一刀。`history` 支持 `RF_LSTM` / `PB_HGB`；LightGBM/PINN/PB_HGB 额外返回 80% 区间 |
 | `GET /predict/latest?face=<id>`                  | 新刀到达时预先算好的下一刀预测；`series` 为每个算法的 `n_supports` 值，`missing` 记录未产出曲线的算法及原因，顶层 `values` 取主算法 |
 | `GET /cuts?from_cut=&to_cut=&limit=`             | 历史刀（含审核状态）                                                                                                                                      |
@@ -963,7 +1006,7 @@ train_every_n_cuts = 15
 | `POST /review/batch-reject`                      | `{cut_nos:[...]}` 或 `{all_pending:true, reason?}`；不传 reason 时记为“批量作废”                                                                          |
 | `GET /settings`，`PUT /settings`                 | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`、`algorithms`（至少 1 个已注册算法）                                        |
 | `GET /models?algorithm=`，`POST /models/{version}/activate` | 按算法的版本列表；上线/回滚（只归档同一算法的旧 active）                                                                                        |
-| `GET /train/requests`，`POST /train`             | `{mode: finetune\|full, algorithm?: RF_LSTM\|LightGBM\|PINN\|PB_HGB}` 手动训练；PINN 当前使用预训练版本，重训会返回错误提示 |
+| `GET /train/requests`，`POST /train`             | `{mode: finetune\|full, algorithm?: RF_LSTM\|LightGBM\|PINN\|PB_HGB}` 手动训练；PINN 与其他算法一样按当前面数据训练 |
 
 ### 5.3 WebSocket `/ws/realtime?face=<id>`
 
@@ -991,7 +1034,8 @@ train_every_n_cuts = 15
 
 | 路径 | 内容 | 说明 |
 | --- | --- | --- |
-| `var/faces/<id>/yyzj.db` | 每面本地库 | `cuts`（每刀 `n_supports` 个读数 + 状态 + 数据检查结果）、`model_versions`（含 `algorithm`）、`predictions`（主键含 `algorithm`）、`settings`、`train_requests`（含 `algorithm`）、`events` |
+| `var/faces/<id>/yyzj.db` | 每面本地库 | `cuts`（每刀 `n_supports` 个读数 + 状态 + 数据检查结果）、`model_versions`（含 `algorithm`）、`predictions`（主键含 `algorithm`）、`settings`、`train_requests`（含 `algorithm`）、`events`、`opc_gaps`（采集中断记录）、`exports`（导出登记） |
+| `var/faces/<id>/exports/` | 导出文件 | 命令行 `run.py export` 的落盘位置；界面「导出数据」直接下载，不落盘。见 `docs/导出与重新训练.md` |
 | `var/faces/<id>/models/vNNNN/` | 每面版本包 | `rf.joblib` / `lstm.keras` / `hgb.joblib` 等，按算法不同 |
 | `var/faces/<id>/recognizer_state.json` | 切刀识别状态 | OPC UA 面的候选刀、判断记录、预热窗口；不同面不能共用 |
 | `var/logs/` | 全局日志 | `serve.log` / `trainer.log`；每行带 `face=<id>` |
@@ -1015,7 +1059,7 @@ train_every_n_cuts = 15
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
 - OPC UA mock 回放：40109 172 台历史表 422 刀全部回放，触发候选刀 423，入库、WebSocket、三算法预测、审核和训练数据链路均正常。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
-- 当前测试：`pytest` **41 passed**；`npm run build` 通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通、HTTP/WS、历史数据接口与 purge-sim，以及旧库迁移中断恢复、`created_at` 两种格式。
+- 当前测试：`pytest` **81 passed, 1 skipped**；前端 `npm run check`（typecheck + Vitest 14 例 + build）通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
 - 阶段 1–4 已完成；OPC UA 接入与多工作面已完成；现场 OPC UA 地址、点位、模型精度和 Windows 服务化部署仍待现场确认。
 
 > 早期门限为验证 10–20 刀、单轮通过即上线，实测几分钟内连续更替多个版本；因此改为 30 刀触发、30 刀验证、连续两轮通过、至少优于基线 3%。阈值与状态机见 2.6 节。

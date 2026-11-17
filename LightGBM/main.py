@@ -14,6 +14,7 @@ h=1 超前一步预测完整代码
 import numpy as np
 import pandas as pd
 import lightgbm as lgb
+import os
 import warnings
 from pathlib import Path
 warnings.filterwarnings("ignore")
@@ -21,12 +22,25 @@ warnings.filterwarnings("ignore")
 # ==================== 参数 ====================
 # 统一读取仓库 datas/ 下的 40109 长表（不复制到算法目录）
 DATA_PATH = str(Path(__file__).resolve().parent.parent / "datas" / "40109总推进距离矿压数据集.xlsx")
-LAG_STEPS = 30
-ROLL_WINDOWS = [5, 10, 20, 50]
-VALID_MIN = 10.0
+DEFAULT_LAG_STEPS = 30
+DEFAULT_ROLL_WINDOWS = [5, 10, 20, 50]
+DEFAULT_VALID_MIN = 10.0
+# 兼容独立脚本的旧名字；平台侧通过 adapter 传入按面配置
+LAG_STEPS = DEFAULT_LAG_STEPS
+ROLL_WINDOWS = DEFAULT_ROLL_WINDOWS
+VALID_MIN = DEFAULT_VALID_MIN
 SEED = 42
 ALPHA = 0.2
 Q_LOW, Q_HIGH = 0.1, 0.9
+
+
+def _train_threads() -> int:
+    """并行训练时由平台 runner 注入；独立脚本默认交给 LightGBM 自己决定。"""
+    try:
+        value = int(os.environ.get("YYZJ_TRAIN_THREADS", "0"))
+    except ValueError:
+        return -1
+    return value if value > 0 else -1
 
 COLUMN_MAP = {
     "工作面距离/m": "advance_distance",
@@ -53,7 +67,7 @@ def load_data(path):
 
 
 # ==================== 时序特征（h=1） ====================
-def build_temporal_features(df, pressure_col):
+def build_temporal_features(df, pressure_col, lag_steps=LAG_STEPS, roll_windows=ROLL_WINDOWS):
     """
     h=1：
       - 特征含 lag_0（当前压力 p_t），因为预测 p_{t+1} 时 p_t 已观测
@@ -75,7 +89,7 @@ def build_temporal_features(df, pressure_col):
         feats.append(p.copy()); names.append("lag_0")
 
         # 滞后
-        for i in range(1, LAG_STEPS + 1):
+        for i in range(1, int(lag_steps) + 1):
             lag = np.full(n, np.nan); lag[i:] = p[:-i]
             feats.append(lag); names.append(f"lag_{i}")
 
@@ -88,7 +102,7 @@ def build_temporal_features(df, pressure_col):
 
         # 滚动统计
         s = pd.Series(p).shift(1)
-        for w in ROLL_WINDOWS:
+        for w in roll_windows:
             feats.extend([
                 s.rolling(w, min_periods=1).mean().values,
                 s.rolling(w, min_periods=1).std().values,
@@ -197,6 +211,7 @@ def train_point(Xtr, ytr, Xca, yca):
         n_estimators=2000,
         random_state=SEED,
         verbosity=-1,
+        n_jobs=_train_threads(),
     )
     m.fit(
         Xtr, ytr,
@@ -220,6 +235,7 @@ def train_quantile(Xtr, ytr, Xca, yca, tau):
         n_estimators=2000,
         random_state=SEED,
         verbosity=-1,
+        n_jobs=_train_threads(),
     )
     m.fit(
         Xtr, ytr,

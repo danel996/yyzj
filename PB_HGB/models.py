@@ -13,6 +13,7 @@ import numpy as np
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from yyzj.config import Config
+from yyzj.core.cancel import Cancelled
 from PB_HGB import features as fe
 
 VAL_RATIO = 0.15
@@ -132,12 +133,14 @@ def _conformal_q(bundle: HgbBundle, X: np.ndarray, base: np.ndarray, y: np.ndarr
 
 
 def train_bundle(V: np.ndarray, dt: np.ndarray, cfg: Config, base: HgbBundle | None = None,
-                 seed: int = 42, log=print, inv=None) -> HgbBundle:
+                 seed: int = 42, log=print, inv=None, cancel=None) -> HgbBundle:
     """训练 PB_HGB。
 
     训练段前 85% 拟合 HGB，后 15% 校准 80% 区间；HGB 不支持增量学习，
     因此 finetune 与 full 都从头训练（base 只用于延续物理基线参数，不继承权重）。
     """
+    if cancel is not None and cancel():
+        raise Cancelled("PB_HGB 训练已取消")
     V = np.asarray(V, dtype=float)
     dt = np.asarray(dt, dtype=float)
     T, S = V.shape
@@ -156,7 +159,11 @@ def train_bundle(V: np.ndarray, dt: np.ndarray, cfg: Config, base: HgbBundle | N
     log(f"PB_HGB 训练样本 {len(rtr)}，校准样本 {len(yva)}，物理基线半衰期 {half_life:g} 刀")
 
     reg = _fit(Xtr, rtr, cfg, seed=seed)
+    if cancel is not None and cancel():
+        raise Cancelled("PB_HGB 训练已取消")
     low = _fit(Xtr, rtr, cfg, quantile=float(cfg.pb_hgb.low_quantile), seed=seed)
+    if cancel is not None and cancel():
+        raise Cancelled("PB_HGB 训练已取消")
     high = _fit(Xtr, rtr, cfg, quantile=float(cfg.pb_hgb.high_quantile), seed=seed)
     bundle = HgbBundle(reg=reg, low=low, high=high, q=0.0, lags=L, means=means,
                        half_life=half_life, low_q=float(cfg.pb_hgb.low_quantile),
@@ -171,8 +178,10 @@ def train_bundle(V: np.ndarray, dt: np.ndarray, cfg: Config, base: HgbBundle | N
 
 
 def refit(bundle: HgbBundle, V: np.ndarray, dt: np.ndarray, cfg: Config, seed: int = 42,
-          inv=None, log=print) -> HgbBundle:
+          inv=None, log=print, cancel=None) -> HgbBundle:
     """在全部数据上重训 HGB；共形常数沿用训练阶段的校准结果。"""
+    if cancel is not None and cancel():
+        raise Cancelled("PB_HGB 训练已取消")
     V = np.asarray(V, dtype=float)
     dt = np.asarray(dt, dtype=float)
     T, S = V.shape

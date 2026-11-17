@@ -109,7 +109,7 @@ var/logs/                    # serve.log / trainer.log，行内带 face=<id>
 
 ```toml
 [app]
-default_face = "alz"             # 可选；不写则取扫描到的第一个面
+default_face = "alz-40180-opc-prod"             # 可选；不写则取扫描到的第一个面
 faces_dir = "configs/faces"      # 工作面 profile 目录，可用 --faces-dir / YYZJ_FACES_DIR 覆盖
 
 [paths]
@@ -126,7 +126,7 @@ PB_HGB = true
 # [server] / [train] / [review] / [clean] / [alerts] / [pb_hgb] 保持全局
 ```
 
-### 5.2 工作面 profile：`configs/faces/alz.toml`
+### 5.2 工作面 profile：`configs/faces/alz-40180-opc-prod.toml`
 
 ```toml
 # =============================================================================
@@ -136,8 +136,8 @@ PB_HGB = true
 # =============================================================================
 
 # 工作面唯一标识：只用于 URL/WS/目录名，不是支架数。
-# 只能是 ASCII 字母、数字、下划线、短横线，建议 1~32 字符，例如 alz、face_b。
-id = "alz"
+# 只能是 ASCII 字母、数字、下划线、短横线，建议 1~32 字符，例如 alz-40180-opc-prod、face_b。
+id = "alz-40180-opc-prod"
 
 # 界面显示名称，可用中文；只用于展示，不参与接口路径。
 name = "ALZ 工作面"
@@ -212,7 +212,7 @@ tag = "opcua"
 model = "models/activity/alz/pressure_activity_model.joblib"
 
 # 识别进度/跨批次状态文件；运行中不能删除，不同工作面不要共用。
-state = "var/faces/alz/recognizer_state.json"
+state = "var/faces/alz-40180-opc-prod/recognizer_state.json"
 
 # 判断周期（分钟）；必须与模型训练周期一致，默认 5。
 decision_minutes = 5
@@ -254,7 +254,7 @@ profile 只使用 TOML。新增工作面等价于新增 `configs/faces/<id>.toml
 - 每个工作面的 `var_dir` 自动设为 `workspaces_dir/<face_id>`，不需要手工配置；
 - `db_path`、`models_dir`、日志目录都由该工作面工作区派生；
 - profile 的 `history_xlsx`、`source.path`（xlsx 源）相对 `config.toml` 所在目录解析；
-- 工作面 id 作为 URL/WS 参数，必须是稳定、短、不含路径分隔符的 ASCII 标识（如 `alz`、`face_b`）；**id 与支架数无关**，不能把 `221` 当作 id 使用；
+- 工作面 id 作为 URL/WS 参数，必须是稳定、短、不含路径分隔符的 ASCII 标识（如 `alz-40180-opc-prod`、`face_b`）；**id 与支架数无关**，不能把 `221` 当作 id 使用；
 - 支架数放在 `n_supports`，可以是任意正整数；同一 id 的支架数改变意味着数据/模型不兼容，应换新 id 或重建工作区；
 - 显示名称放在 `name`，可用中文；API/WS 只使用 id；
 - profile 文件按文件名排序加载，`id` 必须全局唯一；`default_face` 必须命中某个 profile；
@@ -517,16 +517,16 @@ models/activity/alz/pressure_activity_model.joblib
 ## 7. 数据流
 
 ```text
-前端选择工作面 face=alz
+前端选择工作面 face=alz-40180-opc-prod
         │
-        ├─ HTTP /api/v1/status?face=alz ──► FaceRegistry.get("alz").svc
+        ├─ HTTP /api/v1/status?face=alz-40180-opc-prod ──► FaceRegistry.get("alz-40180-opc-prod").svc
         │
-        └─ WS /ws/realtime?face=alz ─────► Hub 订阅 alz
+        └─ WS /ws/realtime?face=alz-40180-opc-prod ─────► Hub 订阅 alz-40180-opc-prod
                                                    ▲
 每个工作面后台任务：                                │
-  poll_events(alz) → 热加载/预测 → Hub.publish("alz", ...)
+  poll_events(alz-40180-opc-prod) → 热加载/预测 → Hub.publish("alz-40180-opc-prod", ...)
                                                    ▲
-  OPC 采集(alz) → CutService.ingest → Service.ingest_cut ─┘
+  OPC 采集(alz-40180-opc-prod) → CutService.ingest → Service.ingest_cut ─┘
         │
         └─ 可选：导出标准逐刀 xlsx，供审计/回放
 

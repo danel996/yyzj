@@ -28,5 +28,5 @@ def bootstrapped(cfg):
     from yyzj.storage.db import Db
     from yyzj.trainer.core import bootstrap
     db = Db(cfg.db_path)
-    bootstrap(cfg, db, log=lambda *_: None)
+    bootstrap(cfg, db, log=lambda *_: None, trust_history=True)
     return db

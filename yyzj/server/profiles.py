@@ -591,7 +591,7 @@ def model_features(path: Path) -> list[str]:
 
 
 def parse_xlsx(cfg: Config, raw: bytes, filename: str, target: str = "new",
-               db_max_cut: int = 0) -> dict:
+               db_max_cut: int = 0, numbering: dict | None = None) -> dict:
     safe = Path(filename or "upload.xlsx").name
     if not safe.lower().endswith(".xlsx"):
         raise ProfileError([{"field": "filename", "message": "只支持 .xlsx 文件"}], status=400)
@@ -634,7 +634,17 @@ def parse_xlsx(cfg: Config, raw: bytes, filename: str, target: str = "new",
         last_cut = int(table.cut_no[-1])
         last_dist = round(float(table.distance_m[-1]), 3) if np.isfinite(table.distance_m[-1]) else 0.0
         start_cut = max(int(db_max_cut), last_cut) + 1
+        # 已有操作员锚点时，不要用历史末刀把下一刀号拉回去（锚点优先）。
+        next_from_anchor = (numbering or {}).get("next_cut_no")
+        if next_from_anchor is not None:
+            start_cut = max(start_cut, int(next_from_anchor))
+        anchor_warning = None
+        if (numbering or {}).get("numbering_confirmed") and int(db_max_cut) > last_cut:
+            anchor_warning = (f"该面已正式运行到第 {db_max_cut} 刀，"
+                              f"本次历史末刀 {last_cut} 不会回退现有编号")
         warnings = [f"{i['message']}" for i in info.issues if i.get("level") == "warning"]
+        if anchor_warning:
+            warnings.append(anchor_warning)
         return {
             "file": rel,
             "relative_path": rel,

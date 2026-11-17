@@ -7,6 +7,15 @@
     :before-close="beforeClose"
   >
     <el-form label-width="120px" size="small">
+      <el-form-item label="数据源">
+        <el-radio-group v-model="form.mock">
+          <el-radio :value="false">现场 OPC</el-radio>
+          <el-radio :value="true">本地 mock 演示</el-radio>
+        </el-radio-group>
+        <div class="source-hint">
+          {{ form.mock ? 'mock：127.0.0.1:4890，1 s/刀，模拟时间步进 300 s，检修关闭' : '现场：稍后在卡片上配置 OPC 地址与点位' }}
+        </div>
+      </el-form-item>
       <el-form-item label="工作面名称">
         <el-input v-model="form.name" placeholder="例如 40180 工作面" />
       </el-form-item>
@@ -81,6 +90,7 @@ const visible = ref(false);
 const creating = ref(false);
 const errors = ref<string[]>([]);
 const form = reactive({
+  mock: false,
   name: '',
   n_supports: 172,
   step_m: 0.865,
@@ -91,7 +101,19 @@ const form = reactive({
   maintenance_end_hour: DEFAULT_MAINTENANCE_END
 });
 
+watch(
+  () => form.mock,
+  (mock) => {
+    if (!mock) return;
+    form.n_supports = 172;
+    form.step_m = 0.865;
+    form.support_spacing_m = 1.75;
+    form.maintenance_enabled = false;
+  }
+);
+
 function reset() {
+  form.mock = false;
   form.name = '';
   form.n_supports = 172;
   form.step_m = 0.865;
@@ -122,8 +144,9 @@ function buildPayload(): FacePayload {
     n_supports: Number(form.n_supports),
     step_m: Number(form.step_m),
     support_spacing_m: Number(form.support_spacing_m),
-    tag: 'opcua',
-    refresh_seconds: 60,
+    tag: form.mock ? 'mock' : 'opcua',
+    refresh_seconds: form.mock ? 1 : 60,
+    time_step_seconds: form.mock ? 300 : 0,
     algorithms: [...form.algorithms],
     maintenance_start_hour: form.maintenance_enabled ? Number(form.maintenance_start_hour) : 0,
     maintenance_end_hour: form.maintenance_enabled ? Number(form.maintenance_end_hour) : 0
@@ -165,6 +188,13 @@ defineExpose({ open });
 </script>
 
 <style scoped>
+.source-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8a94a6;
+}
+
 .algo-group {
   display: flex;
   flex-wrap: wrap;

@@ -75,6 +75,8 @@ export interface HydraulicCut {
   status?: ReviewStatus;
   source?: string;
   qc?: QcReport | null;
+  /** 该刀编号是否已被操作员确认；inferred 时大屏显示“推断”角标 */
+  numbering?: 'confirmed' | 'inferred';
 }
 
 export interface Prediction {
@@ -89,6 +91,8 @@ export interface Prediction {
   missing?: Record<string, string>;
   /** 主算法（RF_LSTM）未产出时为 true；此时顶层 values 为空 */
   primary_missing?: boolean;
+  /** 目标刀号是否为推断编号 */
+  numbering?: 'confirmed' | 'inferred';
   created_at?: string;
 }
 
@@ -640,4 +644,65 @@ export interface RealtimeMessage<T = unknown> {
   data: T;
   /** per-face 单调序号；ping 等全局消息没有该字段 */
   seq?: number;
+}
+
+/** 刀号锚点：GET /faces/{id}/anchor */
+export interface CutAnchorEstimate {
+  hours: number | null;
+  production_hours: number | null;
+  nominal_minutes: number;
+  missed: number;
+  missed_min: number;
+  missed_max: number;
+  maintenance_now: boolean;
+}
+
+export interface CutAnchorLast {
+  cut_no: number;
+  distance_m: number | null;
+  cut_time: string | null;
+  source: string;
+  status: string;
+}
+
+export interface NumberingInfo {
+  face_id?: string;
+  confirmed_until_cut: number;
+  numbering_confirmed: number;
+  next_cut_no: number | null;
+  next_distance_m: number | null;
+  updated_at?: string | null;
+  max_cut: number;
+  numbering: 'confirmed' | 'inferred';
+}
+
+export interface CutAnchorInfo {
+  face: string;
+  last_cut: CutAnchorLast | null;
+  numbering: NumberingInfo;
+  recognizer: { next_cut_no: number; next_distance_m: number; events: number;
+                last_event_cut: number | null; last_event_time: string | null } | null;
+  next_cut_no: number;
+  estimate: CutAnchorEstimate;
+  suggested_cut: number;
+  anchors: Array<{ id: number; anchor_cut: number; anchor_distance_m: number | null;
+                   mode: string; operator: string | null; note: string | null; created_at: string }>;
+  applied_live: boolean;
+}
+
+export interface AnchorApplyResult {
+  face: string;
+  mode: string;
+  anchor_cut: number;
+  next_cut_no: number;
+  next_distance_m: number;
+  changed: Record<string, number>;
+  numbering: NumberingInfo;
+  applied_live: boolean;
+}
+
+export interface OpcMinuteRow {
+  minute: string;
+  left: Array<number | null>;
+  right: Array<number | null>;
 }

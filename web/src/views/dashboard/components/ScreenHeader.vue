@@ -62,6 +62,14 @@
       </el-popover>
       <el-button
         size="small"
+        class="anchor-btn"
+        title="刀号锚点：告诉系统现场已完成到第几刀"
+        @click="anchorVisible = true"
+      >
+        刀号
+      </el-button>
+      <el-button
+        size="small"
         class="review-btn"
         :class="{ 'has-pending': store.pendingCount > 0, backlog: store.pendingBacklog }"
         :title="reviewTitle"
@@ -87,6 +95,7 @@
       </el-button>
       <span class="time-display">{{ clock.text }}</span>
     </div>
+    <CutAnchorDialog v-model="anchorVisible" :face-id="store.faceId" @saved="onAnchorSaved" />
   </div>
 </template>
 
@@ -97,6 +106,7 @@ import * as api from '@/api';
 import { entryAllowed } from '@/utils/faceState';
 import { useScreenStore } from '@/store/modules/screen';
 import { useClock } from '@/composables/useClock';
+import CutAnchorDialog from './CutAnchorDialog.vue';
 
 /**
  * 顶栏：系统标题 + 工作面名称/选择器 + OPC 状态 + 待处理 / 历史数据 / 设置 + 时钟。
@@ -112,6 +122,12 @@ const emit = defineEmits<{
 const store = useScreenStore();
 const clock = useClock(computed(() => store.opcStatus?.clock.offset_seconds ?? 0));
 const router = useRouter();
+const anchorVisible = ref(false);
+
+async function onAnchorSaved() {
+  await store.loadOpcStatus();
+  store.loadSurface();
+}
 
 const currentFaceName = computed(() => {
   const face = store.faces.find((item) => item.id === store.faceId);

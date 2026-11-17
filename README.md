@@ -51,7 +51,7 @@ OPC mock 是独立程序 `opcua_mock_server.bat`，和现场 OPC 服务器一样
 现场启动 `serve.bat`。首次配置：
 
 1. 浏览器打开 `http://127.0.0.1:8000/`，看到**工作面列表**（首次为空）。
-2. 点“新建工作面”，先选“使用场景”：`ALZ 现场（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）` 或 `40109 回放（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:4890 / 1 s）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，适合 mock 连续回放），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
+2. 点“新建工作面”，先选“使用场景”：`ALZ 现场（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）` 或 `40109 演示（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:4890 / 1 s）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，mock 预设已自动关闭），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
 3. 继续“配置 OPC 服务器”：预设已带出地址和范围；测试连接会抽查首/中/尾支架，并显示命名空间、数据类型、源时间和逐点结果。
 4. 保存 OPC 后点顶部“重启 serve”加载工作面；这是首次部署唯一一次整机重启。
 5. 按引导“导入历史数据”上传 xlsx，点“保存并进入训练”；支架数必须一致，间距/步距超过容差会阻塞，缺失/重复/非单调会显示在体检结果中。
@@ -107,7 +107,7 @@ OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → �
 | `python run.py trainer bootstrap --face <id> --trust-history` | 历史数据全部标记审核通过（仅限现场已确认数据） |
 | `python run.py trainer bootstrap --face <id> --reimport` | 按刀号覆盖重导历史数据 |
 | `python run.py serve --opc-mode active`            | 只连接当前工作面；切换面时停止旧 OPC 连接、启动新连接                                        |
-| `python run.py sim`  | 启动 OPC UA mock：固定回放 40109 历史数据 |
+| `python run.py sim`  | 启动 OPC UA mock：以 40109 历史为种子持续生成新数据 |
 | `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
 | `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |
 
@@ -387,15 +387,16 @@ opcua_mock_server.bat
 serve.bat
 ```
 
-`opcua_mock_server.bat` 无参数启动，固定回放 40109 历史逐刀表，监听 `opc.tcp://127.0.0.1:4890`；`serve` 内置 OPC UA 采集并调用切刀识别内核，候选刀直接进入 `Service.ingest_cut`。
+`opcua_mock_server.bat` 无参数启动，以 40109 历史逐刀表为种子**持续生成新压力数据**，监听 `opc.tcp://127.0.0.1:4890`；`serve` 内置 OPC UA 采集并调用切刀识别内核，候选刀直接进入 `Service.ingest_cut`。
 
 - 地址空间与现场一致：`Objects/Alz液压支架/{支架号}/传感器/{点位}`，点位 BrowseName 为中文、namespace 为 2；
 - 只建两个契约压力点（左前/右前），左右压力独立生成；
-- 固定回放 `datas/40109总推进距离矿压数据.xlsx`：422 刀、172 台；
-- 固定 1 秒/刀，约 7 分钟回放完，仅用于本地测试，不代表现场 60 秒刷新周期；
+- 以 `datas/40109总推进距离矿压数据.xlsx` 的 422 刀、172 台为种子，循环取行并叠加确定性噪声，刀号从历史末刀之后继续；
+- 1 秒/采样点（约 12 秒生成一刀），进程一直运行到手动关闭；
+- 控制台输出形如 `[mock] 生成 12 | 期望第 434 刀 | 2026-11-18 10:00:00 | 10.380 m`；`期望第 N 刀` 只用于核对，正式刀号以识别器/操作员锚点为准；
 - 只保留 `--port` 和 `--host` 两个参数；不提供 `--interval`、`--count`、`--face`、`--server-name`；
 - `--host 0.0.0.0` 允许其他机器连接；
-- 回放只用于验证“OPC → 识别 → 入库/推送”链路，不代表真实进刀时刻或模型精度。
+- 只用于验证“OPC → 识别 → 入库/推送”链路，不代表真实进刀时刻或模型精度。
 
 如果要用 `alz-opc-ua/03-opcua-client-demo.py` 验证 mock 的格式，把范围显式限制在 172 架：
 
@@ -477,7 +478,7 @@ python run.py trainer bootstrap --face alz-40180-opc-prod --algorithm RF_LSTM
 
 ### 1.13 Mock 验收要点
 
-现场部署前双击 `opcua_mock_server.bat`（无参数，默认回放 40109 历史逐刀表），验证：
+现场部署前双击 `opcua_mock_server.bat`（无参数，默认以 40109 历史逐刀表为种子持续生成新数据），验证：
 
 ```text
 OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数据
@@ -499,34 +500,57 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 | `source.type` | 只能是 `opcua` |
 | `source.url` | mock 用 `opc.tcp://127.0.0.1:4890`；现场用真实地址 |
 | `source.index_start/end` | 范围长度必须等于 `n_supports` |
-| `source.refresh_seconds` | mock 回放可设 `1`；现场通常 `60` |
-| `source.time_step_seconds` | mock 可设 `300`；现场必须为 `0` 或删除 |
+| `source.refresh_seconds` | mock 可设 `1`；现场通常 `60` |
+| `source.time_step_seconds` | mock 设 `300`（每次读取前进 5 分钟，约 36 秒跑完识别预热）；现场必须为 `0` 或删除 |
 | `source.tag` | mock 用 `mock`；现场用 `opcua` |
 | `recognizer.model` | 必须按该面支架数训练；40109 当前复用 221 台模型 |
 | `recognizer.state` | 每个面独立路径，不能共用 |
 | `recognizer.start_cut` | 历史最后一刀 + 1；若库里已有新刀，用 `max(cut_no) + 1` |
 | `recognizer.base_distance_m` | 历史最后一刀的推进距离 |
-| `recognizer.maintenance_*` | mock 可设 `0/0`；现场必须恢复真实检修窗口 |
-| `threshold` / `min_gap_bins` / `valid_ratio_min` | 留空用模型内置值；**不要为了出刀调低** |
+| `recognizer.maintenance_*` | mock 必须设 `0/0`（否则模拟时间落在检修窗内不会出刀）；现场必须恢复真实检修窗口 |
+| `threshold` / `min_gap_bins` / `valid_ratio_min` | 现场留空用模型内置值，**不要为了出刀调低**；mock 预设会把 `threshold` 设为 `0.35`（合成数据到不了 0.6），仅演示用 |
 
 **操作顺序**
 
-1. 双击 `opcua_mock_server.bat`（默认 `opc.tcp://127.0.0.1:4890`、172 台支架、每分钟一刀）；
+1. 双击 `opcua_mock_server.bat`（默认 `opc.tcp://127.0.0.1:4890`、172 台支架、持续生成）；
 2. `serve.bat`；
 3. 页面里新建工作面，或进入已有的 40109 工作面，把 OPC 端点填成 `opc.tcp://127.0.0.1:4890` 并测试；
 4. 导入 40109 历史并训练，随后查看首页卡片和大屏；
-5. 测试结束关闭 mock 窗口（重新双击即可再次回放）。
+5. 杀掉 serve 或关闭 mock 窗口即可停止；mock 不再自动退出。
 
 **关键现象**
 
-- 422 刀固定按 1 秒/刀回放，约 7 分钟结束；只用于本地链路验证，不代表现场 60 秒节奏。
-- 40109 实测在回放早期触发第 423 刀；没有候选刀时先查模型、`start_cut`、检修窗口、
+- 持续按 1 秒/采样点生成（约 12 秒一刀），进程不自动结束；只用于本地链路验证，不代表现场 60 秒节奏。
+- mock 面必须用 `time_step_seconds=300` + 检修 `0/0`，否则 3 小时预热跑不完，表现为“一条新刀都没有”。
+- 40109 实测在预热结束后触发第 423 刀；没有候选刀时先查模型、`start_cut`、检修窗口、
   `time_step_seconds`、有效支架比例，**不要调低 threshold**。
 - `serve` 在 mock 启动前会打印连接失败并自动重连，这是预期现象。
 - 只新增 1 刀时 `trainer once --mode finetune` 会提示等待 30 刀验证窗口，这是正常保护。
 - 多工作面同时在线用 `opc_mode = "all"`；只连当前面用 `serve.bat --opc-mode active`。
 
-### 1.14 现场使用要点
+### 1.14 刀号锚点与编号确认
+
+刀号由识别事件顺序决定（`start_cut + k - 1`），停机、断采不会产生数字缺口；但程序停着的那段时间里现场进了几刀，系统无从知道。因此：
+
+- **系统只管“已处理到哪”**：库里 `max(cut_no)` 就是程序结束时的刀数，崩溃前未入库的候选刀由启动重放补回；不需要操作员记录“结束刀数”。
+- **操作员管“现场现在到哪”**：大屏顶栏“刀号”或首页卡片“更多操作 → 刀号锚点”，输入 **“已完成的最后一刀是第几刀”**，下一刀 = 输入 + 1。
+- **默认预填库内末刀**，并给出“距上一刀 X 小时、非检修 Y 小时，按历史节奏估计漏 K 刀”的提示；不填就按 `max+1` 继续，新刀在界面上标 **推断**。
+- **只向前生效**：锚点不重写历史刀号；跳过的刀数写入 `opc_gaps.confirmed_missing`，大屏会看到一次跳号（这是真实的漏刀，不是错误）。
+- **burn-in 回溯**：首次点“确认编号无误”之前，允许在最多 50 刀的窗口内物理重编号（同时改 `cuts/predictions/model_versions/state.json`）；确认后历史冻结，只能用向前锚点。
+- **训练门禁**：`confirmed_until_cut` 之后的新刀照常入库/推送/告警，但不参与 MAE 评分和训练；操作员确认后才进入训练集。确认后再改锚点只把模型标为待重训，由训练计划排队执行，不在按钮里同步重训四个算法。
+- **更正期间**：接口自动持有该面 `ingest_lock`，回溯重编号时暂停采集/预测并备份数据库；大屏会显示短暂的“更正进行中”。
+
+新增接口：
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/v1/faces/{id}/anchor` | 当前末刀、下一刀、确认水位、时间估算、最近锚点 |
+| `POST /api/v1/faces/{id}/anchor` | `{anchor_cut, operator, note, mode: forward\|retro}` |
+| `POST /api/v1/faces/{id}/numbering/confirm` | 确认编号到当前末刀，结束 burn-in |
+| `GET /api/v1/opc/minutes` | 最近 7 天原始分钟证据，供人工核对漏检/误检 |
+| `GET /api/v1/opc/decisions` | 每 5 分钟判断的 score 时间轴 |
+
+### 1.15 现场使用要点
 
 现场只连接真实 OPC UA，不启动 mock。现场与 mock 的操作步骤见
 [`docs/现场与Mock运行.md`](docs/现场与Mock运行.md)。
@@ -662,9 +686,9 @@ serve.bat
 
 **OPC UA mock**
 
-- `opcua_mock_server.bat` 是**独立的 OPC UA mock 程序**：双击即可，无参数；默认回放 `datas/40109总推进距离矿压数据.xlsx`（422 刀、172 台支架），监听 `opc.tcp://127.0.0.1:4890`；
+- `opcua_mock_server.bat` 是**独立的 OPC UA mock 程序**：双击即可，无参数；以 `datas/40109总推进距离矿压数据.xlsx`（422 刀、172 台支架）为种子持续生成新数据，监听 `opc.tcp://127.0.0.1:4890`；
 - 用法与现场 OPC 服务器一致：先启动 mock，再在首页“配置 OPC”里填 `opc.tcp://127.0.0.1:4890` 并测试连接；serve 不启动/停止 mock，设置页也没有“OPC 模拟”；
-- 固定 1 秒/刀，约 7 分钟回放完；回放结束后进程退出，重新双击 bat 即可再次回放；
+- 1 秒/采样点（约 12 秒生成一刀），进程一直运行到手动关闭；控制台“期望第 N 刀”只用于核对；
 - 只支持 `--port` 和 `--host`；不再提供 `--interval`、`--count`、`--face`、`--server-name`；
 - mock 数据写入 `cuts.source = "mock"`，训练器把它视为合成数据；`trainer.core.purge_sim` 可清理 `sim`/`mock` 数据。
 
@@ -1057,7 +1081,7 @@ var/                       运行期数据（不入库）
 - 单次训练约 30 s，推理 3 刀约 0.2 s；训练与预测分离，训练期间预测照常输出。
 - 旧 SQL 仿真器已移除；本地验收统一使用 OPC UA mock（`normal` / `faulty` / `replay`）。
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
-- OPC UA mock 回放：40109 172 台历史表 422 刀全部回放，触发候选刀 423，入库、WebSocket、三算法预测、审核和训练数据链路均正常。
+- OPC UA mock：40109 172 台历史表作为种子持续生成新数据，预热后触发候选刀 423，入库、WebSocket、算法预测、审核和训练数据链路均正常；刀号锚点/确认门禁可用。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
 - 当前测试：`pytest` **81 passed, 1 skipped**；前端 `npm run check`（typecheck + Vitest 14 例 + build）通过。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
 - 阶段 1–4 已完成；OPC UA 接入与多工作面已完成；现场 OPC UA 地址、点位、模型精度和 Windows 服务化部署仍待现场确认。

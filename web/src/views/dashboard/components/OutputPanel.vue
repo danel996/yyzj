@@ -140,8 +140,9 @@ function diffText(value: number | null | undefined): string {
 const subText = computed(() => {
   const actualCut = store.reading ? `#${store.reading.cut_no} 实测` : '实测等待';
   const predictionCut = store.prediction ? `#${store.prediction.target_cut} 预测` : '预测等待';
+  const inferred = store.reading?.numbering === 'inferred' ? ' · 刀号推断中' : '';
   const shown = series.value.map((s) => `${algorithmShort(s.algorithm)} ${s.version}`).join(' · ');
-  return `${actualCut} · ${predictionCut}${shown ? ` · ${shown}` : ''}`;
+  return `${actualCut} · ${predictionCut}${inferred}${shown ? ` · ${shown}` : ''}`;
 });
 </script>
 

@@ -62,6 +62,7 @@
             @reconnect="onReconnect"
             @algo="onAlgo"
             @export="onExport"
+            @anchor="onAnchor"
             @delete="onDelete"
           />
         </div>
@@ -86,6 +87,7 @@
     />
     <FaceTrainDialog ref="trainRef" @saved="onStepSaved" />
     <FaceAlgoDialog ref="algoRef" />
+    <CutAnchorDialog v-model="anchorVisible" :face-id="anchorFaceId" @saved="onStepSaved" />
     <SettingsDialog v-model="settingsVisible" />
 
     <transition name="restart-fade">
@@ -110,6 +112,7 @@ import { entryAllowed, summarizeFaces, type FaceNextAction } from '@/utils/faceS
 import FaceCreateDialog from './FaceCreateDialog.vue';
 import EmptyGuide from './components/EmptyGuide.vue';
 import FaceAlgoDialog from './components/FaceAlgoDialog.vue';
+import CutAnchorDialog from '@/views/dashboard/components/CutAnchorDialog.vue';
 import FaceCard from './components/FaceCard.vue';
 import FaceHistoryDialog from './components/FaceHistoryDialog.vue';
 import FaceOpcDialog from './components/FaceOpcDialog.vue';
@@ -331,6 +334,14 @@ function onCardAction(face: FaceSummary, action: FaceNextAction) {
 
 function onAlgo(face: FaceSummary) {
   algoRef.value?.open(face.id);
+}
+
+const anchorVisible = ref(false);
+const anchorFaceId = ref('');
+
+function onAnchor(face: FaceSummary) {
+  anchorFaceId.value = face.id;
+  anchorVisible.value = true;
 }
 
 async function onExport(face: FaceSummary) {

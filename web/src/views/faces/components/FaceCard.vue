@@ -34,6 +34,7 @@
                 重连 OPC
               </el-dropdown-item>
               <el-dropdown-item command="export">导出数据</el-dropdown-item>
+              <el-dropdown-item command="anchor">刀号锚点</el-dropdown-item>
               <el-dropdown-item command="delete">删除工作面</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -167,6 +168,7 @@ const emit = defineEmits<{
   (event: 'reconnect', face: FaceSummary): void;
   (event: 'algo', face: FaceSummary): void;
   (event: 'export', face: FaceSummary): void;
+  (event: 'anchor', face: FaceSummary): void;
   (event: 'delete', face: FaceSummary): void;
 }>();
 
@@ -309,6 +311,7 @@ function onCommand(command: string) {
   else if (command === 'algo') emit('algo', props.face);
   else if (command === 'reconnect') emit('reconnect', props.face);
   else if (command === 'export') emit('export', props.face);
+  else if (command === 'anchor') emit('anchor', props.face);
   else if (command === 'delete') emit('delete', props.face);
 }
 

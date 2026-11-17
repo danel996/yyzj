@@ -180,7 +180,7 @@ def test_opc_loop_updates_status_when_connection_lost_callback_fires(tmp_path, m
     monkeypatch.setattr(opc_loop, "OpcUaReader", _StableReader)
     monkeypatch.setattr(opc_loop, "OpcClock", _Clock)
     monkeypatch.setattr(opc_loop, "make_recognizer",
-                        lambda cfg, enabled=True: _Recognizer())
+                        lambda cfg, enabled=True, numbering=None: _Recognizer())
 
     rt = FaceRuntime(face_id="40109", cfg=cfg, db=None, svc=SimpleNamespace())
 
@@ -217,7 +217,7 @@ def test_opc_loop_marks_disconnected_when_read_fails(tmp_path, monkeypatch):
     monkeypatch.setattr(opc_loop, "OpcUaReader", _FailingReader)
     monkeypatch.setattr(opc_loop, "OpcClock", _Clock)
     monkeypatch.setattr(opc_loop, "make_recognizer",
-                        lambda cfg, enabled=True: _Recognizer())
+                        lambda cfg, enabled=True, numbering=None: _Recognizer())
 
     rt = FaceRuntime(face_id="40109", cfg=cfg, db=None, svc=SimpleNamespace())
 

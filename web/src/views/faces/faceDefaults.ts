@@ -13,6 +13,8 @@ export interface FaceDefaults {
   url?: string;
   tag?: 'opcua' | 'mock';
   refresh_seconds?: number;
+  /** 仅 mock：每读一次前进的模拟秒数；现场必须为 0 */
+  time_step_seconds?: number;
   model?: string;
   algorithms?: string[];
   /** 0/0 表示不启用检修窗口，用于 mock 连续回放。 */
@@ -47,8 +49,8 @@ export const FACE_PRESETS: FacePreset[] = [
   },
   {
     key: '40109',
-    label: '40109 回放（172 架）',
-    hint: 'opc.tcp://127.0.0.1:4890 · 每刀 0.865 m · 1 s',
+    label: '40109 演示（172 架）',
+    hint: 'opc.tcp://127.0.0.1:4890 · 每刀 0.865 m · 持续生成 · 5 分钟/次读取',
     n_supports: 172,
     step_m: 0.865,
     support_spacing_m: 1.75,
@@ -103,7 +105,7 @@ export function blankFacePayload(defaults: FaceDefaults = {}): FacePayload {
       points: ['左前立柱压力', '右前立柱压力'],
       point_ids: { 左前立柱压力: 'left_pressure1', 右前立柱压力: 'right_pressure1' },
       refresh_seconds: refreshSeconds,
-      time_step_seconds: 0,
+      time_step_seconds: defaults.time_step_seconds ?? (tag === 'mock' ? 300 : 0),
       tag,
       enabled: true,
       security_policy: 'None',
@@ -117,12 +119,14 @@ export function blankFacePayload(defaults: FaceDefaults = {}): FacePayload {
       decision_minutes: 5,
       start_cut: 1,
       base_distance_m: 0,
-      maintenance_start_hour: defaults.maintenance_start_hour ?? DEFAULT_MAINTENANCE_START,
-      maintenance_end_hour: defaults.maintenance_end_hour ?? DEFAULT_MAINTENANCE_END,
+      maintenance_start_hour: defaults.maintenance_start_hour ?? (tag === 'mock' ? 0 : DEFAULT_MAINTENANCE_START),
+      maintenance_end_hour: defaults.maintenance_end_hour ?? (tag === 'mock' ? 0 : DEFAULT_MAINTENANCE_END),
       pressure_min: 0,
       pressure_max: 85,
       fill_value: 30,
-      threshold: null,
+      // 仅 mock：合成数据很难达到现场模型 0.6 的活动阈值，演示用 0.35 保证能出刀；
+      // 现场必须保留 null（沿用模型内置阈值），不要照抄。
+      threshold: tag === 'mock' ? 0.35 : null,
       min_gap_bins: null,
       valid_ratio_min: null
     },

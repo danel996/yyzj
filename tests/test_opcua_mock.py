@@ -43,6 +43,31 @@ def _make(base: Path, fid: str = "r", n: int = 2, **source):
     return cfg.for_face(fid), store
 
 
+def test_cut_generator_continues_numbering_and_never_ends(tmp_path):
+    """新数据生成器：每个生成刀占一个进刀周期、刀号从历史末刀之后继续、永不返回 None。"""
+    from yyzj.ingest.mock_opcua import CutGenerator
+
+    cfg, _ = _make(tmp_path, fid="g", n=172)
+    gen = CutGenerator(cfg, seed=7)
+    first = gen.next()
+    assert first["cut_start"] is True
+    assert first["cut_no"] == gen.last_cut_no + 1
+    assert first["cut_time"]
+    for _ in range(gen.BINS_PER_CUT - 1):
+        sample = gen.next()
+        assert sample["cut_start"] is False
+        assert sample["cut_no"] == first["cut_no"]
+    second = gen.next()
+    assert second["cut_start"] is True
+    assert second["cut_no"] == first["cut_no"] + 1
+    assert second["distance_m"] > first["distance_m"]
+    assert first["values"] != second["values"]
+    # 循环一圈后仍然继续生成，不退出
+    for _ in range(gen.BINS_PER_CUT * (gen.total + 1)):
+        cut = gen.next()
+    assert cut is not None and cut["cut_no"] > gen.last_cut_no
+
+
 def test_history_replay_reads_standard_wide_table(tmp_path):
     from yyzj.ingest.mock_opcua import HistoryReplay
 

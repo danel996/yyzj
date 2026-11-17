@@ -75,7 +75,7 @@ def test_opc_loop_reconnects_on_event(tmp_path, monkeypatch):
     recognizer = _Recognizer()
     monkeypatch.setattr(opc_loop, "OpcUaReader", _Reader)
     monkeypatch.setattr(opc_loop, "OpcClock", _Clock)
-    monkeypatch.setattr(opc_loop, "make_recognizer", lambda cfg, enabled=True: recognizer)
+    monkeypatch.setattr(opc_loop, "make_recognizer", lambda cfg, enabled=True, numbering=None: recognizer)
 
     rt = FaceRuntime(face_id="40109", cfg=cfg, db=None, svc=SimpleNamespace())
 
@@ -120,7 +120,7 @@ def test_opc_loop_pauses_and_manual_resume(tmp_path, monkeypatch):
     recognizer = _Recognizer()
     monkeypatch.setattr(opc_loop, "OpcUaReader", _Reader)
     monkeypatch.setattr(opc_loop, "OpcClock", _Clock)
-    monkeypatch.setattr(opc_loop, "make_recognizer", lambda cfg, enabled=True: recognizer)
+    monkeypatch.setattr(opc_loop, "make_recognizer", lambda cfg, enabled=True, numbering=None: recognizer)
 
     rt = FaceRuntime(face_id="40109", cfg=cfg, db=None, svc=SimpleNamespace())
     published = []

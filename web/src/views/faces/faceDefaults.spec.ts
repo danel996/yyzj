@@ -24,7 +24,9 @@ describe('face presets', () => {
     expect(payload.support_spacing_m).toBe(preset.support_spacing_m);
     expect(payload.face_length_m).toBe(Number((221 * preset.support_spacing_m).toFixed(3)));
     expect(payload.source.refresh_seconds).toBe(60);
+    expect(payload.source.time_step_seconds).toBe(0);
     expect(payload.source.url).toBe('opc.tcp://192.168.54.22:60020');
+    expect(payload.recognizer.threshold).toBeNull();
   });
 
   it('40109 preset keeps the existing mock face shape', () => {
@@ -46,6 +48,10 @@ describe('face presets', () => {
     expect(payload.face_length_m).toBe(Number((172 * preset.support_spacing_m).toFixed(3)));
     expect(payload.source.refresh_seconds).toBe(1);
     expect(payload.source.tag).toBe('mock');
+    expect(payload.source.time_step_seconds).toBe(300);
+    expect(payload.recognizer.threshold).toBe(0.35);
+    expect(payload.recognizer.maintenance_start_hour).toBe(0);
+    expect(payload.recognizer.maintenance_end_hour).toBe(0);
   });
 
   it('exposes both presets in a stable order', () => {

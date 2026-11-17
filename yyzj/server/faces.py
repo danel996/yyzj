@@ -36,6 +36,10 @@ class FaceRuntime:
     startup_event: asyncio.Event = field(default_factory=asyncio.Event)
     # 保证 restart/stop 不会和正在执行的 recognizer.ingest 线程重叠。
     ingest_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # 运行中的切刀识别内核；锚点接口需要直接改它的“下一刀编号”。
+    recognizer: object | None = None
+    # 锚点/回溯重编号与采集循环互斥（ingest_lock 之外再包一层，避免读-改-写交叉）。
+    numbering_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # 运行时加载的配置版本；与数据库 revision 不一致时提示“待重启/待应用”。
     revision: int = 0
 

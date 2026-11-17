@@ -31,6 +31,7 @@ from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
                                   primary_algorithm)
 from yyzj.maintenance import next_maintenance_start
+from yyzj.server import numbering as numbering_service
 from yyzj.server import profiles as profile_service
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
@@ -186,6 +187,22 @@ class GlobalConfigReq(BaseModel):
 class FaceConfigReq(BaseModel):
     data: dict
     revision: int | None = None
+
+
+class AnchorReq(BaseModel):
+    """操作员刀号锚点：anchor_cut = 已完成（已入库）的最后一刀。
+
+    mode=forward 只影响下一刀；mode=retro 仅在 burn-in（confirmed_until_cut=0）
+    且回溯不超过 50 刀时允许，会把 <= 末刀的已有刀整体重编号。
+    """
+    anchor_cut: int
+    operator: str | None = None
+    note: str | None = None
+    mode: str = "forward"
+
+
+class ConfirmNumberingReq(BaseModel):
+    note: str | None = None
 
 
 def _cut_summary(c: dict) -> dict:
@@ -780,6 +797,149 @@ def create_app(cfg: Config, source=None, background: bool = True,
         result = await opc_tasks.reconnect(face_id)
         return {"face": face_id, **result}
 
+    # ---------- 刀号锚点 / 编号确认 / 原始分钟证据 ----------
+    async def _anchor_payload(rt) -> dict:
+        numbering = await run(rt.svc.numbering_info)
+        anchors = await run(rt.db.list_anchors, rt.face_id, 20)
+        latest = await run(rt.db.recent_cuts, rt.face_id, 1)
+        last = latest[0] if latest else None
+        rec = rt.cfg.recognizer
+        start_h = int(getattr(rec, "maintenance_start_hour", 8)) if rec else 8
+        end_h = int(getattr(rec, "maintenance_end_hour", 16)) if rec else 16
+        est = numbering_service.estimate_missed(
+            numbering_service.parse_time(last["cut_time"]) if last else None,
+            datetime.now(), start_hour=start_h, end_hour=end_h,
+            nominal_minutes=float(getattr(rt.cfg.face, "nominal_cut_minutes", 90) or 90))
+        live = getattr(rt, "recognizer", None)
+        rec_state = await run(live.numbering_snapshot) if live is not None else None
+        max_cut = int(numbering.get("max_cut") or 0)
+        return {
+            "face": rt.face_id,
+            "last_cut": None if last is None else {
+                "cut_no": int(last["cut_no"]), "distance_m": last["distance_m"],
+                "cut_time": last["cut_time"], "source": last["source"],
+                "status": last["status"]},
+            "numbering": numbering,
+            "recognizer": rec_state,
+            "next_cut_no": int((rec_state or {}).get("next_cut_no")
+                               or numbering.get("next_cut_no") or max_cut + 1),
+            "estimate": est,
+            "suggested_cut": max_cut + int(est.get("missed") or 0),
+            "anchors": anchors,
+            "applied_live": rec_state is not None,
+        }
+
+    async def _apply_anchor(rt, anchor: int, mode: str, operator, note) -> dict:
+        face, db = rt.face_id, rt.db
+        step = float(rt.cfg.face.step_m)
+        numbering = await run(db.get_numbering, face)
+        max_cut = int(await run(db.max_cut, face))
+        latest = await run(db.recent_cuts, face, 1)
+        last = latest[0] if latest else None
+        last_cut = int(last["cut_no"]) if last else 0
+        last_dist = float(last["distance_m"] or 0.0) if last else None
+        confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
+        frozen = bool(numbering.get("numbering_confirmed"))
+        rec = rt.cfg.recognizer
+        base = float(getattr(rec, "base_distance_m", 0.0)) if rec else 0.0
+        start_cut = int(getattr(rec, "start_cut", 1)) if rec else 1
+        changed = {"cuts": 0, "predictions": 0, "versions": 0, "gaps": 0}
+
+        if mode == "retro":
+            if frozen:
+                raise HTTPException(409, "编号已确认，历史已冻结；只能使用 forward 锚点")
+            delta = int(anchor) - last_cut
+            if abs(delta) > 50:
+                raise HTTPException(422, "burn-in 回溯一次最多 50 刀，请改用 forward 锚点")
+            from_cut = max(confirmed_until, 0) + 1
+            if delta and max_cut >= from_cut:
+                # 回溯不可逆：先做整库快照，失败就中止
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                await run(db.backup, db.path.parent / f"renumber-{stamp}.db")
+                changed = await run(db.renumber_apply, face, from_cut, delta, step)
+                if getattr(rt, "recognizer", None) is not None:
+                    rt.recognizer.renumber_window(from_cut, delta)
+            last_after = None if last_dist is None else last_dist + delta * step
+            next_dist = (base + (anchor - start_cut + 2) * step) if last_after is None \
+                else last_after + step
+        else:
+            if anchor < max_cut:
+                raise HTTPException(422, f"库内已到第 {max_cut} 刀；更小的刀号请用驳回候选刀处理")
+            missed = max(0, int(anchor) - max_cut)
+            next_dist = (base + (anchor - start_cut + 2) * step) if last_dist is None \
+                else last_dist + (missed + 1) * step
+            if missed:
+                await run(db.add_anchor_gap, face,
+                          last["cut_time"] if last else datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                          max_cut, int(anchor), missed, note)
+
+        next_cut = int(anchor) + 1
+        next_dist = round(float(next_dist), 4)
+        await run(db.set_numbering, face, next_cut_no=next_cut, next_distance_m=next_dist)
+        await run(db.add_anchor, face, int(anchor), next_dist, mode=mode,
+                  operator=operator, note=note)
+        if getattr(rt, "recognizer", None) is not None:
+            rt.recognizer.set_anchor(next_cut, next_dist)
+        rt.svc.latest_prediction = None
+        publish(await run(rt.svc.refresh_prediction), origin="anchor", face_id=face)
+        return {"face": face, "mode": mode, "anchor_cut": int(anchor),
+                "next_cut_no": next_cut, "next_distance_m": next_dist,
+                "changed": changed, "numbering": await run(rt.svc.numbering_info),
+                "applied_live": getattr(rt, "recognizer", None) is not None}
+
+    @api.get("/faces/{face_id}/anchor")
+    async def get_face_anchor(face_id: str):
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载，请先重启 serve")
+        return await _anchor_payload(registry.get(face_id))
+
+    @api.post("/faces/{face_id}/anchor")
+    async def set_face_anchor(face_id: str, req: AnchorReq):
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载，请先重启 serve")
+        mode = (req.mode or "forward").strip().lower()
+        if mode not in ("forward", "retro"):
+            raise HTTPException(422, "mode 只能是 forward / retro")
+        if int(req.anchor_cut) < 1:
+            raise HTTPException(422, "anchor_cut 必须 >= 1")
+        rt = registry.get(face_id)
+        async with rt.numbering_lock:
+            async with rt.ingest_lock:
+                return await _apply_anchor(rt, int(req.anchor_cut), mode,
+                                           req.operator, req.note)
+
+    @api.post("/faces/{face_id}/numbering/confirm")
+    async def confirm_face_numbering(face_id: str, req: ConfirmNumberingReq):
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载，请先重启 serve")
+        rt = registry.get(face_id)
+        async with rt.numbering_lock:
+            async with rt.ingest_lock:
+                max_cut = int(await run(rt.db.max_cut, face_id))
+                if max_cut <= 0:
+                    raise HTTPException(422, "还没有任何刀，无法确认编号")
+                state = await run(rt.db.confirm_numbering, face_id, max_cut)
+                await run(rt.db.add_anchor, face_id, max_cut, None, mode="confirm",
+                          operator=None, note=req.note)
+        return {"face": face_id, "confirmed_until_cut": state["confirmed_until_cut"],
+                "numbering": await run(rt.svc.numbering_info)}
+
+    @api.get("/opc/minutes")
+    async def opc_minutes(start: str | None = None, end: str | None = None,
+                          limit: int = Query(20000, ge=1, le=100000), rt=Depends(rt_dep)):
+        """原始分钟证据（默认保留 7 天），供操作员核对漏检/误检。"""
+        return {"face": rt.cfg.face.id,
+                "items": await run(rt.db.list_minutes, rt.cfg.face.id, start, end, limit)}
+
+    @api.get("/opc/decisions")
+    async def opc_decisions(limit: int = Query(500, ge=1, le=5000), rt=Depends(rt_dep)):
+        """每 5 分钟判断的 score 时间轴；识别内核未运行时返回空。"""
+        rec = getattr(rt, "recognizer", None)
+        if rec is None:
+            return {"face": rt.cfg.face.id, "items": []}
+        rows = await run(lambda: list((getattr(rec, "st", {}) or {}).get("decisions") or [])[-limit:])
+        return {"face": rt.cfg.face.id, "items": rows}
+
     @api.post("/faces/{face_id}/history")
     async def upload_face_history(face_id: str, request: Request,
                                   filename: str = Query(..., min_length=1)):
@@ -787,10 +947,14 @@ def create_app(cfg: Config, source=None, background: bool = True,
             raise HTTPException(404, f"未知工作面：{face_id}")
         body = await request.body()
         db_max = 0
+        numbering = None
         if face_id in registry.face_ids:
-            db_max = await run(registry.get(face_id).db.max_cut, face_id)
+            rt = registry.get(face_id)
+            db_max = await run(rt.db.max_cut, face_id)
+            numbering = await run(rt.db.get_numbering, face_id)
         try:
-            return await run(profile_service.parse_xlsx, cfg, body, filename, face_id, db_max)
+            return await run(profile_service.parse_xlsx, cfg, body, filename, face_id,
+                             db_max, numbering)
         except profile_service.ProfileError as exc:
             raise _profile_error(exc) from None
 
@@ -1292,7 +1456,14 @@ def create_app(cfg: Config, source=None, background: bool = True,
             t0 = time.perf_counter()
             snap = await run(rt.svc.status)
             latest = await run(rt.db.recent_cuts, rt.cfg.face.id, 1)
-            snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"]} if latest else None),
+            number_state = snap.get("numbering") or {}
+            number_until = int(number_state.get("confirmed_until_cut") or 0)
+            number_text = ("confirmed"
+                           if number_state.get("numbering_confirmed")
+                           or (latest and int(latest[0]["cut_no"]) <= number_until)
+                           else "inferred")
+            snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"],
+                                     "numbering": number_text} if latest else None),
                          "prediction": rt.svc.latest_prediction, "alerts": list(rt.svc.alerts)[:20],
                          "last_seq": last_seq})
             await ws.send_text(message("snapshot", snap))

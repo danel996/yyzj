@@ -1,6 +1,8 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios';
 import { API_BASE } from '@/config';
 import type {
+  AnchorApplyResult,
+  CutAnchorInfo,
   CutDetail,
   CutSummary,
   FaceDetail,
@@ -14,6 +16,8 @@ import type {
   Job,
   ModelInfo,
   ModelList,
+  NumberingInfo,
+  OpcMinuteRow,
   OpcStatus,
   OpcTestResult,
   ProcessStatus,
@@ -192,6 +196,35 @@ export const resetFace = (id: string) =>
   http
     .post(`/faces/${encodeURIComponent(id)}/reset`, { confirm: id })
     .then((r) => r.data);
+
+// ---------- 刀号锚点 / 编号确认 / 原始分钟证据 ----------
+export const fetchCutAnchor = (id: string) =>
+  http.get<CutAnchorInfo>(`/faces/${encodeURIComponent(id)}/anchor`).then((r) => r.data);
+
+export const setCutAnchor = (
+  id: string,
+  body: { anchor_cut: number; operator?: string | null; note?: string | null;
+          mode: 'forward' | 'retro' }
+) =>
+  http
+    .post<AnchorApplyResult>(`/faces/${encodeURIComponent(id)}/anchor`, body)
+    .then((r) => r.data);
+
+export const confirmNumbering = (id: string, note?: string) =>
+  http
+    .post<{ face: string; confirmed_until_cut: number; numbering: NumberingInfo }>(
+      `/faces/${encodeURIComponent(id)}/numbering/confirm`, { note })
+    .then((r) => r.data);
+
+export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000) =>
+  http
+    .get<{ face: string; items: OpcMinuteRow[] }>('/opc/minutes', { params: { start, end, limit } })
+    .then((r) => r.data);
+
+export const fetchOpcDecisions = (limit = 500) =>
+  http.get<{ face: string; items: Array<Record<string, unknown>> }>('/opc/decisions', {
+    params: { limit }
+  }).then((r) => r.data);
 
 // ---------- 任务 / 训练器 / 系统 ----------
 export const fetchJobs = (params: { face?: string; kind?: string; status?: string; limit?: number } = {}) =>

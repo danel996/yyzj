@@ -175,7 +175,8 @@ const stats = computed(() => {
 const subText = computed(() => {
   const reading = store.reading;
   if (!reading) return '等待服务端数据…';
-  return `${values.value.length} 个支架 / 第 ${reading.cut_no} 刀 ${Number(reading.distance_m).toFixed(1)} m / ${reading.cut_time || ''}`;
+  const inferred = reading.numbering === 'inferred' ? ' · 刀号推断中' : '';
+  return `${values.value.length} 个支架 / 第 ${reading.cut_no} 刀 ${Number(reading.distance_m).toFixed(1)} m / ${reading.cut_time || ''}${inferred}`;
 });
 
 /** 每隔 10 个支架显示一个刻度，并强制保留首、尾支架；末段过近时跳过前一个标签 */

@@ -86,6 +86,18 @@
             <el-form-item label="采集周期 (秒)">
               <el-input-number v-model="form.refresh_seconds" :min="1" style="width: 100%" />
             </el-form-item>
+            <el-form-item label="模拟时间步进 (秒)">
+              <el-input-number
+                v-model="form.time_step_seconds"
+                :min="0"
+                :step="60"
+                :disabled="!isMock"
+                style="width: 100%"
+              />
+              <div class="hint">
+                仅 mock 可填：每读一次推进的模拟秒数。300 = 5 分钟/次，用于快速跑完识别预热；现场必须为 0。
+              </div>
+            </el-form-item>
           </div>
         </div>
       </el-form>
@@ -174,6 +186,7 @@ const form = reactive({
   points: [] as string[],
   point_ids: {} as Record<string, string>,
   refresh_seconds: 60,
+  time_step_seconds: 0,
   security_policy: 'None',
   username: '',
   password: '',
@@ -181,6 +194,8 @@ const form = reactive({
 });
 
 const securityPolicies = SECURITY_POLICIES;
+
+const isMock = computed(() => detail.value?.profile.source.tag === 'mock');
 
 function parseEndpoint(raw: string) {
   const match = /^opc\.tcp:\/\/(\[[^\]]+\]|[^/:]+):(\d+)(\/.*)?$/i.exec(String(raw || '').trim());
@@ -236,6 +251,7 @@ async function open(id: string) {
       points: [...(source.points || [])],
       point_ids: { ...(source.point_ids || {}) },
       refresh_seconds: source.refresh_seconds,
+      time_step_seconds: source.time_step_seconds || 0,
       security_policy: source.security_policy || 'None',
       username: source.username || '',
       password: '',
@@ -263,6 +279,7 @@ function buildSource(): ProfileSource {
     points: [...form.points],
     point_ids: { ...form.point_ids },
     refresh_seconds: Number(form.refresh_seconds),
+    time_step_seconds: isMock.value ? Number(form.time_step_seconds) : 0,
     enabled: true,
     security_policy: form.security_policy,
     username: form.username.trim(),
@@ -354,6 +371,13 @@ defineExpose({ open });
 </script>
 
 <style scoped>
+.hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8a94a6;
+}
+
 .step-body {
   max-height: 68vh;
   overflow-y: auto;

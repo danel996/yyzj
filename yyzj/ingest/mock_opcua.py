@@ -1,4 +1,4 @@
-"""OPC UA mock：固定回放 40109 历史逐刀表，用于本地链路/格式验证。
+"""OPC UA mock：以 40109 历史逐刀表为种子，持续生成新的压力数据。
 
 只保留两个启动参数：--port / --host。
 数据、支架数、点位、地址空间和类型全部固定为 40109 的现场形态：
@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
+from datetime import datetime
 
 import numpy as np
 from asyncua import Server, ua
@@ -22,7 +23,8 @@ ROOT_NAME = "Alz液压支架"
 GROUP_NAME = "传感器"
 
 DEMO_PORT = 4890
-# mock 固定 1 秒/刀，仅为本地测试加速；不代表现场 60 秒刷新周期。
+# mock 固定 1 秒/采样点（一个采样点 = 一次 5 分钟判断快照），仅为本地测试加速；
+# 不代表现场 60 秒刷新周期。
 MOCK_INTERVAL = 1.0
 
 
@@ -64,6 +66,74 @@ class HistoryReplay:
         right = [self._right_value(v, j) for j, v in enumerate(left)]
         return {"cut_no": self.cut_no[i], "distance_m": self.distance[i],
                 "cut_time": self.times[i], "values": left, "right": right}
+
+
+class CutGenerator(HistoryReplay):
+    """把历史逐刀表当作“新数据”持续生成：每个生成刀占一个进刀周期。
+
+    不是把 xlsx 原样回放：压力叠加确定性噪声，并在每刀开头给一个卸载小脉冲；
+    刀号从历史末刀之后继续，进程一直运行到手动关闭。
+    """
+
+    # 一个生成刀占多少个采样点：配合 time_step_seconds=300，正好 60 模拟分钟；
+    # 大于 min_gap_bins(8)×5=40 分钟，识别器才会把它当成新的一刀。
+    BINS_PER_CUT = 12
+
+    def __init__(self, cfg: Config, seed: int = 20261118):
+        super().__init__(cfg)
+
+        def key(i):
+            # 进刀时间优先；缺失时间排最后，用刀号兜底
+            return (str(self.times[i] or "9999-12-31 23:59:59"), int(self.cut_no[i]))
+
+        self.order = sorted(range(self.total), key=key)
+        self.cut_index = 0
+        self.phase = 0
+        self.last_cut_no = int(max(self.cut_no))
+        last_idx = int(np.argmax(np.asarray(self.cut_no)))
+        self.last_distance = float(self.distance[last_idx])
+        self.step = float(cfg.face.step_m)
+        self.rng = np.random.default_rng(int(seed))
+        self._row = None
+        self._base = None
+
+    def _start_cut(self) -> None:
+        self._row = self.order[self.cut_index % self.total]
+        row = self.values[self._row]
+        self._base = np.array([np.nan if not np.isfinite(v) else float(v) for v in row], dtype=float)
+
+    def next(self) -> dict:
+        if self.phase == 0 or self._base is None:
+            self._start_cut()
+        phase = self.phase
+        cut_no = self.last_cut_no + self.cut_index + 1
+        jitter = self.rng.normal(0.0, 0.35, size=self._base.shape[0])
+        # 每刀开头 3 个点做一次 3 MPa 卸载再恢复，模拟进刀压力活动
+        dip = 0.0 if phase >= 3 else 3.0 * (1.0 - phase / 3.0)
+        left = []
+        for j, v in enumerate(self._base):
+            if not np.isfinite(v):
+                left.append(None)
+            elif v <= 0:
+                left.append(float(v))
+            else:
+                left.append(round(float(np.clip(v - dip + jitter[j], 0.5, 84.5)), 1))
+        right = [self._right_value(v, j) for j, v in enumerate(left)]
+        sample = {
+            "index": int(self.cut_index + 1),
+            "phase": int(phase),
+            "cut_start": phase == 0,
+            "cut_no": int(cut_no),
+            "distance_m": round(self.last_distance + self.step * (self.cut_index + 1), 3),
+            "cut_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "values": left,
+            "right": right,
+        }
+        self.phase += 1
+        if self.phase >= self.BINS_PER_CUT:
+            self.phase = 0
+            self.cut_index += 1
+        return sample
 
 
 def _node_points(source: SourceCfg) -> list[tuple[str, str]]:
@@ -132,19 +202,18 @@ async def serve(cfg: Config, port: int, host: str = "127.0.0.1") -> None:
             await _set_display_name(node, _display_name(index, point))
             variables[index][point] = node
 
-    replay = HistoryReplay(cfg)
+    generator = CutGenerator(cfg)
     await server.start()
     print(f"[mock] face={cfg.face.id} endpoint={endpoint} ns={ns} "
           f"supports={start}..{end} interval={MOCK_INTERVAL:.0f}s "
-          f"replay={replay.total} rows points={len(node_points)}", flush=True)
-    print(f"[mock] 固定 {MOCK_INTERVAL:.0f} 秒/刀，约 "
-          f"{replay.total * MOCK_INTERVAL / 60:.0f} 分钟回放完；仅用于本地测试", flush=True)
+          f"seed_rows={generator.total} points={len(node_points)}", flush=True)
+    print(f"[mock] 持续生成新数据（历史末刀 {generator.last_cut_no} 之后继续编号）；"
+          f"每 {generator.BINS_PER_CUT} 个采样点（约 "
+          f"{generator.BINS_PER_CUT * MOCK_INTERVAL:.0f} 秒）一刀，Ctrl+C 停止。"
+          f"控制台“期望第 N 刀”仅用于核对，正式刀号以识别器为准。", flush=True)
     try:
         while True:
-            cut = replay.next()
-            if cut is None:
-                print(f"[mock] 历史回放完成：{replay.total} 刀", flush=True)
-                break
+            cut = generator.next()
             values = cut["values"]
             right_values = cut["right"] or values
             series = {points[0]: values}
@@ -159,8 +228,9 @@ async def serve(cfg: Config, port: int, host: str = "127.0.0.1") -> None:
                         continue
                     await node.write_value(ua.Variant(
                         "-1" if v is None else str(v), ua.VariantType.String))
-            print(f"[mock] 第 {cut['cut_no']} 刀 {cut['distance_m']:.3f} m {cut['cut_time']}",
-                  flush=True)
+            if cut["cut_start"]:
+                print(f"[mock] 生成 {cut['index']} | 期望第 {cut['cut_no']} 刀 | "
+                      f"{cut['cut_time']} | {cut['distance_m']:.3f} m", flush=True)
             await asyncio.sleep(MOCK_INTERVAL)
     finally:
         await server.stop()

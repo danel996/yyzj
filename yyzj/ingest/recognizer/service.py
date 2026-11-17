@@ -134,6 +134,99 @@ class CutService:
                            fill_value=self.fill_value)
         # 已写入数据库/已消费过的候选刀不再重复交付给主服务
         self._delivered = len(self.st.get("events") or [])
+        # 下一刀编号/距离：旧 state 没有这两个键时按事件序列推导；
+        # 操作员锚点写入后会覆盖它们，重启仍然生效。
+        self._sync_next_counters()
+
+    def _sync_next_counters(self, *, force: bool = False) -> None:
+        """保证 state 里有下一刀编号/距离；force=True 时按事件末尾重算。"""
+        events = self.st.get("events") or []
+        last = events[-1] if events else None
+        if not force and self.st.get("next_cut_no") is not None \
+                and self.st.get("next_distance_m") is not None:
+            # 旧 state 可能缺/落后：只接受严格大于最后一条事件的编号
+            try:
+                if last is None or int(self.st["next_cut_no"]) > int(last.get("相对刀数")):
+                    return
+            except (TypeError, ValueError):
+                pass
+        if last is not None:
+            try:
+                nxt = int(last.get("相对刀数")) + 1
+                dist = float(last.get("推进距离_m")) + self.advance
+            except (TypeError, ValueError):
+                nxt, dist = self.start_cut, self.base_distance + self.advance
+        else:
+            nxt, dist = self.start_cut, self.base_distance + self.advance
+        self.st["next_cut_no"] = int(nxt)
+        self.st["next_distance_m"] = round(float(dist), 4)
+
+    def numbering_snapshot(self) -> dict:
+        """给接口/日志用的编号概况；不包含压力数组。"""
+        self._sync_next_counters()
+        events = self.st.get("events") or []
+        last = events[-1] if events else None
+        return {
+            "next_cut_no": int(self.st["next_cut_no"]),
+            "next_distance_m": float(self.st["next_distance_m"]),
+            "events": len(events),
+            "last_event_cut": None if last is None else int(last.get("相对刀数")),
+            "last_event_time": None if last is None else last.get("进刀时间"),
+        }
+
+    def set_anchor(self, next_cut_no, next_distance_m) -> dict:
+        """操作员锚点：只改“下一刀”，历史事件不动。"""
+        nxt = max(1, int(next_cut_no))
+        self.st["next_cut_no"] = nxt
+        self.st["next_distance_m"] = round(float(next_distance_m), 4)
+        self.save()
+        return self.numbering_snapshot()
+
+    def renumber_window(self, from_cut_no, delta) -> int:
+        """burn-in 回溯：把 >= from_cut_no 的事件整体平移；返回改动条数。"""
+        from_cut_no, delta = int(from_cut_no), int(delta)
+        if delta == 0:
+            return 0
+        changed = 0
+        for ev in self.st.get("events") or []:
+            try:
+                n = int(ev.get("相对刀数"))
+            except (TypeError, ValueError):
+                continue
+            if n < from_cut_no:
+                continue
+            ev["相对刀数"] = n + delta
+            dist = ev.get("推进距离_m")
+            if dist is not None:
+                ev["推进距离_m"] = round(float(dist) + delta * self.advance, 4)
+            changed += 1
+        if changed:
+            self._sync_next_counters(force=True)
+            self.save()
+        return changed
+
+    def drop_event(self, cut_no) -> bool:
+        """误检删除：把该候选从 state 的 events 里移除，后续编号接着排。"""
+        cut_no = int(cut_no)
+        events = self.st.get("events") or []
+        kept = []
+        removed = False
+        for ev in events:
+            try:
+                same = int(ev.get("相对刀数")) == cut_no
+            except (TypeError, ValueError):
+                same = False
+            if same and not removed:
+                removed = True
+                continue
+            kept.append(ev)
+        if not removed:
+            return False
+        self.st["events"] = kept
+        self._delivered = min(self._delivered, len(kept))
+        self._sync_next_counters(force=True)
+        self.save()
+        return True
 
     @staticmethod
     def _load_model_contract(model_file: Path) -> dict:
@@ -511,8 +604,9 @@ class CutService:
                     if front_cov<.25:
                         note += ';前70%卸载覆盖较低，候选需重点复核'
                     seq=len(self.st['events'])+1
-                    n=self.start_cut+seq-1
-                    distance=round(self.base_distance+seq*self.advance,4)
+                    n=int(self.st.get('next_cut_no') or self.start_cut)
+                    distance=round(float(self.st.get('next_distance_m')
+                                         or (self.base_distance + self.advance)), 4)
                     ev=dict(相对刀数=n, 推进距离_m=distance,进刀时间=rec['t'],
                             压力采样时间=rec['t'],源时间=rec.get('source_time'),
                             活动评分=round(score,5),
@@ -523,6 +617,8 @@ class CutService:
                             left=rec['l'],right=rec['r'],
                             delivered=False)
                     self.st['events'].append(ev)
+                    self.st['next_cut_no'] = n + 1
+                    self.st['next_distance_m'] = round(distance + self.advance, 4)
                     self.st['last_event']=rec['t']
                     status='触发新候选刀次 +1'
                 else:

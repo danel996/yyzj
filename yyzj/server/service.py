@@ -335,9 +335,14 @@ class Service:
             })
         # 顶层只认主算法：主算法没产出时留空，绝不拿 series[0] 顶替
         primary = next((s for s in series if s["algorithm"] == self.primary_alg()), None)
+        numbering = self.db.get_numbering(self.face)
+        confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
+        inferred = (not bool(numbering.get("numbering_confirmed"))
+                    and int(target) > confirmed_until)
         self.latest_prediction = {
             "model_version": primary["version"] if primary else None,
             "base_cut": last["cut_no"], "target_cut": target,
+            "numbering": "inferred" if inferred else "confirmed",
             "target_distance_m": round((last["distance_m"] or 0) + self.cfg.face.step_m, 3),
             "values": primary["values"] if primary else [],
             "series": series, "missing": missing,
@@ -402,6 +407,12 @@ class Service:
         """处理新到的一刀，返回推送消息。重复刀号忽略。"""
         t_all = time.perf_counter()
         cut_no = cut["cut_no"]
+        numbering = self.db.get_numbering(self.face)
+        confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
+        # burn-in（尚未“确认编号无误”）期间，水位之后的新刀不参与评分/训练；
+        # 确认后 numbering_confirmed=1，新刀按正常流程参与评分与训练。
+        inferred = (not bool(numbering.get("numbering_confirmed"))
+                    and int(cut_no) > confirmed_until)
         t0 = time.perf_counter()
         s = self.settings()
         prev = self.db.prev_cuts(self.face, cut_no, 5)
@@ -424,14 +435,16 @@ class Service:
         if not inserted:
             log.info("第 %s 刀已存在，忽略重复接入（来源 %s，判定 %.0f ms）", cut_no, source_tag, qc_ms)
             return []
-        msgs = [("reading", {**cut, "status": status, "source": source_tag, "qc": qc, "excluded": excluded})]
+        msgs = [("reading", {**cut, "status": status, "source": source_tag, "qc": qc,
+                             "excluded": excluded,
+                             "numbering": "inferred" if inferred else "confirmed"})]
 
         # 评分：本刀实测 vs 之前对本刀的各算法预测，以及沿用上一刀基线
         t0 = time.perf_counter()
         preds = self.db.get_predictions(self.face, cut_no)
         escalate_reason = None
         dev_hit = 0
-        if preds and prev:
+        if preds and prev and not inferred:
             real = data.clean(np.array([np.nan if v is None else v for v in cut["values"]]), self.cfg)
             last_row, _, _ = data.matrix_from_cuts(prev[-1:], self.cfg, training=False)
             base = metrics(real, last_row[0])
@@ -710,6 +723,19 @@ class Service:
         with self._forecast_lock_guard:
             return self._forecast_locks.setdefault(algorithm, threading.Lock())
 
+    def numbering_info(self) -> dict:
+        """当前编号/门禁概况；大屏和接口共用。"""
+        state = self.db.get_numbering(self.face)
+        latest = self.db.recent_cuts(self.face, 1)
+        max_cut = int(latest[0]["cut_no"]) if latest else 0
+        until = int(state.get("confirmed_until_cut") or 0)
+        inferred = (not bool(state.get("numbering_confirmed")) and max_cut > until)
+        return {
+            **state,
+            "max_cut": max_cut,
+            "numbering": "inferred" if inferred else "confirmed",
+        }
+
     def status(self) -> dict:
         latest = self.db.recent_cuts(self.face, 1)
         # 支架数以实际数据长度为准；无数据时才退回配置值
@@ -719,6 +745,7 @@ class Service:
             "n_supports": n_supports,
             "latest_cut": ({k: latest[0][k] for k in ("cut_no", "distance_m", "cut_time", "status", "source")}
                            if latest else None),
+            "numbering": self.numbering_info(),
             "model": self.model_info(),
             "algorithms": self.algorithms_info(),
             "live_mae": self.db.live_mae(self.face),

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 
@@ -38,7 +38,8 @@ def _tz_suspect(clock) -> bool:
     return bool(fn()) if callable(fn) else False
 
 
-def make_recognizer(cfg: Config, maintenance_enabled: bool = True) -> CutService:
+def make_recognizer(cfg: Config, maintenance_enabled: bool = True,
+                    numbering: dict | None = None) -> CutService:
     r = cfg.recognizer
     if r is None:
         raise RuntimeError(f"工作面 {cfg.face.id} 缺少 [recognizer] 配置")
@@ -46,7 +47,7 @@ def make_recognizer(cfg: Config, maintenance_enabled: bool = True) -> CutService
     state = cfg.path(r.state)
     if not model.is_file():
         raise FileNotFoundError(f"切刀识别模型不存在：{model}")
-    return CutService(
+    svc = CutService(
         model_file=model, state_file=state,
         supports=int(cfg.face.n_supports), advance=float(cfg.face.step_m),
         start_cut=int(r.start_cut), base_distance=float(r.base_distance_m),
@@ -58,6 +59,16 @@ def make_recognizer(cfg: Config, maintenance_enabled: bool = True) -> CutService
         fill_value=float(r.fill_value), threshold=r.threshold,
         min_gap_bins=r.min_gap_bins, valid_ratio_min=r.valid_ratio_min,
     )
+    # 操作员锚点存在库里，优先于旧 state/config；这样停机期间改的锚点重启也生效。
+    # 只允许“向前”，避免库里的旧值把已经落盘的事件编号拉回去造成撞号。
+    if numbering:
+        next_cut = numbering.get("next_cut_no")
+        next_dist = numbering.get("next_distance_m")
+        current = svc.numbering_snapshot()
+        if (next_cut is not None and next_dist is not None
+                and int(next_cut) >= int(current["next_cut_no"])):
+            svc.set_anchor(int(next_cut), float(next_dist))
+    return svc
 
 
 def _parse_until(value) -> datetime | None:
@@ -121,13 +132,73 @@ async def _wake_or_sleep(rt, seconds: float) -> bool:
     return reconnect_requested
 
 
-async def _ingest(rt, run, recognizer, frame) -> None:
+async def _ingest_cycle(rt, cfg: Config, run, recognizer, publish, frame) -> int:
+    """采集一轮 + 消费新增候选刀；整段持有 ingest_lock。
+
+    锚点/回溯重编号接口也拿同一把锁，保证不会出现“改号改到一半又来了新刀”。
+    """
     lock = getattr(rt, "ingest_lock", None)
+
+    async def body() -> int:
+        await run(recognizer.ingest, frame, False)
+        events = recognizer.take_new_events()
+        for e in events:
+            await _ingest_event(rt, cfg, recognizer, run, publish, e,
+                                origin="opcua", swallow=False)
+        return len(events)
+
     if lock is None:
-        await run(recognizer.ingest, frame, False)
-        return
+        return await body()
     async with lock:
-        await run(recognizer.ingest, frame, False)
+        return await body()
+
+
+# 原始分钟证据保留 7 天；每 6 小时清一次即可，不必每分钟扫表。
+MINUTES_KEEP_DAYS = 7
+_PRUNE_EVERY_SECONDS = 6 * 3600
+_last_prune: dict[str, float] = {}
+
+
+async def _persist_minutes(rt, cfg: Config, rows: list[dict], run=None) -> None:
+    """把一轮采集压成"每分钟一行"落盘，供事后核对漏检/误检。
+
+    只做证据留存，不参与计刀；失败不影响采集主链路。
+    """
+    db = getattr(rt, "db", None)
+    if db is None or not rows:
+        return
+    stamp = rows[0].get("采集时间")
+    if not stamp:
+        return
+    n = int(cfg.face.n_supports)
+    by_index = {}
+    for row in rows:
+        try:
+            by_index[int(row.get("支架编号"))] = row
+        except (TypeError, ValueError):
+            continue
+    left = [by_index.get(i, {}).get("左前立柱压力") for i in range(1, n + 1)]
+    right = [by_index.get(i, {}).get("右前立柱压力") for i in range(1, n + 1)]
+    try:
+        if run is not None:
+            await run(db.upsert_minute, rt.face_id, stamp, left, right)
+        else:
+            db.upsert_minute(rt.face_id, stamp, left, right)
+    except Exception:
+        log.exception("face=%s 原始分钟证据落盘失败（%s）", rt.face_id, stamp)
+        return
+    now = asyncio.get_running_loop().time()
+    if now - _last_prune.get(rt.face_id, 0.0) < _PRUNE_EVERY_SECONDS:
+        return
+    _last_prune[rt.face_id] = now
+    cutoff = (datetime.now() - timedelta(days=MINUTES_KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        if run is not None:
+            await run(db.prune_minutes, rt.face_id, cutoff)
+        else:
+            db.prune_minutes(rt.face_id, cutoff)
+    except Exception:
+        log.exception("face=%s 清理过期分钟证据失败", rt.face_id)
 
 
 def _cut_from_event(cfg: Config, event: dict) -> dict | None:
@@ -211,7 +282,10 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
     rt.opc_update(task_running=True, startup_ok=None, startup_error=None)
     try:
         # 检修期间继续采集：由识别内核按行时间门控，禁止新增候选刀（Q35=B）。
-        recognizer = await run(make_recognizer, cfg, True)
+        db = getattr(rt, "db", None)
+        numbering = await run(db.get_numbering, rt.face_id) if db is not None else None
+        recognizer = await run(make_recognizer, cfg, True, numbering)
+        rt.recognizer = recognizer
     except Exception as exc:
         rt.opc_update(connected=False, last_error=str(exc), last_error_at=_now(),
                       startup_ok=False, startup_error=str(exc), task_running=False)
@@ -331,14 +405,11 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                         await open_gap("tz_suspect")
                     elif rows:
                         rt.opc_update(last_read_at=_now(), last_error=None, last_error_at=None)
+                        await _persist_minutes(rt, cfg, rows, run)
                         frame = pd.DataFrame(rows)
-                        await _ingest(rt, run, recognizer, frame)
-                        events = recognizer.take_new_events()
-                        for e in events:
-                            await _ingest_event(rt, cfg, recognizer, run, publish, e,
-                                                origin="opcua", swallow=False)
+                        added = await _ingest_cycle(rt, cfg, run, recognizer, publish, frame)
                         log.debug("face=%s OPC 采集 %d 行，新增候选刀 %d 条",
-                                  rt.face_id, len(rows), len(events))
+                                  rt.face_id, len(rows), added)
                         await close_gap()
                     if await _wake_or_sleep(rt, interval):
                         # 手动“重连 OPC”：关闭当前连接，回到外层重新 connect。
@@ -365,6 +436,7 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                 await reader.close()
                 await _wake_or_sleep(rt, retry)
     finally:
+        rt.recognizer = None
         rt.opc_update(connected=False, task_running=False, maintenance_paused=False,
                       clock=clock.snapshot())
         await reader.close()

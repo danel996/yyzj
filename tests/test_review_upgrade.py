@@ -83,6 +83,7 @@ def test_regression_escalates_current_cut(cfg, tmp_path):
     svc = Service(c, db)
     n = c.face.n_supports
     _insert(db, c, 1, [35.0] * n)
+    db.confirm_numbering(c.face.id, 3)   # 编号已确认，才参与评分升级
     db.save_prediction(c.face.id, 2, 1, "v0001", [30.0] * n)
     db.save_prediction(c.face.id, 3, 2, "v0001", [30.0] * n)
 
@@ -103,6 +104,7 @@ def test_deviation_escalates_current_cut(cfg, tmp_path):
     svc = Service(c, db)
     n = c.face.n_supports
     _insert(db, c, 1, [30.0] * n)
+    db.confirm_numbering(c.face.id, 2)   # 编号已确认，才参与偏差升级
     db.save_prediction(c.face.id, 2, 1, "v0001", [30.0] * n)
 
     values = [30.0] * n

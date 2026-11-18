@@ -13,7 +13,7 @@ from yyzj.core.algorithm_spec import validity_report
 from yyzj.core.algorithms import primary_algorithm
 from yyzj.core import bundle
 from yyzj.ingest.opcua import loop as opc_loop
-from yyzj.ingest.recognizer import CutService
+from tests._util import CutService
 from yyzj.server.hub import Hub, message
 from yyzj.storage.db import Db
 from tests._util import DEFAULT_MODEL, load_test_config

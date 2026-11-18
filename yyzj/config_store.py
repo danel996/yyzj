@@ -177,6 +177,40 @@ class ConfigStore:
                 source.pop("advance_per_cut_m", None)
                 c.execute("UPDATE faces SET source=? WHERE id=?",
                           (json.dumps(source, ensure_ascii=False), row["id"]))
+        # 识别模型改为“面启用版本 → 内置 40180”，旧 recognizer.model 路径直接丢弃。
+        for row in c.execute("SELECT id, recognizer FROM faces").fetchall():
+            try:
+                recognizer = json.loads(row["recognizer"]) if row["recognizer"] else None
+            except (TypeError, ValueError):
+                continue
+            if isinstance(recognizer, dict) and "model" in recognizer:
+                recognizer.pop("model", None)
+                c.execute("UPDATE faces SET recognizer=? WHERE id=?",
+                          (json.dumps(recognizer, ensure_ascii=False), row["id"]))
+                c.execute(
+                    "INSERT INTO audit_log(ts, action, face_id, detail, client)"
+                    " VALUES (?, 'face.migrate_recognizer', ?, ?, 'config')",
+                    (now_text(), row["id"],
+                     json.dumps({"removed": ["recognizer.model"]}, ensure_ascii=False)),
+                )
+        # 兼容更早版本的按面配置表：若 recognizer 曾写在 face_config 里，同样去掉 model。
+        for row in c.execute(
+                "SELECT face_id, data FROM face_config WHERE section='recognizer'").fetchall():
+            try:
+                data = json.loads(row["data"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(data, dict) and "model" in data:
+                data.pop("model", None)
+                c.execute("UPDATE face_config SET data=? WHERE face_id=? AND section='recognizer'",
+                          (json.dumps(data, ensure_ascii=False, sort_keys=True), row["face_id"]))
+                c.execute(
+                    "INSERT INTO audit_log(ts, action, face_id, detail, client)"
+                    " VALUES (?, 'face.migrate_recognizer', ?, ?, 'config')",
+                    (now_text(), row["face_id"],
+                     json.dumps({"table": "face_config", "removed": ["recognizer.model"]},
+                                ensure_ascii=False)),
+                )
 
     # ---------- 全局配置 ----------
     def list_global(self) -> dict[str, dict]:
@@ -383,6 +417,20 @@ class ConfigStore:
             cur = c.execute(
                 "UPDATE faces SET history_meta=?, updated_at=? WHERE id=?",
                 (json.dumps(meta, ensure_ascii=False), stamp, face_id),
+            )
+            if cur.rowcount != 1:
+                raise KeyError(face_id)
+        row = self.get_face(face_id)
+        assert row is not None
+        return row
+
+    def set_history_source(self, face_id: str, filename: str) -> dict:
+        """记录最近一次历史导入的来源文件名（仅展示/追溯，不参与任何判定）。"""
+        stamp = now_text()
+        with self.conn() as c:
+            cur = c.execute(
+                "UPDATE faces SET history_xlsx=?, updated_at=? WHERE id=?",
+                (Path(filename).name if filename else "", stamp, face_id),
             )
             if cur.rowcount != 1:
                 raise KeyError(face_id)

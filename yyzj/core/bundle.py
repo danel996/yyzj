@@ -22,11 +22,26 @@ FEATURE_VERSION = 1
 
 REQUIRED_FILES = {name: spec.required_files for name, spec in ALGORITHM_SPECS.items()}
 STRIP_FILES = {name: spec.strip_files for name, spec in ALGORITHM_SPECS.items()}
+# 识别模型版本放在 models/recognizer/ 下，预测模型的版本扫描/清理必须跳过。
+RESERVED_VERSION_DIRS = {"recognizer"}
+
+
+def version_dir(models_dir: Path, version: str) -> Path | None:
+    """预测模型版本目录；保留目录或非法版本名返回 None，避免误删识别模型。"""
+    name = str(version or "")
+    if not name or name in RESERVED_VERSION_DIRS or name in (".", ".."):
+        return None
+    if "/" in name or "\\" in name:
+        return None
+    return Path(models_dir) / name
 
 
 def _meta(models_dir: Path, version: str) -> dict:
+    d = version_dir(models_dir, version)
+    if d is None:
+        return {}
     try:
-        return json.loads((models_dir / version / "meta.json").read_text(encoding="utf-8"))
+        return json.loads((d / "meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -49,20 +64,22 @@ def required_files(models_dir: Path, version: str) -> tuple[str, ...]:
 
 def available(models_dir: Path, version: str) -> bool:
     """模型文件是否齐全。清理策略只删权重、保留 meta.json，因此不能只看 meta.json 是否存在。"""
-    d = models_dir / version
+    d = version_dir(models_dir, version)
+    if d is None:
+        return False
     return all((d / f).exists() for f in required_files(models_dir, version))
 
 
 def remove(models_dir: Path, version: str) -> None:
-    d = models_dir / version
-    if d.exists():
+    d = version_dir(models_dir, version)
+    if d is not None and d.exists():
         shutil.rmtree(d)
 
 
 def strip(models_dir: Path, version: str) -> bool:
     """只删权重与图，保留 meta.json 与目录（版本记录仍可在大屏上查看）。返回是否删除了文件。"""
-    d = models_dir / version
-    if not d.exists():
+    d = version_dir(models_dir, version)
+    if d is None or not d.exists():
         return False
     alg = algorithm_of(models_dir, version)
     files = STRIP_FILES.get(alg, STRIP_FILES["RF_LSTM"])
@@ -98,6 +115,8 @@ def _close(actual: float | None, expected: float | None, *, rel: float, abs_: fl
 
 def validate(models_dir: Path, version: str, cfg, algorithm: str) -> tuple[bool, str]:
     """加载前校验模型与当前工作面/代码是否匹配；返回 (ok, reason)。"""
+    if version_dir(models_dir, version) is None:
+        return False, f"非法模型版本号：{version}"
     if not available(models_dir, version):
         return False, f"模型文件缺失：{version}（需重新训练该算法）"
     meta = _meta(models_dir, version)

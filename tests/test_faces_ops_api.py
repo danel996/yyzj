@@ -1,10 +1,12 @@
 """工作面 CRUD、任务、重置、系统配置。"""
 import pathlib
+from datetime import datetime
 
 from fastapi.testclient import TestClient
 
 from tests._util import load_test_config
 from yyzj.server.app import create_app
+from yyzj.storage.db import Db
 
 
 def _client(tmp_path):
@@ -63,6 +65,28 @@ def test_delete_face_removes_config(tmp_path):
         assert client.get("/api/v1/faces").json() == []
 
 
+def test_recognizer_status_and_training_job(tmp_path):
+    client, _ = _client(tmp_path)
+    with client:
+        res = client.get("/api/v1/faces/40109/recognizer")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["current"]["source"] == "builtin"
+        assert data["current"]["face"] == "40180"
+        assert "221" in data["current"]["warning"]
+        assert data["progress"]["min_cuts"] >= 1
+        assert data["versions"] == []
+
+        res = client.post("/api/v1/faces/40109/recognizer/train", json={"force": False})
+        assert res.status_code == 200, res.text
+        job = res.json()["job"]
+        assert job["kind"] == "recognizer" and job["status"] == "queued"
+        assert client.post(f"/api/v1/jobs/{job['id']}/cancel").status_code == 200
+
+        res = client.post("/api/v1/faces/40109/recognizer/v9999/activate")
+        assert res.status_code == 422
+
+
 def test_system_config_update_requires_restart(tmp_path):
     client, _ = _client(tmp_path)
     with client:
@@ -73,6 +97,23 @@ def test_system_config_update_requires_restart(tmp_path):
         assert res.status_code == 200, res.text
         assert res.json()["restart_required"] is True
         assert client.get("/api/v1/healthz").json()["restart_required"] is True
+
+
+def test_opc_trend_aggregates_minutes_and_cuts(tmp_path):
+    """/opc/trend 在服务端聚合成均值/峰值：分钟证据与最近几刀都不回传 172 路原始数组。"""
+    client, cfg = _client(tmp_path)
+    with client:
+        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        db = Db(cfg.db_path)
+        # 0/200 视为无效；None 跳过。有效值 10/20 → 均值 15、峰值 20。
+        db.upsert_minute("40109", stamp, [10, 20, None, 200], [1, 2, 3, 4])
+        db.insert_cut("40109", 1, 0.0, stamp, [10, 20, None, 200],
+                      "mock", "auto_approved", {})
+        data = client.get("/api/v1/opc/trend?minutes=60&cuts=5").json()
+        assert data["minutes"][-1] == {"minute": stamp, "avg": 15.0, "max": 20.0}
+        assert data["cuts"][-1]["cut_no"] == 1
+        assert data["cuts"][-1]["avg"] == 15.0
+        assert data["cuts"][-1]["max"] == 20.0
 
 
 def test_opc_test_reports_bad_source_without_saving(tmp_path):

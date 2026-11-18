@@ -1,21 +1,16 @@
 <template>
-  <el-drawer
+  <el-dialog
     v-model="visible"
-    class="screen-drawer model-drawer"
-    size="880px"
-    direction="rtl"
-    :with-header="false"
-    :modal="false"
+    class="screen-dialog model-dialog"
+    title="模型管理"
+    width="880px"
     :close-on-click-modal="false"
+    @open="handleOpen"
+    @close="handleClose"
   >
-    <div class="drawer-inner">
-      <div class="drawer-head">
-        <span class="drawer-title">模型管理</span>
-        <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
-      </div>
-
-      <!-- 数据源 / 在线版本与实测 MAE / 训练陈旧度：原顶栏状态，迁入设置抽屉 -->
-      <div class="drawer-status">
+    <div class="dialog-inner">
+      <!-- 数据源 / 在线版本与实测 MAE / 训练陈旧度：原顶栏状态，迁入设置对话框 -->
+      <div class="dialog-status">
         <span class="srv-chip" title="数据来源：仿真 / 现场">数据源 <b>{{ sourceText }}</b></span>
         <span class="srv-chip" title="当前在线版本与最近 30 刀实测误差">
           <b>{{ modelText }}</b>
@@ -31,14 +26,14 @@
         </span>
       </div>
 
-      <div class="drawer-row">
+      <div class="dialog-row">
         <span>审核模式</span>
         <el-select v-model="form.review_mode" style="width: 260px" @change="handleReviewModeChange">
           <el-option v-for="(label, value) in REVIEW_MODE_TEXT" :key="value" :label="label" :value="value" />
         </el-select>
       </div>
 
-      <div class="drawer-row">
+      <div class="dialog-row">
         <span>新模型通过对比后自动上线</span>
         <el-switch v-model="form.auto_promote" @change="handleAutoPromoteChange" />
         <span>每</span>
@@ -52,7 +47,7 @@
         <span>刀自动训练</span>
       </div>
 
-      <div class="drawer-row">
+      <div class="dialog-row">
         <span>预警</span>
         <el-input-number
           v-model="form.warn_mpa"
@@ -74,14 +69,15 @@
         <el-button type="success" plain @click="handleSaveSettings">保存设置</el-button>
       </div>
 
-      <div class="drawer-row">
+      <div class="dialog-row">
         <el-button @click="handleTrain('finetune')">立即增量训练</el-button>
         <el-button @click="handleTrain('full')">立即全量训练</el-button>
         <span class="train-state">{{ trainState }}</span>
       </div>
 
-      <div class="drawer-list">
-        <el-table :data="models" height="100%" size="small" empty-text="暂无版本" class="model-table">
+      <!-- 版本列表在对话框内滚动：遮罩模式下不能操作大屏，也不能切面 -->
+      <div class="dialog-list">
+        <el-table :data="models" height="300" size="small" empty-text="暂无版本" class="model-table">
           <el-table-column prop="version" label="版本" width="66" />
           <el-table-column label="状态" min-width="74">
             <template #default="{ row }">
@@ -124,7 +120,7 @@
         </el-table>
       </div>
     </div>
-  </el-drawer>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -135,7 +131,8 @@ import { MODEL_STATUS_TEXT, MODEL_TAG, REVIEW_MODE_TEXT, TRAIN_MODE_TEXT } from 
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt } from '@/utils/format';
 
-/** 模型管理抽屉：由顶栏“设置”按钮打开，独立于数据审核抽屉。 */
+/** 模型管理对话框（原抽屉，T19 改为遮罩模式）：由顶栏“设置 → 模型管理”打开。
+ *  打开时不能操作大屏、不能切面；关闭时没点“保存设置”的修改丢弃。 */
 const store = useScreenStore();
 const visible = ref(false);
 const models = ref<ModelVersion[]>([]);
@@ -260,7 +257,7 @@ async function handleAutoPromoteChange(value: boolean | string | number) {
   }, '设置已保存');
 }
 
-/** 审核模式是全局设置，由设置抽屉保存；审核抽屉只读展示 */
+/** 审核模式是全局设置，由设置对话框保存；审核抽屉只读展示 */
 async function handleReviewModeChange(value: ReviewMode) {
   await act(async () => {
     await store.saveSettings({ review_mode: value });
@@ -280,7 +277,7 @@ async function handleSaveSettings() {
 }
 
 async function handleTrain(mode: TrainMode) {
-  // 只提交当前启用的算法（config.toml [algorithm] 决定可选集合）
+  // 只提交当前启用的算法（系统算法配置决定可选集合）
   const algorithm = store.selectedAlgorithms[0] ?? store.algorithmOptions[0];
   await act(async () => {
     await requestTrain(mode, algorithm);
@@ -306,8 +303,6 @@ async function handleActivate(version: string) {
 
 function open() {
   visible.value = true;
-  fillSettings();
-  void loadModels();
 }
 
 function close() {
@@ -317,6 +312,16 @@ function close() {
 function toggle() {
   if (visible.value) close();
   else open();
+}
+
+function handleOpen() {
+  fillSettings();
+  void loadModels();
+}
+
+/** 关闭时没点“保存设置”的修改丢弃：表单恢复为服务端当前设置 */
+function handleClose() {
+  fillSettings();
 }
 
 watch(
@@ -336,29 +341,14 @@ defineExpose({ open, close, toggle });
 </script>
 
 <style scoped>
-.drawer-inner {
+.dialog-inner {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 100%;
   min-height: 0;
 }
 
-.drawer-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.drawer-title {
-  flex: 1;
-  font-size: 15px;
-  color: #4fc3f7;
-  letter-spacing: 1px;
-}
-
-.drawer-status {
+.dialog-status {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -379,7 +369,7 @@ defineExpose({ open, close, toggle });
   background: rgba(255, 23, 68, 0.15);
 }
 
-.drawer-row {
+.dialog-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -389,15 +379,14 @@ defineExpose({ open, close, toggle });
   flex-shrink: 0;
 }
 
-.drawer-list {
-  flex: 1;
-  min-height: 0;
+.dialog-list {
+  flex-shrink: 0;
   border: 1px solid #1e3a5a;
   border-radius: 3px;
 }
 
 .model-table {
-  height: 100%;
+  width: 100%;
 }
 
 /* 模型版本表列宽固定，禁止单元格换行；空间不足时由列宽保证完整显示 */

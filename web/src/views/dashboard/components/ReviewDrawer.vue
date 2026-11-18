@@ -657,6 +657,20 @@ watch(
   }
 );
 
+// 切换工作面（T12，必须修）：清空旧面的列表/勾选/详情并重新拉取。
+// 绝不能按刀号自动重新选中——两个面的刀号有重叠，会把审核提交到另一个面的同号刀上。
+watch(
+  () => store.faceId,
+  () => {
+    selectedCutNos.value = new Set();
+    selection.value = [];
+    clearDetail();
+    rows.value = [];
+    tableRef.value?.clearSelection();
+    if (visible.value && tab.value === 'review') void loadList(true);
+  }
+);
+
 useEventListener(window, 'resize', resizeDetail);
 
 onUnmounted(() => {

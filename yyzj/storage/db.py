@@ -1,6 +1,7 @@
 """本地库 var/yyzj.db（SQLite WAL），服务进程与训练器共享。
 
 cuts.status: pending | approved | auto_approved | rejected
+cuts.source: history（上传的历史导入） | opcua / mock（实时采集） | sim（仿真）
 model_versions.status: active | candidate | archived | rejected
 """
 from __future__ import annotations
@@ -62,7 +63,7 @@ CREATE TABLE IF NOT EXISTS numbering_state (
     numbering_confirmed INTEGER NOT NULL DEFAULT 0,
     next_cut_no INTEGER, next_distance_m REAL, updated_at TEXT
 );
--- 原始分钟证据：每分钟一行（左右两路数组 JSON），默认保留 7 天
+ -- 原始分钟证据：每分钟一行（左右两路数组 JSON），保留天数见 source.minutes_keep_days
 CREATE TABLE IF NOT EXISTS opc_minutes (
     face_id TEXT NOT NULL, minute TEXT NOT NULL, left TEXT, right TEXT, created_at TEXT,
     PRIMARY KEY (face_id, minute)
@@ -256,6 +257,14 @@ class Db:
         with self.conn() as c:
             r = c.execute("SELECT MAX(cut_no) FROM cuts WHERE face_id=?", (face_id,)).fetchone()
             return int(r[0]) if r[0] is not None else 0
+
+    def cut_times(self, face_id) -> list[str]:
+        """按刀号升序的进刀时间（只取非空）；演示节奏用它算历史刀间隔中位数和时钟起点。"""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT cut_time FROM cuts WHERE face_id=? AND cut_time IS NOT NULL "
+                "AND cut_time<>'' ORDER BY cut_no", (face_id,)).fetchall()
+        return [str(r[0]) for r in rows]
 
     def cut_nos(self, face_id) -> set[int]:
         """该面已入库的所有刀号集合；启动重放用它判断缺口，不用 max_cut 当水位线。"""
@@ -456,6 +465,26 @@ class Db:
                         "right": _loads(r["right"]) or []})
         return out
 
+    def minute_day_count(self, face_id, start=None) -> int:
+        """有效分钟数据覆盖的天数；识别模型训练门槛使用。"""
+        q = "SELECT COUNT(DISTINCT substr(minute, 1, 10)) FROM opc_minutes WHERE face_id=?"
+        args: list = [face_id]
+        if start:
+            q += " AND minute>=?"; args.append(str(start))
+        with self.conn() as c:
+            return int(c.execute(q, args).fetchone()[0])
+
+    def count_confirmed_cuts(self, face_id) -> int:
+        """已确认编号范围内的刀数：编号冻结后全部计入，否则只到 confirmed_until_cut。"""
+        state = self.get_numbering(face_id)
+        until = None if state.get("numbering_confirmed") else int(state.get("confirmed_until_cut") or 0)
+        with self.conn() as c:
+            if until is None:
+                return int(c.execute("SELECT COUNT(*) FROM cuts WHERE face_id=?",
+                                     (face_id,)).fetchone()[0])
+            return int(c.execute("SELECT COUNT(*) FROM cuts WHERE face_id=? AND cut_no<=?",
+                                 (face_id, int(until))).fetchone()[0])
+
     def renumber_apply(self, face_id, from_cut, delta, step) -> dict:
         """burn-in 回溯重编号：cuts/predictions/model_versions/opc_gaps 一次性平移。
 
@@ -513,22 +542,31 @@ class Db:
         counters 表在 BEGIN IMMEDIATE 内递增；首次使用从已有版本号初始化。
         训练失败时版本号会像 rejected 记录一样被消耗，不回收。
         """
+        return self._next_counter_version("model_version", seed_from_versions=True)
+
+    def next_recognizer_version(self) -> str:
+        """识别模型单独编号，与预测模型 vNNNN 互不影响。"""
+        return self._next_counter_version("recognizer_version", seed_from_versions=False)
+
+    def _next_counter_version(self, name: str, *, seed_from_versions: bool) -> str:
         with self.conn() as c:
             c.execute("BEGIN IMMEDIATE")
             row = c.execute(
-                "SELECT value FROM counters WHERE name='model_version'").fetchone()
+                "SELECT value FROM counters WHERE name=?", (name,)).fetchone()
             if row is None:
-                rows = c.execute("SELECT version FROM model_versions").fetchall()
-                nums = [int(r[0][1:]) for r in rows
-                        if r[0] and str(r[0])[1:].isdigit()]
-                last = max(nums) if nums else 0
+                last = 0
+                if seed_from_versions:
+                    rows = c.execute("SELECT version FROM model_versions").fetchall()
+                    nums = [int(r[0][1:]) for r in rows
+                            if r[0] and str(r[0])[1:].isdigit()]
+                    last = max(nums) if nums else 0
                 value = last + 1
-                c.execute("INSERT INTO counters(name, value) VALUES('model_version', ?)",
-                          (value,))
+                c.execute("INSERT INTO counters(name, value) VALUES(?, ?)",
+                          (name, value))
             else:
                 value = int(row[0]) + 1
-                c.execute("UPDATE counters SET value=? WHERE name='model_version'",
-                          (value,))
+                c.execute("UPDATE counters SET value=? WHERE name=?",
+                          (value, name))
             c.execute("COMMIT")
             return f"v{value:04d}"
 
@@ -655,6 +693,14 @@ class Db:
     def delete_setting(self, key: str):
         with self.conn() as c:
             c.execute("DELETE FROM settings WHERE key=?", (key,))
+
+    def recognizer_active(self) -> str | None:
+        """当前启用的按面识别模型版本；空表示使用内置模型。"""
+        value = self.get_settings({"recognizer_active": None}).get("recognizer_active")
+        return str(value) if value else None
+
+    def set_recognizer_active(self, version: str | None) -> None:
+        self.put_settings({"recognizer_active": version or None})
 
     # ---------- events（训练器 → 服务进程的通知队列）----------
     def add_event(self, type_, data) -> int:

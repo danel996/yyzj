@@ -46,18 +46,28 @@ import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
 /**
  * 工作面压力分布 3D 颜色映射图（参照 Origin 的 3d_color_map）。
  *
- * 坐标：x=工作面距离、y=工作面宽度（支架数由数据决定）、z=顶板压力。
- * 实测取服务端 /api/v1/surface 返回的历史 items.values；预测取 forecast
- * （RF_LSTM 未来 1–30 刀连续递推，覆盖 10/20/30 刀），从当前推进位置接续实测，
- * 已推进的距离不再可视化预测值。
+ * 坐标：x=工作面距离、y=工作面宽度（支架数 × 架间距，取自面配置）、z=顶板压力。
+ * 实测取服务端 /api/v1/surface 返回的历史 items.values（被驳回的刀不返回；
+ * 待处理的刀照常画，悬停提示“待处理”）；预测取 forecast（未来 1–30 刀连续递推，
+ * 覆盖 10/20/30 刀），第 h 刀的刀号 = 当前刀 K + h（跳号标定后从 K+1 起算），
+ * 第 1 刀与预测面板用同一份数值，已推进的距离不再可视化预测值。
  */
 const props = defineProps<{ mode: 'actual' | 'prediction' }>();
 
-const FACE_WIDTH = 300;
 const store = useScreenStore();
 const isActual = computed(() => props.mode === 'actual');
 const titleBase = '工作面压力分布';
 const modeText = computed(() => (isActual.value ? '实测' : '预测'));
+
+/** 工作面宽度（T14）：支架数 × 架间距，取自面配置（ALZ 应为 221 × 1.75 = 386.75 m）；
+ *  面配置缺失时退回面长度，再缺失时用旧的 300 m 兜底。 */
+const faceWidth = computed(() => {
+  const face = store.faces.find((item) => item.id === store.faceId);
+  const n = store.surface?.n_supports || store.nSupports;
+  if (face?.support_spacing_m && n) return n * face.support_spacing_m;
+  if (face?.face_length_m) return face.face_length_m;
+  return 300;
+});
 /** 预测数据：切换算法时保留上一份曲面直到新数据到达，避免整块图先消失再重绘 */
 const forecast = computed<SurfaceForecast | null>(() => store.surface?.forecast ?? null);
 /** 所选算法与当前曲面算法不一致 = 正在切换（本地缓存未命中时会出现） */
@@ -237,11 +247,12 @@ function surfaceData(): {
     ?? list[0]?.cut_no
     ?? 0;
   let xMax = 1;
+  const width = faceWidth.value;
   list.forEach((row) => {
     const x = Math.max(0, (row.distance_m ?? row.cut_no) - origin);
     xMax = Math.max(xMax, x);
     for (let i = 0; i < n; i += 1) {
-      const y = ((i + 0.5) / n) * FACE_WIDTH;
+      const y = ((i + 0.5) / n) * width;
       data.push([x, y, fillValue(row.vals, i)]);
     }
   });
@@ -285,10 +296,12 @@ function buildOption() {
         const row = rows.value.find(
           (item) => Math.abs(Math.max(0, (item.distance_m ?? item.cut_no) - origin) - x) < 0.01
         );
+        // 待处理的刀照常画，但悬停提示如实标出（T15）
+        const pendingMark = row && !row.horizon && row.status === 'pending' ? '（待处理）' : '';
         const cutLabel = row?.horizon
           ? `未来第 ${row.horizon} 刀（第 ${row.cut_no} 刀）`
           : row
-            ? `第 ${row.cut_no} 刀`
+            ? `第 ${row.cut_no} 刀${pendingMark}`
             : '';
         return `${params.seriesName}${cutLabel ? `<br>${cutLabel}` : ''}<br>` +
           `工作面距离：${x.toFixed(1)} m<br>工作面长度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
@@ -341,7 +354,7 @@ function buildOption() {
       nameGap: 28,
       nameTextStyle: { color: '#90caf9', fontSize: 9 },
       min: 0,
-      max: FACE_WIDTH,
+      max: faceWidth.value,
       axisLine: { lineStyle: { color: '#90caf9' } },
       axisLabel: { color: '#90caf9', fontSize: 8, margin: 6 }
     },

@@ -25,10 +25,13 @@
     "vue-router": "^4.6.4"
   },
   "devDependencies": {
+    "@pinia/testing": "^2.0.2",
     "@types/node": "^26",
     "@vitejs/plugin-vue": "6.0.9",
     "@vue/compiler-sfc": "3.5.43",
+    "@vue/test-utils": "^2.6.0",
     "autoprefixer": "^10.6.1",
+    "jsdom": "^31.0.1",
     "postcss": "^8.5.28",
     "prettier": "^3.9.9",
     "sass": "1.105.0",

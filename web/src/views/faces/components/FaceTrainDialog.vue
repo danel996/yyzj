@@ -52,7 +52,7 @@
         该工作面没有启用算法，请先在“算法参数”中启用后再训练。
       </el-alert>
       <el-alert v-else-if="!historyReady" type="warning" :closable="false" show-icon>
-        请先在“导入历史数据”步骤完成 xlsx 保存，再开始训练。
+        请先在“导入历史数据”步骤把历史数据写入本地库，再开始训练。
       </el-alert>
       <el-alert v-else-if="missing.length && !jobRunning" type="warning" :closable="false" show-icon>
         <template v-if="trainer.running">
@@ -65,7 +65,7 @@
 
       <div v-if="job" class="job-card" :class="jobTone">
         <div class="job-head">
-          <span>任务 #{{ job.id }}</span>
+          <span>{{ job.kind === 'recognizer' ? '识别模型训练' : '任务' }} #{{ job.id }}</span>
           <span class="job-status">{{ jobStatusText }}</span>
         </div>
         <el-progress :percentage="Math.round((job.progress || 0) * 100)" :stroke-width="8" />
@@ -144,9 +144,7 @@ const job = ref<Job | null>(null);
 const parallelMode = ref(false);
 
 const historyCuts = computed(() => detail.value?.runtime?.db_max_cut ?? 0);
-const historyReady = computed(
-  () => Boolean(detail.value?.profile.history_xlsx) || historyCuts.value > 0
-);
+const historyReady = computed(() => historyCuts.value > 0);
 const readyCount = ref(0);
 const algorithmCount = ref(0);
 const trainingLoaded = ref(false);
@@ -190,7 +188,7 @@ const primaryText = computed(() => {
 const primaryTitle = computed(() => {
   if (!trainer.value.running) return '启动训练器进程，启动后才能提交训练任务';
   if (trainingLoaded.value && algorithmCount.value === 0) return '未启用算法，请先在“算法参数”中启用';
-  if (!historyReady.value) return '请先在“导入历史数据”步骤完成 xlsx 保存';
+  if (!historyReady.value) return '请先在“导入历史数据”步骤把历史数据写入本地库';
   if (allReady.value) return '使用当前历史数据重新训练全部算法';
   if (hasReady.value) return '只重新训练尚未就绪的算法';
   return '开始训练全部算法';
@@ -207,7 +205,7 @@ const primaryLoading = computed(() => {
 const secondaryTitle = computed(() =>
   historyReady.value
     ? '重新训练全部算法（会覆盖现有模型）'
-    : '请先在“导入历史数据”步骤完成 xlsx 保存'
+    : '请先在“导入历史数据”步骤把历史数据写入本地库'
 );
 
 const jobStatusText = computed(() => {
@@ -279,13 +277,33 @@ async function loadTrainer() {
   }
 }
 
+/** 训练模型的入口既有整体初始化（bootstrap）也有单算法训练（train），都要展示。 */
+const TRAIN_JOB_KINDS = new Set(['bootstrap', 'train']);
+const ACTIVE_JOB_STATUS = ['queued', 'running', 'cancelling'];
+
+/**
+ * 同一工作面同一时刻只允许一个任务（含识别模型训练）。
+ * 只要有进行中的任务就优先展示它，否则展示最近一次训练类任务，
+ * 避免界面认为“没有任务”而服务端提示“已有任务”。
+ */
 async function loadLatestJob() {
   try {
-    const jobs = await api.fetchJobs({ face: faceId.value, limit: 1 });
-    job.value = jobs[0] || null;
+    const jobs = await api.fetchJobs({ face: faceId.value, limit: 20 });
+    job.value = jobs.find((item) => ACTIVE_JOB_STATUS.includes(item.status))
+      || jobs.find((item) => TRAIN_JOB_KINDS.has(item.kind))
+      || null;
   } catch {
     // 保留上一次状态
   }
+}
+
+/** 提交失败时核对服务端：若其实已有进行中的任务（冲突或界面状态过期），改为显示并跟踪它。 */
+async function adoptRunningJob(): Promise<boolean> {
+  await loadLatestJob();
+  if (!jobRunning.value) return false;
+  ElMessage.warning(`该工作面已有任务 #${job.value?.id} 正在进行，已切换为显示该任务`);
+  startPolling();
+  return true;
 }
 
 async function loadFaceTraining() {
@@ -369,7 +387,9 @@ async function startTraining() {
     await Promise.all([loadTrainer(), loadFaceTraining()]);
     startPolling();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '训练任务提交失败');
+    if (!(await adoptRunningJob())) {
+      ElMessage.error(error instanceof Error ? error.message : '训练任务提交失败');
+    }
   } finally {
     starting.value = false;
   }
@@ -399,7 +419,9 @@ async function retrainAll() {
     await Promise.all([loadTrainer(), loadFaceTraining()]);
     startPolling();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '训练任务提交失败');
+    if (!(await adoptRunningJob())) {
+      ElMessage.error(error instanceof Error ? error.message : '训练任务提交失败');
+    }
   } finally {
     retraining.value = false;
   }

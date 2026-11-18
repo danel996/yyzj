@@ -25,6 +25,11 @@
         </span>
       </div>
 
+      <el-alert type="info" :closable="false" show-icon class="warn-item">
+        历史数据会直接写入本地库，之后训练只读库；xlsx 不再保留副本。
+        每个工作面只允许导入一次，导入后不可覆盖——改历史请删除工作面后重建。
+      </el-alert>
+
       <div v-if="xlsx" class="xlsx-summary">
         <div class="summary-title">{{ xlsx.file }}</div>
         <div class="summary-grid">
@@ -64,8 +69,8 @@
 
     <template #footer>
       <el-button size="small" @click="visible = false">取消</el-button>
-      <el-button size="small" type="primary" :loading="saving" :disabled="!xlsx || supportsMismatch || blockingIssues.length > 0 || stepBlocking" @click="save">
-        保存并进入训练
+      <el-button size="small" type="primary" :loading="saving" :disabled="!xlsx || !pendingFile || supportsMismatch || blockingIssues.length > 0 || stepBlocking" @click="save">
+        导入并入库
       </el-button>
     </template>
   </el-dialog>
@@ -88,6 +93,7 @@ const saving = ref(false);
 const faceId = ref('');
 const detail = ref<FaceDetail | null>(null);
 const xlsx = ref<XlsxSummary | null>(null);
+const pendingFile = ref<File | null>(null);
 const spacingInput = ref<number | null>(null);
 
 const supportsMismatch = computed(
@@ -118,6 +124,7 @@ async function open(id: string) {
   loading.value = true;
   detail.value = null;
   xlsx.value = null;
+  pendingFile.value = null;
   try {
     detail.value = await api.fetchFace(id);
     spacingInput.value = detail.value.profile.support_spacing_m ?? null;
@@ -132,9 +139,12 @@ async function open(id: string) {
 async function handleUpload(options: { file: File }) {
   uploading.value = true;
   try {
-    xlsx.value = await api.uploadFaceXlsx(faceId.value, options.file);
+    pendingFile.value = options.file;
+    xlsx.value = await api.validateFaceXlsx(options.file, faceId.value);
     ElMessage.success('xlsx 解析完成');
   } catch (error) {
+    pendingFile.value = null;
+    xlsx.value = null;
     ElMessage.error(error instanceof Error ? error.message : '上传失败');
   } finally {
     uploading.value = false;
@@ -142,17 +152,17 @@ async function handleUpload(options: { file: File }) {
 }
 
 async function save() {
-  if (!detail.value || !xlsx.value) return;
+  if (!detail.value || !xlsx.value || !pendingFile.value) return;
   if (supportsMismatch.value) {
-    ElMessage.error('支架数不一致，无法保存');
+    ElMessage.error('支架数不一致，无法导入');
     return;
   }
   saving.value = true;
   try {
+    // 先落工作面参数（几何/起始刀号），再把历史写进库：导入时要用新几何做校验。
     const payload = {
       ...detail.value.profile,
       revision: detail.value.revision,
-      history_xlsx: xlsx.value.relative_path,
       support_spacing_m: spacingInput.value ?? xlsx.value.support_spacing_m ?? detail.value.profile.support_spacing_m,
       face_length_m: xlsx.value.face_length_m ?? detail.value.profile.face_length_m,
       recognizer: {
@@ -163,15 +173,17 @@ async function save() {
     };
     const saved = await api.updateFace(faceId.value, payload);
     emit('saved', faceId.value);
-    visible.value = false;
     if (saved.restart_required?.length) {
-      ElMessage.warning('历史数据已保存；请先重启 serve 后再进入训练');
+      ElMessage.warning('工作面参数已保存；请先重启 serve，再重新导入历史数据');
+      visible.value = false;
       return;
     }
-    ElMessage.success('历史数据已保存；请确认训练方式后手动点击“开始训练”');
+    const result = await api.importFaceXlsx(faceId.value, pendingFile.value);
+    visible.value = false;
+    ElMessage.success(`历史数据已入库 ${result.imported ?? xlsx.value.cuts} 刀`);
     emit('ready', faceId.value);
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存失败');
+    ElMessage.error(error instanceof Error ? error.message : '导入失败');
   } finally {
     saving.value = false;
   }

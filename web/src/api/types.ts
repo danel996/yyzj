@@ -7,7 +7,7 @@ export type ReviewMode = 'hybrid' | 'manual';
 export type AlertLevel = 0 | 1 | 2;
 export type TrainMode = 'finetune' | 'full';
 
-/** 一刀 172 个支架的读数，{@link null} 表示缺测 */
+/** 一刀全部支架的读数（支架数由面配置决定），{@link null} 表示缺测 */
 export type CutValues = (number | null)[];
 
 export interface QcIssue {
@@ -79,10 +79,28 @@ export interface HydraulicCut {
   numbering?: 'confirmed' | 'inferred';
 }
 
+/** OPC 采集周期内的实时轮廓（WS live / snapshot.live）：不是已落库的一刀 */
+export interface LiveReading {
+  values: CutValues;
+  /** 采集时间（服务端/OPC 墙上时间） */
+  at?: string | null;
+  /** 当前刀号 K（识别内核 next_cut_no − 1）：最近识别出的那一刀，
+   *  不是“正在采集的下一刀”；标定后由后端立即重推为新刀号 */
+  cut_no?: number | null;
+  /** 当前刀 K 的推进距离（next_distance_m − 一步） */
+  distance_m?: number | null;
+  /** 当前刀 K 的编号状态（推断/已确认）；与 reading.numbering 分开推送 */
+  numbering?: 'confirmed' | 'inferred' | null;
+}
+
 export interface Prediction {
   model_version: string | null;
+  /** 基准刀 M（库内末刀）：预测仍用它推理 */
   base_cut: number;
+  /** 目标刀 = 当前刀 K + 1（标定后取标定的下一刀） */
   target_cut: number;
+  /** 缺口刀数 = target − base − 1：标定跳号时 base 与 target 之间没有实测的刀数；没有缺口为 0 */
+  gap_cuts?: number;
   target_distance_m?: number;
   values: CutValues;
   /** 多算法：每个算法一条（顶层 values 仍取主算法，兼容旧代码） */
@@ -96,7 +114,7 @@ export interface Prediction {
   created_at?: string;
 }
 
-/** 单个算法的一条预测曲线（下一刀 172 个支架） */
+/** 单个算法的一条预测曲线（下一刀全部支架） */
 export interface AlgorithmSeries {
   algorithm: string;
   title: string;
@@ -104,6 +122,17 @@ export interface AlgorithmSeries {
   values: CutValues;
   lo?: CutValues | null;
   hi?: CutValues | null;
+}
+
+/** 当初对某一刀做的预测（GET /predictions/{cut_no}）：输出面板“#K 实测 vs #K 预测”用 */
+export interface CutPredictions {
+  face: string;
+  cut_no: number;
+  algorithms: Record<string, {
+    values: CutValues;
+    model_version: string | null;
+    base_cut: number | null;
+  }>;
 }
 
 /** 算法状态（/status.algorithms、WS algorithms_updated） */
@@ -221,6 +250,8 @@ export interface SurfaceCut {
   cut_time: string | null;
   values: CutValues;
   predicted: CutValues | null;
+  /** 审核状态（approved/auto_approved/pending）：pending 的刀悬停提示“待处理”；被驳回的不返回 */
+  status?: string;
 }
 
 /** 未来某一刀的 RF_LSTM 预测剖面（工作面压力分布预测模式） */
@@ -265,6 +296,8 @@ export interface Snapshot {
   settings: Settings;
   reading: HydraulicCut | null;
   prediction: Prediction | null;
+  /** 当前采集周期的实时轮廓；旧服务端没有该字段 */
+  live?: LiveReading | null;
   alerts: AlertItem[];
   /** 快照构建前的最后一条消息序号；前端据此忽略重复/滞后的增量消息 */
   last_seq?: number;
@@ -336,6 +369,20 @@ export interface OpcStatus {
     error: string | null;
     warning: string | null;
   };
+  /** mock 演示面的节奏与进度核对；非演示面为 null */
+  demo?: OpcDemoStatus | null;
+}
+
+export interface OpcDemoStatus {
+  cut_seconds: number;
+  refresh_seconds: number;
+  interval_seconds: number;
+  time_step_seconds: number;
+  clock_start: string | null;
+  /** 最近一次核对时 mock 回放的原表刀号 */
+  mock_cut: number | null;
+  /** mock 进度与面刀号不一致时的提示；一致时为 null */
+  mismatch: string | null;
 }
 
 /** /opc/test 单个点位样本 */
@@ -381,7 +428,13 @@ export interface ProfileSource {
   points: string[];
   point_ids: Record<string, string>;
   refresh_seconds: number;
+  /** 原始分钟证据（opc_minutes）保留天数 */
+  minutes_keep_days: number;
   time_step_seconds: number;
+  /** 仅 mock 演示面：演示出刀间隔（秒）；0 = 非演示面。设置后采集周期由后端按 ÷6 推算 */
+  demo_cut_seconds?: number;
+  /** 仅 mock 演示面：业务时间里的刀间隔（秒）；0 = 取历史刀间隔中位数 */
+  demo_interval_seconds?: number;
   tag: string;
   /** 是否启用该面的 OPC 采集任务 */
   enabled: boolean;
@@ -398,7 +451,8 @@ export interface ProfileSource {
 
 /** 工作面 profile 识别参数 */
 export interface ProfileRecognizer {
-  model: string;
+  /** 识别器 ID（recognizers/ 下的目录名）；旧配置缺省按默认识别器 */
+  id?: string;
   state: string;
   decision_minutes: number;
   start_cut: number;
@@ -411,6 +465,79 @@ export interface ProfileRecognizer {
   threshold: number | null;
   min_gap_bins: number | null;
   valid_ratio_min: number | null;
+}
+
+/** 可选识别器（扫描 recognizers/ 得到） */
+export interface RecognizerOption {
+  id: string;
+  title: string;
+  description: string;
+  has_model: boolean;
+  trainable: boolean;
+}
+
+export interface RecognizerList {
+  default: string;
+  items: RecognizerOption[];
+  /** 加载失败而被跳过的识别器目录 → 原因 */
+  errors: Record<string, string>;
+}
+
+/** 识别器与识别模型当前生效信息（内置模型或面训练版本；无模型的识别器 source 为 none） */
+export interface RecognizerInfo {
+  recognizer?: string;
+  title?: string;
+  trainable?: boolean;
+  source: 'builtin' | 'face' | 'none' | 'missing' | string;
+  version: string | null;
+  path: string;
+  face: string;
+  n_supports: number | null;
+  trained_period: string | null;
+  warning: string;
+  ready: boolean;
+}
+
+export interface RecognizerReplayCounts {
+  confirmed: number;
+  predicted: number;
+  matched: number;
+  missed: number;
+  extra: number;
+  recall: number | null;
+  precision: number | null;
+}
+
+/** /faces/{id}/recognizer */
+export interface RecognizerStatus {
+  face: string;
+  current: RecognizerInfo;
+  /** false：识别器无需训练（如逐刀快照），界面禁用训练入口 */
+  trainable?: boolean;
+  message?: string;
+  progress: {
+    confirmed_cuts: number;
+    min_cuts: number;
+    warn_below_cuts: number;
+    days: number;
+    min_days: number;
+    ready: boolean;
+    missing_cuts: number;
+    missing_days: number;
+    small_sample: boolean;
+  } | null;
+  versions: Array<{
+    version: string;
+    ready: boolean;
+    status: string;
+    created_at: string | null;
+    trained_period: string | null;
+    samples: Record<string, unknown>;
+    replay: Record<string, unknown>;
+    active: boolean;
+  }>;
+  keep_versions: number;
+  job?: Job | null;
 }
 
 /** 可编辑的完整工作面配置 */
@@ -452,11 +579,13 @@ export interface FaceSummary {
   connected: boolean;
   maintenance_paused: boolean;
   model_ready: boolean;
+  /** 识别模型当前生效信息（内置 40180 或面训练版本） */
+  recognizer?: RecognizerInfo;
   prediction_ready: Record<string, boolean>;
   /** 部署流程“训练模型”步骤的状态；旧接口没有时前端按 prediction_ready 兜底 */
   training?: FaceTraining | null;
   history_cuts: number | null;
-  /** 是否已导入历史数据 xlsx */
+  /** 历史是否已入库（库里有刀） */
   history_imported: boolean;
   /** 是否已完成首页“配置 OPC”步骤 */
   source_configured: boolean;
@@ -489,6 +618,7 @@ export interface FaceDetail {
   onboarding_reason?: string;
   ready?: boolean;
   missing_algorithms?: string[];
+  recognizer?: RecognizerInfo;
   running: boolean;
   runtime: {
     face_id: string;
@@ -536,7 +666,7 @@ export interface FaceSaveResult {
 
 export interface Job {
   id: number;
-  kind: 'bootstrap' | 'train';
+  kind: 'bootstrap' | 'train' | 'recognizer';
   face_id: string;
   algorithm: string | null;
   mode: string | null;
@@ -596,6 +726,7 @@ export interface HistoryIssue {
 
 export interface XlsxSummary {
   file: string;
+  filename: string;
   relative_path: string;
   sheet: string;
   header_row: number;
@@ -646,7 +777,7 @@ export interface RealtimeMessage<T = unknown> {
   seq?: number;
 }
 
-/** 刀号锚点：GET /faces/{id}/anchor */
+/** 刀号标定：GET /faces/{id}/anchor */
 export interface CutAnchorEstimate {
   hours: number | null;
   production_hours: number | null;
@@ -705,4 +836,28 @@ export interface OpcMinuteRow {
   minute: string;
   left: Array<number | null>;
   right: Array<number | null>;
+}
+
+/** /opc/trend 的分钟聚合点 */
+export interface OpcTrendMinute {
+  minute: string;
+  avg: number | null;
+  max: number | null;
+}
+
+/** /opc/trend 的逐刀聚合点 */
+export interface OpcTrendCut {
+  cut_no: number;
+  distance_m: number | null;
+  cut_time: string | null;
+  avg: number | null;
+  max: number | null;
+}
+
+/** /opc/trend：OPC 弹层“最近数据”小图 */
+export interface OpcTrend {
+  face: string;
+  window_minutes: number;
+  minutes: OpcTrendMinute[];
+  cuts: OpcTrendCut[];
 }

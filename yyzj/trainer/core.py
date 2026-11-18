@@ -5,14 +5,11 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-import numpy as np
-
 from yyzj.config import Config
 from yyzj.core import bundle, data, evaluate
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.algorithm_spec import spec_of
 from yyzj.core.cancel import Cancelled
-from yyzj.core.quality import check_cut
 from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
                                            RECOGNIZER_WARMUP_BINS)
 from yyzj.storage.db import APPROVED, Db, now
@@ -174,94 +171,43 @@ def _put_promote_state(cfg, db, algorithm, value: dict | None):
     db.put_settings({key: value or {}})
 
 
-def _import_history(cfg: Config, db: Db, log=print, *, trust_history: bool = False,
-                    reimport: bool = False, cancel=None) -> dict:
-    """读取并导入历史表；返回 HistoryInfo 字典。
+def _import_history(cfg: Config, db: Db, log=print, *, reimport: bool = False,
+                    cancel=None, path: str | Path | None = None) -> dict:
+    """CLI 重导入入口：读指定 xlsx → 走与上传接口同一条入库路径。
 
-    - 默认按 check_cut() 结果写 auto_approved / pending；
-    - trust_history=True 时全部 auto_approved；
-    - reimport=True 时按刀号覆盖旧记录。
+    正常流程里历史数据由上传接口直接写库，这里只作为运维后门使用。
     """
-    table, info = data.load_history_file(
-        cfg.path(cfg.face.history_xlsx),
+    from yyzj.core.history_import import import_history
+    from yyzj.core import data as _data
+
+    source = cfg.path(str(path)) if path else cfg.path(cfg.face.history_xlsx)
+    if not str(path or cfg.face.history_xlsx).strip():
+        raise ValueError("没有可导入的历史表；请用 --file 指定 xlsx，或先在工作面页面导入")
+    if not source.is_file():
+        raise ValueError(f"历史表不存在：{source}")
+    table, info = _data.load_history_file(
+        source,
         n_supports=int(cfg.face.n_supports),
         support_spacing_m=cfg.face.support_spacing_m,
     )
-    errors = [i for i in info.issues if i.get("level") == "error"]
-    if errors:
-        raise ValueError("历史数据体检未通过：" + "；".join(i["message"] for i in errors))
-    if (info.support_spacing_m is not None and cfg.face.support_spacing_m is not None
-            and abs(float(info.support_spacing_m) - float(cfg.face.support_spacing_m))
-            > max(0.02, float(cfg.face.support_spacing_m) * 0.02)):
-        raise ValueError(f"历史支架间距 {info.support_spacing_m:g} 与工作面 "
-                         f"{float(cfg.face.support_spacing_m):g} 不一致")
-    if (info.step_m is not None
-            and abs(float(info.step_m) - float(cfg.face.step_m))
-            > max(0.05, float(cfg.face.step_m) * 0.05)):
-        raise ValueError(f"历史推进步距 {info.step_m:g} 与工作面 {float(cfg.face.step_m):g} 不一致")
-
-    inserted, approved = 0, 0
-    prev = []
-    for i in range(len(table)):
-        if i % 50 == 0:
-            _check_cancel(cancel)
-        values = [None if not np.isfinite(x) else float(x) for x in table.values[i]]
-        distance = float(table.distance_m[i]) if np.isfinite(table.distance_m[i]) else None
-        cut = {"cut_no": int(table.cut_no[i]), "distance_m": distance,
-               "cut_time": table.cut_time[i], "values": values}
-        qc = check_cut(values, prev[-5:], cut, cfg)
-        status = "auto_approved" if (trust_history or qc["ok"]) else "pending"
-        if status in APPROVED:
-            approved += 1
-        if reimport:
-            existing = db.get_cut(cfg.face.id, cut["cut_no"])
-            if existing is not None and existing.get("reviewer"):
-                # 已人工审核的刀默认不覆盖，避免重导入破坏审核结论
-                log(f"跳过已人工审核的第 {cut['cut_no']} 刀（重导入不覆盖）")
-                prev.append(cut)
-                continue
-            db.upsert_cut(cfg.face.id, cut["cut_no"], distance, cut["cut_time"], values,
-                          "real", status, qc, qc.get("excluded"))
-        else:
-            inserted += db.insert_cut(cfg.face.id, cut["cut_no"], distance, cut["cut_time"], values,
-                                      "real", status, qc, qc.get("excluded"))
-        prev.append(cut)
-    # 历史数据是可信来源：导入后把编号确认水位推到历史末刀；
-    # 现场新刀（> 该水位）在操作员点“确认编号无误”之前不进训练。
-    face = cfg.face.id
-    max_cut = db.max_cut(face)
-    last = db.recent_cuts(face, 1)
-    last_dist = float(last[0]["distance_m"] or 0.0) if last else 0.0
-    cur = db.get_numbering(face)
-    until = max(int(cur.get("confirmed_until_cut") or 0),
-                int(table.cut_no[-1]) if len(table) else 0)
-    fields = {"confirmed_until_cut": until}
-    next_cut = cur.get("next_cut_no")
-    if not next_cut or int(next_cut) <= max_cut:
-        fields.update(next_cut_no=max_cut + 1,
-                      next_distance_m=round(last_dist + float(cfg.face.step_m), 4))
-    db.set_numbering(face, **fields)
-    meta = info.as_dict()
-    meta["approved_cut_count"] = approved
     store = getattr(cfg, "store", None)
-    if store is not None:
-        store.set_history_meta(cfg.face.id, meta)
-    log(f"导入历史 {len(table)} 刀（新增 {inserted}，通过 {approved}）")
-    return meta
+    return import_history(cfg, db, table, info, store=store, log=log,
+                          reimport=reimport, cancel=cancel)
 
 
-def prepare_history(cfg: Config, db: Db, log=print, *, trust_history: bool = False,
-                    reimport: bool = False, cancel=None) -> dict | None:
-    """导入历史数据；已有数据时跳过。
+def prepare_history(cfg: Config, db: Db, log=print, *, reimport: bool = False,
+                    cancel=None, path: str | Path | None = None) -> dict | None:
+    """训练前确认历史已入库；不再负责首次导入。
 
     bootstrap 任务在父进程里只调用一次，随后四个算法 worker 只训练、不再导入；
     避免并发重复插入和多个进程同时读大 xlsx。
     """
     _check_cancel(cancel)
     face = cfg.face.id
-    if db.max_cut(face) == 0 or reimport:
-        return _import_history(cfg, db, log, trust_history=trust_history,
-                               reimport=reimport, cancel=cancel)
+    if db.max_cut(face) == 0 and not reimport:
+        raise ValueError("本地库还没有历史数据；请先在工作面页面“导入历史数据”再训练")
+    if reimport:
+        return _import_history(cfg, db, log, reimport=True, cancel=cancel, path=path)
     log(f"本地库已有 {db.max_cut(face)} 刀，跳过历史导入")
     return None
 
@@ -327,15 +273,14 @@ def train_initial(cfg: Config, db: Db, algorithm: str = DEFAULT_MAIN, *,
 
 
 def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: str = DEFAULT_MAIN,
-              *, trust_history: bool = False, reimport: bool = False, progress=None,
+              *, reimport: bool = False, path: str | Path | None = None, progress=None,
               cancel=None) -> str | None:
-    """导入历史数据并训练/导入初始版本（单算法兼容入口）。
+    """训练/导入初始版本（单算法兼容入口）。
 
     UI 的并行 bootstrap 会先调用 prepare_history，再对每个算法调用
     train_initial；本函数保留给 CLI 和旧的单算法调用。
     """
-    prepare_history(cfg, db, log, trust_history=trust_history,
-                    reimport=reimport, cancel=cancel)
+    prepare_history(cfg, db, log, reimport=reimport, cancel=cancel, path=path)
     return train_initial(cfg, db, algorithm, force=force, progress=progress,
                          cancel=cancel, log=log)
 

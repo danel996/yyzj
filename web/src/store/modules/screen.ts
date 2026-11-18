@@ -7,6 +7,7 @@ import type {
   FaceSummary,
   HydraulicCut,
   LiveMae,
+  LiveReading,
   ModelInfo,
   OpcStatus,
   Prediction,
@@ -18,7 +19,7 @@ import type {
 import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, wsUrl } from '@/config';
 import { SURFACE_WINDOW_CUTS, algorithmText } from '@/constants/screen';
 
-/** 服务端尚未推送设置时的兜底值（与 config.toml 一致，审核默认 hybrid） */
+/** 服务端尚未推送设置时的兜底值（与系统默认配置一致，审核默认 hybrid） */
 const DEFAULT_SETTINGS: Settings = {
   review_mode: 'hybrid',
   auto_promote: true,
@@ -58,12 +59,14 @@ export const useScreenStore = defineStore('screen', () => {
   const pendingThreshold = ref(50);
   const settings = ref<Settings>({ ...DEFAULT_SETTINGS });
   const reading = ref<HydraulicCut | null>(null);
+  /** OPC 每个采集周期推送的当前轮廓：实测面板据此实时刷新，不写入历史/预测 */
+  const liveReading = ref<LiveReading | null>(null);
   const prediction = ref<Prediction | null>(null);
   const alerts = ref<AlertItem[]>([]);
   /** 每个启用算法的版本/陈旧度（/status.algorithms 与 algorithms_updated） */
   const algorithms = ref<Record<string, AlgorithmStatus>>({});
   /** 面板勾选的算法集合：全局共享（预测面板、右侧输出、历史抽屉口径一致）。
-   *  初始为空，由服务端 snapshot.settings.algorithms 初始化；只包含 config.toml 启用的算法。 */
+   *  初始为空，由服务端 snapshot.settings.algorithms 初始化；只包含服务端启用的算法。 */
   const selectedAlgorithms = ref<string[]>([]);
   /** 围岩压力 3D 曲面：最近 N 刀的实测/预测矩阵 */
   const surface = ref<SurfaceData | null>(null);
@@ -85,7 +88,7 @@ export const useScreenStore = defineStore('screen', () => {
   const warnMpa = computed(() => settings.value.warn_mpa);
   const dangerMpa = computed(() => settings.value.danger_mpa);
 
-  /** 服务端启用/可用的算法顺序（来自 config.toml [algorithm]）；缺 algorithms 状态时回退设置里的勾选集 */
+  /** 服务端启用/可用的算法顺序（系统算法配置决定）；缺 algorithms 状态时回退设置里的勾选集 */
   const algorithmOptions = computed<string[]>(() => {
     const keys = Object.keys(algorithms.value || {});
     if (keys.length) return keys;
@@ -108,7 +111,7 @@ export const useScreenStore = defineStore('screen', () => {
     const all = p.series ?? [];
     if (!all.length) {
       // 兼容旧服务端：没有 series 时把顶层 values 当作主算法那一条。
-      // 判有效性而不是长度：全 null 的 172 个值不是“有预测”。
+      // 判有效性而不是长度：全 null 的整组支架值不是“有预测”。
       if (!p.values?.some((value) => value !== null)) return [];
       // 用户明确只选了其他算法时，不能拿未勾选的 RF_LSTM 顶替
       if (selectedAlgorithms.value.length && !selectedAlgorithms.value.includes('RF_LSTM')) return [];
@@ -127,7 +130,7 @@ export const useScreenStore = defineStore('screen', () => {
 
   function applySettings(next: Settings) {
     settings.value = { ...DEFAULT_SETTINGS, ...next };
-    // 勾选集只能落在服务端启用的算法内（config.toml [algorithm]）
+    // 勾选集只能落在服务端启用的算法内（系统算法配置决定可选集合）
     const allowed = new Set(algorithmOptions.value);
     const picked = (next.algorithms ?? []).filter((name) => !allowed.size || allowed.has(name));
     if (picked.length) selectedAlgorithms.value = [...picked];
@@ -167,14 +170,39 @@ export const useScreenStore = defineStore('screen', () => {
     return list;
   }
 
-  /** 拉取当前工作面的 OPC 概况；失败时保留上一次值并记录错误，避免顶栏闪烁。 */
+  /** 拉取当前工作面的 OPC 概况；失败时保留上一次值并记录错误，避免顶栏闪烁。
+   *  发请求时记下面 ID：切面后的旧响应直接丢弃，不写回新面的状态。 */
   async function loadOpcStatus() {
+    const faceAtRequest = faceId.value;
     try {
-      opcStatus.value = await api.fetchOpcStatus();
+      const status = await api.fetchOpcStatus();
+      if (faceAtRequest !== faceId.value) return;   // 旧面的响应，丢弃
+      opcStatus.value = status;
       opcStatusError.value = '';
     } catch (error) {
+      if (faceAtRequest !== faceId.value) return;
       opcStatusError.value = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  /** 清空上一个工作面遗留的全部状态（T10）：
+   *  进大屏或切面后、新面快照到达前，面板应显示空态，不显示上一个面的曲线与角标。 */
+  function resetFaceState() {
+    reading.value = null;
+    liveReading.value = null;
+    prediction.value = null;
+    alerts.value = [];
+    liveMae.value = null;
+    model.value = null;
+    algorithms.value = {};
+    surface.value = null;
+    surfaceCache.clear();
+    surfaceLoading.value = false;
+    trainMessage.value = '';
+    pendingCount.value = 0;
+    pendingBacklog.value = false;
+    opcStatus.value = null;
+    opcStatusError.value = '';
   }
 
   /** 切换工作面：清空当前面的实时/曲面/审核缓存，重连 WebSocket。 */
@@ -185,18 +213,7 @@ export const useScreenStore = defineStore('screen', () => {
     api.setActiveFace(id);
     // active 模式：通知服务端停止旧 OPC 连接并启动新连接；all 模式下仅更新默认面。
     void api.activateFace(id).catch(() => undefined);
-    reading.value = null;
-    prediction.value = null;
-    alerts.value = [];
-    liveMae.value = null;
-    model.value = null;
-    algorithms.value = {};
-    surface.value = null;
-    surfaceCache.clear();
-    pendingCount.value = 0;
-    pendingBacklog.value = false;
-    opcStatus.value = null;
-    opcStatusError.value = '';
+    resetFaceState();
     reviewTick.value += 1;
     modelTick.value += 1;
     disconnect();
@@ -300,6 +317,8 @@ export const useScreenStore = defineStore('screen', () => {
     applyBacklog(snapshot);
     applySettings(snapshot.settings || DEFAULT_SETTINGS);
     reading.value = snapshot.reading;
+    liveReading.value = snapshot.live ?? null;
+    if (snapshot.live?.values?.length) syncSupportCount(snapshot.live.values.length);
     prediction.value = snapshot.prediction;
     alerts.value = [...(snapshot.alerts || [])];
   }
@@ -328,6 +347,13 @@ export const useScreenStore = defineStore('screen', () => {
         // 新刀到达立即刷新一次曲面；30 秒轮询继续作为兜底。
         void loadSurface();
         break;
+      case 'live': {
+        // null 表示 OPC 断开，收起实时曲线；否则按采集周期刷新实测面板。
+        const live = message.data as LiveReading | null;
+        liveReading.value = live ?? null;
+        if (live?.values?.length) syncSupportCount(live.values.length);
+        break;
+      }
       case 'prediction':
         prediction.value = message.data as Prediction;
         break;
@@ -416,12 +442,15 @@ export const useScreenStore = defineStore('screen', () => {
     socket?.close();
     socket = null;
     connected.value = false;
+    // 主动断开后不再有 live 推送，实时曲线保留最后一次已无意义
+    liveReading.value = null;
   }
 
   // ---------- HTTP ----------
   async function loadSurface(limit = SURFACE_WINDOW_CUTS, algorithm = surfaceAlgorithm.value) {
     surfaceAlgorithm.value = algorithm;
     const seq = ++surfaceSeq;
+    const faceAtRequest = faceId.value;
     const cached = surfaceCache.get(algorithm);
     if (cached) {
       // 该算法已加载过：立即切换曲面，再在后台刷新，用户不用盯着“等待预测曲面…”
@@ -432,6 +461,8 @@ export const useScreenStore = defineStore('screen', () => {
     }
     try {
       const data = await api.fetchSurface(limit, algorithm);
+      // 旧面的响应直接丢弃，也不写缓存：切面后不能让 A 面的曲面串到 B 面
+      if (faceAtRequest !== faceId.value) return;
       surfaceCache.set(algorithm, data);
       // 只接受最后一次请求且算法仍是当前选择，快速切换算法时避免旧响应覆盖新曲面
       if (seq === surfaceSeq && surfaceAlgorithm.value === algorithm) surface.value = data;
@@ -443,12 +474,14 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   /** 后台预取其他算法的曲面：首屏渲染完成后调用，切换算法可直接出图。
-   *  预取失败不影响主流程，切换时仍会按需请求。 */
+   *  预取失败不影响主流程，切换时仍会按需请求；切面后旧响应不写缓存。 */
   async function prefetchSurfaces(limit = SURFACE_WINDOW_CUTS) {
     const names = algorithmOptions.value.filter((name) => !surfaceCache.has(name));
     for (const name of names) {
+      const faceAtRequest = faceId.value;
       try {
         const data = await api.fetchSurface(limit, name);
+        if (faceAtRequest !== faceId.value) return;   // 已切面：后面的预取也不必继续
         surfaceCache.set(name, data);
       } catch {
         // 忽略：页面仍可用，切换时重新请求
@@ -467,6 +500,14 @@ export const useScreenStore = defineStore('screen', () => {
     return next;
   }
 
+  /** 保存标定/确认编号后调用：断开重连 WebSocket，用服务端快照刷新
+   *  reading / liveReading / prediction，不等下一个 OPC 周期。 */
+  function resync() {
+    const paused = connectionPaused.value;
+    disconnect();
+    if (!paused) connect();
+  }
+
   return {
     // 状态
     connected,
@@ -481,6 +522,8 @@ export const useScreenStore = defineStore('screen', () => {
     loadOpcStatus,
     setFace,
     init,
+    resetFaceState,
+    resync,
     model,
     algorithms,
     algorithmOptions,
@@ -491,6 +534,7 @@ export const useScreenStore = defineStore('screen', () => {
     pendingThreshold,
     settings,
     reading,
+    liveReading,
     prediction,
     predictionSeries,
     primarySeries,

@@ -198,9 +198,10 @@ const supportRows = computed(() => {
     for (const algorithm of predictionAlgorithms.value) {
       const value2 = algorithm.values[index] ?? null;
       predicted[algorithm.algorithm] = value2;
+      // 偏差统一为“预测 − 实测”（T13）：正值表示预测偏高
       diff[algorithm.algorithm] = value !== null && value2 !== null
         && Number.isFinite(value) && Number.isFinite(value2)
-        ? value - value2
+        ? value2 - value
         : null;
     }
     const primary = predictionAlgorithms.value[0]?.algorithm;
@@ -307,7 +308,7 @@ async function stepCut(delta: number) {
   }
 }
 
-/** 当前刀 172 架实测 + 各算法预测曲线；随「上一刀 / 下一刀」逐刀刷新 */
+/** 当前刀各支架实测 + 各算法预测曲线；随「上一刀 / 下一刀」逐刀刷新 */
 function drawCutChart() {
   const cut = detail.value;
   if (!cut?.values?.length) {
@@ -495,7 +496,7 @@ function exportSupportCsv() {
     point.cut_time ?? '',
     point.value ?? ''
   ]));
-  downloadCsv(`40109_support_${supportNo.value}_history.csv`, rows);
+  downloadCsv(`${store.faceId || 'face'}_support_${supportNo.value}_history.csv`, rows);
 }
 
 function handleTabChange() {
@@ -548,7 +549,7 @@ function exportCutCsv() {
     line.push(row.status);
     rows.push(line);
   });
-  downloadCsv(`40109_cut_${detail.value.cut_no}.csv`, rows);
+  downloadCsv(`${store.faceId || 'face'}_cut_${detail.value.cut_no}.csv`, rows);
 }
 
 watch(
@@ -557,6 +558,19 @@ watch(
     cutChart.resize();
     drawCutChart();
   })
+);
+
+// 切换工作面（T12）：重新加载新面的列表、清空详情与已选刀号，不残留旧面数据
+watch(
+  () => store.faceId,
+  () => {
+    cuts.value = [];
+    cutNo.value = null;
+    detail.value = null;
+    supportTrend.value = [];
+    supportNo.value = null;
+    if (visible.value) void loadAll();
+  }
 );
 
 defineExpose({ open, close });

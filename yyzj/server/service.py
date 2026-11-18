@@ -298,7 +298,15 @@ class Service:
         if not last_cuts:
             return []
         last = last_cuts[0]
-        target = last["cut_no"] + 1
+        # 目标刀取编号状态的“下一刀”（做过刀号标定后 = 标定的下一刀）。
+        # 库里的编号水位只在标定/历史导入时更新，正常采集期间会落后于库内末刀，
+        # 所以取 max(库内末刀 + 1, 编号状态)：标定跳号时编号领先，否则退回末刀 + 1。
+        numbering = self.db.get_numbering(self.face)
+        db_next = numbering.get("next_cut_no")
+        base_cut = int(last["cut_no"])
+        target = max(base_cut + 1, int(db_next)) if db_next is not None else base_cut + 1
+        # 缺口刀数：标定跳号时 base 与 target 之间没有实测数据的刀数；没有缺口时为 0
+        gap_cuts = max(0, int(target) - base_cut - 1)
         # 启用但没有加载的算法（无版本/加载失败）也要在 missing 里给出原因
         missing = {alg: self.unavailable[alg] for alg in enabled_algorithms(self.cfg)
                    if alg not in self.models and alg in self.unavailable}
@@ -335,15 +343,22 @@ class Service:
             })
         # 顶层只认主算法：主算法没产出时留空，绝不拿 series[0] 顶替
         primary = next((s for s in series if s["algorithm"] == self.primary_alg()), None)
-        numbering = self.db.get_numbering(self.face)
         confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
         inferred = (not bool(numbering.get("numbering_confirmed"))
                     and int(target) > confirmed_until)
+        # 目标刀距离：编号状态与目标一致时用标定算好的下一刀距离（跨缺口）；
+        # 否则按“库内末刀 + 一步推进”。
+        if (db_next is not None and int(db_next) == int(target)
+                and numbering.get("next_distance_m") is not None):
+            target_distance = round(float(numbering["next_distance_m"]), 3)
+        else:
+            target_distance = round((last["distance_m"] or 0) + self.cfg.face.step_m, 3)
         self.latest_prediction = {
             "model_version": primary["version"] if primary else None,
-            "base_cut": last["cut_no"], "target_cut": target,
+            "base_cut": base_cut, "target_cut": int(target),
+            "gap_cuts": gap_cuts,
             "numbering": "inferred" if inferred else "confirmed",
-            "target_distance_m": round((last["distance_m"] or 0) + self.cfg.face.step_m, 3),
+            "target_distance_m": target_distance,
             "values": primary["values"] if primary else [],
             "series": series, "missing": missing,
             "primary_missing": primary is None,
@@ -649,6 +664,12 @@ class Service:
 
         默认返回未来 1–30 刀的连续递推，包含 10/20/30 刀：预测曲面必须从当前
         推进位置紧接实测末端，只给 10/20/30 三条会留下 9 刀的空档。
+
+        刀号口径（大屏整改后）：模型递推仍以库内末刀为基准（predict_horizons），
+        但刀号从“标定后的下一刀”（编号状态的 next_cut_no，与 refresh_prediction
+        的目标刀一致）开始：第 h 刀对应 K + h。第 1 刀的数值直接取 refresh_prediction
+        的同一份（latest_prediction），保证 3D 第 1 刀与预测面板完全一致；第 2–30 刀
+        从它往后递推。跳号标定后，3D 曲面同样从标定的下一刀开始，不冒充连续推进。
         """
         algorithm = algorithm or self.primary_alg()
         latest = self.db.recent_cuts(self.face, 1)
@@ -662,7 +683,12 @@ class Service:
             reason = self.unavailable.get(algorithm) or f"{title(algorithm)} 未加载（缺少可用版本）"
             return {"algorithm": algorithm, "items": [], "reason": reason}
         version = rec["version"]
-        key = (algorithm, int(base["cut_no"]), version, tuple(horizons))
+        numbering = self.db.get_numbering(self.face)
+        db_next = numbering.get("next_cut_no")
+        # 目标刀（= 当前刀 K + 1），与 refresh_prediction 同一口径
+        target = (max(int(base["cut_no"]) + 1, int(db_next))
+                  if db_next is not None else int(base["cut_no"]) + 1)
+        key = (algorithm, int(base["cut_no"]), int(target), version, tuple(horizons))
         cached = self._forecast_cache.get(key)
         if cached is not None:
             log.debug("曲面预测命中缓存：%s 第 %s 刀 %d 个 horizon", algorithm, base["cut_no"], len(horizons))
@@ -694,13 +720,32 @@ class Service:
                          algorithm, base["cut_no"], max(horizons), predict_ms)
             step = float(self.cfg.face.step_m)
             base_distance = float(base["distance_m"] or 0)
+            # 第 1 刀的数值：优先用 refresh_prediction 的同一份（与预测面板完全一致）；
+            # latest_prediction 陈旧（基准/目标对不上）时退回递推结果。
+            first_values = ys[0]
+            lp = self.latest_prediction
+            if (isinstance(lp, dict) and int(lp.get("base_cut") or 0) == int(base["cut_no"])
+                    and int(lp.get("target_cut") or 0) == int(target)):
+                s = next((x for x in (lp.get("series") or [])
+                          if x.get("algorithm") == algorithm), None)
+                if s is not None and s.get("values"):
+                    first_values = s["values"]
+            # 第 1 刀（= 标定的下一刀）的推进距离：编号状态与目标一致时用标定距离；
+            # 否则按“库内末刀 + 一步推进”。
+            if (db_next is not None and int(db_next) == int(target)
+                    and numbering.get("next_distance_m") is not None):
+                first_distance = float(numbering["next_distance_m"])
+            else:
+                first_distance = base_distance + step
             items = []
             for h in horizons:
+                values = first_values if int(h) == 1 else ys[int(h) - 1]
                 items.append({
                     "horizon": int(h),
-                    "cut_no": int(base["cut_no"]) + int(h),
-                    "distance_m": round(base_distance + step * int(h), 3),
-                    "values": to_json_values(ys[int(h) - 1]),
+                    # 第 h 刀对应 K + h：跳号标定后刀号如实从 K+1 起算
+                    "cut_no": int(target) + int(h) - 1,
+                    "distance_m": round(first_distance + step * (int(h) - 1), 3),
+                    "values": to_json_values(values),
                 })
             out = {
                 "algorithm": algorithm,
@@ -710,7 +755,7 @@ class Service:
                 "base_distance_m": base["distance_m"],
                 "items": items,
             }
-            # 新刀 / 新版本后旧基准刀的预测已无意义，只保留当前基准刀的缓存
+            # 新刀 / 新版本后旧基准刀的预测已无意义，只保留当前基准刀与目标的缓存
             self._forecast_cache = {
                 k: v for k, v in self._forecast_cache.items()
                 if k[1] == key[1] and k[2] == key[2]

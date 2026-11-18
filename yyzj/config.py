@@ -49,7 +49,8 @@ class FaceCfg:
     support_spacing_m: float | None = None
     # 工作面长度（米）；为空时由 n_supports * support_spacing_m 推导
     face_length_m: float | None = None
-    # 历史宽表（xlsx）路径；bootstrap 导入使用，相对路径基于项目根目录
+    # 最近一次历史导入的来源文件名；仅作展示与追溯，不再是运行必需文件。
+    # 历史数据以本地库 cuts 表为唯一真相源（见 docs/历史数据入库.md）。
     history_xlsx: str = ""
     # 名义单刀周期（分钟）；历史表缺少进刀时间时用它计算 dt，替代“中位数兜底”
     nominal_cut_minutes: float = 90.0
@@ -91,8 +92,7 @@ class AlertsCfg:
 class SourceCfg:
     """工作面数据源：只支持 OPC UA（现场实时或 OPC mock）。
 
-    历史逐刀表仍由 profile 的 ``history_xlsx`` 提供，只用于 bootstrap 和
-    OPC mock 的 ``replay``；不再作为实时数据源。
+    历史数据只在上传时一次性写入 cuts，不再保留 xlsx 运行副本。
     """
 
     type: str = "opcua"
@@ -116,8 +116,15 @@ class SourceCfg:
     point_ids: dict = field(default_factory=dict)
     # 服务端刷新/采集周期（秒）
     refresh_seconds: float = 60.0
+    # 原始分钟证据（opc_minutes）保留天数；每面可配，见 ingest/opcua/loop.py
+    minutes_keep_days: int = 90
     # 仅 mock/测试：每轮给采集时间前进的秒数；0=使用真实当前时间
     time_step_seconds: float = 0.0
+    # 仅 mock 演示面：演示出刀间隔（秒，mock 每刀保持多久）；0=不是演示面。
+    # 设置后采集周期、业务时钟步进由 yyzj/ingest/demo_pace.py 推算，time_step_seconds 不再生效。
+    demo_cut_seconds: float = 0.0
+    # 仅 mock 演示面：业务时间里的刀间隔（秒）；0=取该面历史刀间隔中位数
+    demo_interval_seconds: float = 0.0
     # 数据来源标记：opcua / mock；写入 cuts.source
     tag: str = "opcua"
     # 是否启用该面的 OPC 采集任务
@@ -133,11 +140,16 @@ class SourceCfg:
 
 @dataclass
 class RecognizerCfg:
-    """OPC UA 切刀识别内核参数（历史交付模型）。"""
+    """OPC UA 切刀识别内核参数。
 
-    # 识别模型路径；相对 config.toml 所在目录
-    model: str = ""
-    # 识别状态文件；相对 config.toml 所在目录
+    模型路径不再按面配置：运行时由 ``recognizer.registry.resolve_model``
+    解析为“面启用版本 → 识别器自带的内置模型”。
+    """
+
+    # 识别器 ID：顶层 recognizers/ 下的目录名（如 40180-20261108）。
+    # 旧配置没有该字段时按 40180-20261108 处理。
+    id: str = "40180-20261108"
+    # 识别状态文件；相对项目根目录
     state: str = ""
     # 判断周期（分钟），必须能整除 60，且与模型训练周期一致
     decision_minutes: int = 5
@@ -156,6 +168,26 @@ class RecognizerCfg:
     threshold: float | None = None
     min_gap_bins: int | None = None
     valid_ratio_min: float | None = None
+
+
+@dataclass
+class RecognizerTrainCfg:
+    """按面训练识别模型的门槛与超参数。"""
+
+    # 训练最低确认刀数；低于该值不训练
+    min_cuts: int = 50
+    # 训练最低有效分钟数据天数
+    min_days: int = 3
+    # 50–100 刀之间标注“样本偏少，结论仅供参考”
+    warn_below_cuts: int = 100
+    # 留作回放对比的时间比例（按时间顺序取后 20%）
+    holdout_ratio: float = 0.2
+    # ExtraTrees 树数量
+    n_estimators: int = 300
+    # ExtraTrees 最大深度；None/0 表示不限制
+    max_depth: int = 18
+    # 每个面保留的识别模型版本数（另加当前启用版本）
+    keep_versions: int = 5
 
 
 @dataclass
@@ -387,6 +419,7 @@ class Config:
     pb_hgb: PbHgbCfg = field(default_factory=PbHgbCfg)
     review: ReviewCfg = field(default_factory=ReviewCfg)
     train: TrainCfg = field(default_factory=TrainCfg)
+    recognizer_train: RecognizerTrainCfg = field(default_factory=RecognizerTrainCfg)
     server: ServerCfg = field(default_factory=ServerCfg)
     # 配置目录扫描得到的所有工作面
     faces: dict[str, FaceProfile] = field(default_factory=dict)
@@ -521,9 +554,10 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
         source.tag = "opcua"
 
     recognizer = RecognizerCfg()
-    unknown += _fill(recognizer, data.get("recognizer") or {}, f"{path.name}:recognizer.")
-    if not recognizer.model:
-        raise ValueError(f"{path}: 必须配置 recognizer.model")
+    recognizer_data = dict(data.get("recognizer") or {})
+    # 旧配置里的模型路径已废弃；迁移时静默丢弃，不当作未识别字段告警。
+    recognizer_data.pop("model", None)
+    unknown += _fill(recognizer, recognizer_data, f"{path.name}:recognizer.")
     if not recognizer.state:
         raise ValueError(f"{path}: 必须配置 recognizer.state")
     if int(recognizer.decision_minutes) < 1 or 60 % int(recognizer.decision_minutes):
@@ -547,7 +581,7 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
 
 
 GLOBAL_SECTIONS = ("app", "paths", "clean", "alerts", "algorithm", "lightgbm",
-                   "pinn", "pb_hgb", "review", "train", "server")
+                   "pinn", "pb_hgb", "review", "train", "recognizer_train", "server")
 
 # 允许按工作面覆盖的审核参数：现场噪声/制度类。
 # max_invalid_ratio / max_over_range / max_excluded_ratio / pending_block_alert

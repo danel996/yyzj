@@ -2,8 +2,11 @@
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from tests._util import load_test_config
+import pytest
+
+from tests._util import DEFAULT_HISTORY, load_test_config
 from yyzj.config_store import ConfigStore
 from yyzj.storage.db import Db
 from yyzj.trainer import runner
@@ -78,7 +81,7 @@ def test_slot_limiter_never_exceeds_limit(tmp_path):
     assert limiter.active == 0
 
 
-def test_prepare_history_only_imports_once(tmp_path, monkeypatch):
+def test_prepare_history_requires_uploaded_history(tmp_path, monkeypatch):
     cfg = load_test_config(tmp_path, fid="40109", n_supports=172)
     db = Db(cfg.db_path)
     calls = []
@@ -88,14 +91,22 @@ def test_prepare_history_only_imports_once(tmp_path, monkeypatch):
         return {"cut_count": 1}
 
     monkeypatch.setattr("yyzj.trainer.core._import_history", fake_import)
-    # 空库：导入一次
     from yyzj.trainer import core
-    core.prepare_history(cfg, db, log=print)
-    assert len(calls) == 1
-    # 已有数据（这里用真实写入一条，避免依赖导入）后不再导入
+
+    # 新流程：历史由上传接口写入；bootstrap 不再负责首次导入，空库直接报明确错误。
+    with pytest.raises(ValueError, match="导入历史数据"):
+        core.prepare_history(cfg, db, log=print)
+    assert calls == []
+
+    # 已有数据（这里用真实写入一条，避免依赖导入）后是 no-op，不碰 xlsx。
     db.insert_cut("40109", 1, 1.0, "2026-01-01 00:00:00", [30.0] * 172,
-                  "real", "auto_approved", {"ok": True}, [])
-    core.prepare_history(cfg, db, log=print)
+                  "history", "auto_approved", {"ok": True}, [])
+    assert core.prepare_history(cfg, db, log=print) is None
+    assert calls == []
+
+    # 运维后门：--reimport 仍然走文件导入路径。
+    history = Path(DEFAULT_HISTORY)
+    core.prepare_history(cfg, db, log=print, reimport=True, path=str(history))
     assert len(calls) == 1
 
 

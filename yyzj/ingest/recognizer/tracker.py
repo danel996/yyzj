@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""切刀识别内核：把 1 分钟压力数据转成候选逐刀事件。
+"""切刀跟踪器 CutTracker：平台层统一的刀号编号与识别状态。
 
-本模块只保留识别算法本身，由 `yyzj.ingest.opcua.loop` 调用；
-配置、CLI、文件监听等运行入口在 main 项目中，不依赖任何外部目录。
+识别器插件（顶层 recognizers/<id>/）只负责“判刀”：继承本类并覆盖 ``_decision``（按判断周期）
+或 ``ingest``（逐帧）。刀号/距离编号、操作员锚点、重新编号、误检删除、投递与重放状态、
+检修暂停、state 文件读写都在这里，与判刀方式无关；替换识别器时不会弄乱编号。
 """
 import json
 import logging
@@ -10,10 +11,6 @@ import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from joblib import load
-from scipy.stats import spearmanr
-from .pressure_features import features
-from .spatial_features import add_features
 from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
                                            RECOGNIZER_MIN_WARMUP_BINS,
                                            RECOGNIZER_WARMUP_BINS)
@@ -45,14 +42,12 @@ def time_fmt(s):
     return pd.Timestamp(s).strftime('%Y-%m-%d %H:%M:%S')
 
 
-class CutService:
-    def __init__(self, model_file, state_file, supports=221, advance=0.865,
+class CutTracker:
+    def __init__(self, state_file, supports=221, advance=0.865,
                  warmup=WARMUP_BINS, seed_direction=0, *, start_cut=1, base_distance=0.0,
                  decision_minutes=5, maintenance_start_hour=8, maintenance_end_hour=16,
                  maintenance_enabled=True, bins_window=BINS_WINDOW,
-                 anomaly_values=None, pressure_min=0.0, pressure_max=85.0, fill_value=30.0,
-                 threshold=None, min_gap_bins=None, valid_ratio_min=None):
-        self.model = load(model_file)
+                 anomaly_values=None, pressure_min=0.0, pressure_max=85.0, fill_value=30.0):
         self.state_file = Path(state_file)
         self.n = int(supports)
         self.advance = float(advance)
@@ -71,19 +66,6 @@ class CutService:
         self.pressure_min = float(pressure_min)
         self.pressure_max = float(pressure_max)
         self.fill_value = float(fill_value)
-        # 判定口径：配置留空时沿用模型文件内置值；覆盖时打印一行，便于现场核对
-        for name, value in (('threshold', threshold), ('min_gap_bins', min_gap_bins),
-                            ('valid_ratio_min', valid_ratio_min)):
-            if value is not None and float(value) != float(self.model[name]):
-                print(f'注意：{name} 使用配置值 {value}（模型内置 {self.model[name]}）')
-        self.threshold = float(threshold if threshold is not None else self.model['threshold'])
-        self.min_gap_bins = int(min_gap_bins if min_gap_bins is not None else self.model['min_gap_bins'])
-        self.valid_ratio_min = float(valid_ratio_min if valid_ratio_min is not None
-                                     else self.model['valid_ratio_min'])
-        # 可选旁路契约：新模型包在 joblib 同目录放 <stem>.meta.json；旧模型没有则跳过。
-        self.model_contract = self._load_model_contract(Path(model_file))
-        self._validate_model_contract()
-
         if self.state_file.exists():
             self.st = json.loads(self.state_file.read_text(encoding='utf-8'))
             # 兼容旧版 state：旧版没有这些键，补齐后再做一致性检查
@@ -228,60 +210,9 @@ class CutService:
         self.save()
         return True
 
-    @staticmethod
-    def _load_model_contract(model_file: Path) -> dict:
-        """读取 joblib 同目录的可选 <stem>.meta.json；不存在时返回空字典。"""
-        path = model_file.with_name(model_file.stem + ".meta.json")
-        if not path.is_file():
-            return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    def _validate_model_contract(self):
-        """模型训练时的判断周期/压力口径必须与当前配置一致。
-
-        `decision_minutes`/压力范围/补齐值会改变特征分布，硬拒绝；
-        `warmup_bins`/`bins_window` 只影响可用历史长度与起判时间，记录告警即可。
-        """
-        if not self.model_contract:
-            return
-        hard = {
-            "decision_minutes": int(self.decision_minutes),
-            "pressure_min": float(self.pressure_min),
-            "pressure_max": float(self.pressure_max),
-            "fill_value": float(self.fill_value),
-        }
-        for key, current in hard.items():
-            if key not in self.model_contract:
-                continue
-            try:
-                trained = int(self.model_contract[key]) if key == "decision_minutes" \
-                    else float(self.model_contract[key])
-            except (TypeError, ValueError):
-                raise ValueError(f"切刀模型契约 {key} 非法：{self.model_contract[key]!r}")
-            if abs(trained - current) > 1e-9:
-                raise ValueError(
-                    f"切刀模型按 {key}={trained} 训练，当前配置为 {current}；"
-                    "这属于模型预处理口径，请换用匹配的模型或重新训练")
-        soft = {
-            "warmup_bins": int(self.warmup),
-            "bins_window": int(self.bins_window),
-        }
-        for key, current in soft.items():
-            if key not in self.model_contract:
-                continue
-            try:
-                trained = int(self.model_contract[key])
-            except (TypeError, ValueError):
-                log.warning("切刀模型契约 %s 非法：%r，按当前配置 %s 继续",
-                            key, self.model_contract[key], current)
-                continue
-            if trained != current:
-                log.warning("切刀模型按 %s=%s 录制，当前配置为 %s；按当前配置继续",
-                            key, trained, current)
+    def _decision(self, rec):
+        """按判断周期判刀；由识别器子类实现。rec 为该周期的同步快照（t/l/r/...）。"""
+        raise NotImplementedError("识别器必须实现 _decision，或覆盖 ingest 自行判刀")
 
     def take_new_events(self) -> list[dict]:
         """返回上次消费之后新增的候选刀事件。"""
@@ -324,6 +255,32 @@ class CutService:
         if changed:
             self.save()
         return changed
+
+    def discard_event(self, cut_no: int) -> bool:
+        """撤销一条尚未写库的候选刀：从事件里删除，并把“下一刀”编号/距离退回它。
+
+        用于数据源核对失败（mock 进度与面刀号不一致）时丢弃这一刀而不占用刀号；
+        逐刀快照识别器的 snapshot_last 保持为这一帧，同一帧不会被再次计刀。
+        """
+        events = self.st.get("events") or []
+        for i in range(len(events) - 1, -1, -1):
+            event = events[i]
+            try:
+                same = int(event.get("相对刀数")) == int(cut_no)
+            except (TypeError, ValueError):
+                same = False
+            if not same or event.get("delivered"):
+                continue
+            events.pop(i)
+            self._delivered = min(self._delivered, len(events))
+            self.st["next_cut_no"] = int(cut_no)
+            try:
+                self.st["next_distance_m"] = round(float(event.get("推进距离_m")), 4)
+            except (TypeError, ValueError):
+                pass
+            self.save()
+            return True
+        return False
 
     def mark_event_delivered(self, cut_no: int) -> bool:
         """把候选刀标记为已交付（已写库或已确认无需写库），并落盘。"""
@@ -467,61 +424,6 @@ class CutService:
             del self.st['bins'][:-self.bins_window]
             self._decision(rec)
 
-    def _direction(self):
-        m = self.st['minute_history']
-        if len(m) < 12:
-            return 0,0.0,0,0.0
-        # 过去60分钟：22个连续空间分区，1分钟降压活动
-        m = m[-61:]
-        p = np.array([nanarr(x['l']) for x in m],dtype=float)
-        if len(p)<12:
-            return 0,0.0,0,0.0
-        d = np.diff(p,axis=0)
-        valid = np.isfinite(p[1:]) & np.isfinite(p[:-1])
-        unload = valid & (d <= -2.5)
-        Z=22
-        marks=[]
-        for z in range(Z):
-            lo=z*self.n//Z;hi=(z+1)*self.n//Z
-            den=valid[:,lo:hi].sum(axis=1)
-            frac=unload[:,lo:hi].sum(axis=1)/np.maximum(den,1)
-            frac=np.where(den>=max(3,(hi-lo)//2),frac,0)
-            if frac.max()>=.15:
-                marks.append((z,int(frac.argmax())))
-        if len(marks)<7:
-            return 0,0.0,len(marks),0.0
-        x,y=np.asarray(marks).T
-        if len(np.unique(y))<=1:
-            return 0,0.0,len(marks),0.0
-        rho=float(spearmanr(x,y).statistic)
-        if not np.isfinite(rho):rho=0.
-        span=float(np.percentile(y,85)-np.percentile(y,15))
-        conf=abs(rho)*min(span/10.,1.)*min(len(marks)/12.,1.)
-        return (1 if rho>0 else -1),round(conf,4),len(marks),round(rho,4)
-
-    def _spatial_evidence(self, sign):
-        """最近60分钟各区是否出现有效卸载；前70%按割煤方向排序。
-        仅作为辅助审计，阈值未经1分钟现场数据标定，不用于强制证明整刀。
-        """
-        hist=self.st['minute_history'][-61:]
-        if len(hist)<2:
-            return 0.0,0.0
-        p=np.array([nanarr(r['l']) for r in hist],dtype=float)
-        valid=np.isfinite(p[1:])&np.isfinite(p[:-1])
-        act=valid&(np.diff(p,axis=0)<=-2.5)
-        Z=22
-        hit=[]
-        for z in range(Z):
-            lo=z*self.n//Z;hi=(z+1)*self.n//Z
-            den=valid[:,lo:hi].sum(axis=1)
-            frac=act[:,lo:hi].sum(axis=1)/np.maximum(den,1)
-            hit.append(bool(np.any((den>=max(3,(hi-lo)//2))&(frac>=.15))))
-        arr=np.asarray(hit,dtype=float)
-        if sign<0:
-            arr=arr[::-1]
-        front=int(round(Z*.70))
-        return round(float(arr[:front].mean()),3),round(float(arr[front:].mean()),3)
-
     def _in_maintenance(self, tm):
         if not self.maintenance_enabled:
             return False
@@ -533,97 +435,3 @@ class CutService:
         # 跨零点，例如 22:00–06:00
         return tm.hour >= start or tm.hour < end
 
-    def _decision(self, rec):
-        tm=pd.Timestamp(rec['t'])
-        maintenance=self._in_maintenance(tm)
-        bs=self.st['bins']
-        # 预热只统计“有有效压力”的窗口：断采补出来的空 bin 不能冒充历史证据，
-        # 否则断采后第一次判断就会用几乎全填充值的窗口打分（见设计定稿 Q6）。
-        effective = sum(1 for b in bs if any(v is not None for v in (b.get('l') or [])))
-        if effective < self.warmup:
-            self.st['decisions'].append(dict(
-                判断时间=rec['t'], 活动概率=None,
-                状态=f'历史窗口预热中（有效 {effective}/{self.warmup}）',
-                候选累计刀数=len(self.st['events'])))
-            return
-        p=np.asarray([nanarr(x['l']) for x in bs],dtype=np.float32)
-        x0,nm=features(p, self.pressure_min, self.pressure_max, self.fill_value)
-        if len(nm)==len(self.model['feature_names']):
-            X=x0;names=nm
-        else:
-            ext,n2,_=add_features(p, self.pressure_min, self.pressure_max, self.fill_value)
-            X=np.column_stack([x0,ext]);names=nm+n2
-        if names != self.model['feature_names']:
-            raise ValueError('模型特征不一致，须使用同包的模型及特征代码')
-        score=float(self.model['classifier'].predict_proba(X[-1:])[:,1][0])
-        quality=float(np.mean(np.isfinite(p[-1]) & (p[-1]>self.pressure_min) & (p[-1]<self.pressure_max)))
-        direction,confidence,zones,rho=self._direction()
-        expected = -int(self.st['direction']) if self.st['direction'] else 0
-        chosen = direction if confidence >= .5 else expected
-        front_cov,rear_cov=self._spatial_evidence(chosen)
-        thr=self.threshold
-        if maintenance:
-            # 保留进行中状态，检修期间禁止新增事件，也不根据静默清空活动
-            self.st['paused_for_maintenance']=self.st['active']
-            status='检修暂停' if self.st['active'] else '检修中'
-        elif quality < self.valid_ratio_min:
-            status='数据有效率不足，暂停计刀'
-        else:
-            self.st['paused_for_maintenance']=False
-            if self.st['active']:
-                if score < thr*.6:
-                    self.st['quiet']+=1
-                else:
-                    self.st['quiet']=0
-                self.st['active_peak']=max(self.st['active_peak'],score)
-                # 至少连续两个5分钟静默才解除刀次锁
-                if self.st['quiet']>=2:
-                    self.st['active']=False
-                    self.st['quiet']=0
-                    status='活动结束，等待新活动'
-                else:
-                    status='同一候选刀活动中（不重复计刀）'
-            else:
-                gap=self.min_gap_bins*self.decision_minutes
-                last=pd.Timestamp(self.st['last_event']) if self.st['last_event'] else None
-                gap_ok=last is None or (tm-last).total_seconds()/60>=gap
-                if score>=thr and gap_ok:
-                    self.st['active']=True
-                    self.st['active_peak']=score
-                    self.st['quiet']=0
-                    prevdir=int(self.st['direction'])
-                    # W型方向约束仅用于辅助复核，不直接拒绝候选事件
-                    note=''
-                    if direction and confidence>=.50:
-                        if prevdir and direction==prevdir: note='压力方向与W型预计方向冲突，需复核'
-                        self.st['direction']=direction
-                    elif prevdir:
-                        note='方向证据不足，按W型规律预计下一刀反向，未经证实'
-                        self.st['direction']=-prevdir
-                    else:note='方向未知，需现场初始化'
-                    if front_cov<.25:
-                        note += ';前70%卸载覆盖较低，候选需重点复核'
-                    seq=len(self.st['events'])+1
-                    n=int(self.st.get('next_cut_no') or self.start_cut)
-                    distance=round(float(self.st.get('next_distance_m')
-                                         or (self.base_distance + self.advance)), 4)
-                    ev=dict(相对刀数=n, 推进距离_m=distance,进刀时间=rec['t'],
-                            压力采样时间=rec['t'],源时间=rec.get('source_time'),
-                            活动评分=round(score,5),
-                            传播方向=f'1#→{self.n}#' if self.st['direction']==1 else (f'{self.n}#→1#' if self.st['direction']==-1 else '不确定'),
-                            方向置信度=confidence,有效响应分区数=zones,方向Spearman=rho,
-                            前70区域响应覆盖=front_cov,后30区域辅助覆盖=rear_cov,
-                            复核说明=note,状态='算法候选，非现场确认完整刀',
-                            left=rec['l'],right=rec['r'],
-                            delivered=False)
-                    self.st['events'].append(ev)
-                    self.st['next_cut_no'] = n + 1
-                    self.st['next_distance_m'] = round(distance + self.advance, 4)
-                    self.st['last_event']=rec['t']
-                    status='触发新候选刀次 +1'
-                else:
-                    status='未满足新的候选进刀触发条件'
-        self.st['decisions'].append(dict(判断时间=rec['t'],活动概率=round(score,5),
-                                        有效支架比例=round(quality,3),
-                                        方向置信度=confidence,前70区域响应覆盖=front_cov,后30区域辅助覆盖=rear_cov,状态=status,
-                                        候选累计刀数=len(self.st['events'])))

@@ -10,7 +10,7 @@
 开发/应急命令：
 
     python run.py trainer ... # 训练器 CLI；现场请用页面“系统运维”
-    python run.py sim ...     # OPC mock CLI：以 40109 历史为种子持续生成新数据
+    python run.py sim ...     # OPC mock：逐刀回放 40109 真实数据（--face auto 按演示面配置出刀）
     python run.py reset ...   # 删除运行数据；现场请用页面的清空/删除操作
 
 所有命令都支持 `--config-db <path>`（默认 `config/yyzj.db`）；不再读取 TOML。
@@ -125,15 +125,30 @@ def cmd_check(argv: list[str] | None = None) -> int:
         from yyzj.core.algorithms import enabled_algorithms
         print(f"√ 配置库 {cfg.config_db}：默认工作面 {cfg.app.default_face or '（空）'}，"
               f"监听 {cfg.server.host}:{cfg.server.port}")
+        from yyzj.ingest.recognizer import plugins
+        specs = plugins.scan()
+        print(f"√ 识别器 {len(specs)} 个：" + ("、".join(specs) or "无") + "（recognizers/）")
+        for rec_id, reason in plugins.load_errors().items():
+            print(f"× 识别器 {rec_id} 加载失败，已跳过：{reason}")
+            ok = False
         if not cfg.face_ids:
             print("· 还没有工作面；启动 serve 后打开页面新建第一个工作面")
         for fid in cfg.face_ids:
             fc = cfg.for_face(fid)
+            rec_id = getattr(fc.recognizer, "id", None) or plugins.DEFAULT_ID
+            if rec_id not in specs:
+                print(f"× face={fid} 使用的识别器 {rec_id} 不存在或加载失败；该面 OPC 任务将无法启动")
+                ok = False
             print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
                   f"source=opcua，算法={', '.join(enabled_algorithms(fc)) or '无'}")
-            hist = fc.path(fc.face.history_xlsx)
-            print(f"    {'√' if hist.exists() else '×'} 历史数据 {hist}")
-            print(f"    {'√' if fc.db_path.exists() else '·'} 本地库 {fc.db_path}")
+            print(f"    {fc.db_path.exists() and '√' or '·'} 本地库 {fc.db_path}")
+            try:
+                from yyzj.storage.db import Db
+                if fc.db_path.exists():
+                    cuts = Db(fc.db_path).max_cut(fid)
+                    print(f"    {'√' if cuts else '·'} 历史/实时数据 已入库 {cuts} 刀")
+            except Exception:
+                pass
         if (cfg.path("web") / "dist" / "index.html").exists():
             print("√ 前端产物 web/dist 已就绪")
         else:
@@ -164,6 +179,7 @@ TRAINER_SUBS = {
     "daemon": "守护进程（默认）：处理训练请求，按新增审核通过数据自动更新模型",
     "once": "立即训练一次：--mode finetune|full",
     "bootstrap": "导入历史数据并训练初始模型：--force",
+    "recognizer": "按面训练切刀识别模型：--face <id> [--force]",
 }
 
 

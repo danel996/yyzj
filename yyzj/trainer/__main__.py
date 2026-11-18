@@ -108,6 +108,56 @@ def _mark_cancelled(store: ConfigStore, job_id: int, message: str) -> None:
                      finished_at=now_text(), message=message)
 
 
+def _run_recognizer_job(store: ConfigStore, fc, job: dict, db, cancel) -> None:
+    """训练按面切刀识别模型；成功只生成候选版本，不自动启用。"""
+    from yyzj.ingest.recognizer import plugins
+
+    face_id = job["face_id"]
+    # 训练实现属于面所选的识别器；不可训练的识别器直接失败并说明原因
+    try:
+        recognizer_train = plugins.trainer(plugins.of_cfg(fc))
+    except Exception as exc:
+        store.update_job(int(job["id"]), status="failed", progress=1.0,
+                         finished_at=now_text(), message=str(exc))
+        _job_log(store, job, f"任务失败：{exc}")
+        return
+    job_id = int(job["id"])
+
+    def logmsg(message: str) -> None:
+        _job_log(store, job, message)
+
+    def progress(value: float) -> None:
+        try:
+            store.update_job(job_id, progress=float(value))
+        except Exception:
+            pass
+
+    try:
+        store.update_job(job_id, progress=0.01, message="正在准备识别模型训练数据")
+        result = recognizer_train.train_recognizer(
+            fc, db, force=bool(job.get("force")), log=logmsg,
+            cancel=cancel, progress=progress)
+        version = result["version"]
+        message = f"识别模型 {version} 已生成（候选，需在页面手动启用）"
+        store.update_job(job_id, status="succeeded", progress=1.0,
+                         finished_at=now_text(), message=message)
+        db.add_event("recognizer_trained", {"version": version,
+                                            "metrics": result.get("metrics") or {}})
+        logmsg(message)
+    except recognizer_train.WaitingForData as exc:
+        store.update_job(job_id, status="succeeded", progress=1.0,
+                         finished_at=now_text(), message=str(exc))
+        logmsg(f"等待数据：{exc}")
+    except Cancelled as exc:
+        _mark_cancelled(store, job_id, str(exc) or "已取消")
+        logmsg(f"任务取消：{exc}")
+    except Exception as exc:
+        traceback.print_exc()
+        store.update_job(job_id, status="failed", progress=1.0,
+                         finished_at=now_text(), message=str(exc) or exc.__class__.__name__)
+        logmsg(f"任务失败：{exc}")
+
+
 def run_job(store: ConfigStore, cfg, job: dict, boot_id: str,
             limiter: runner.SlotLimiter | None = None, stop_event=None) -> None:
     job_id = int(job["id"])
@@ -123,6 +173,9 @@ def run_job(store: ConfigStore, cfg, job: dict, boot_id: str,
         fc = cfg.for_face(face_id)
         db = Db(fc.db_path)
         cancel = lambda: _cancelled(store, job_id, stop_event)
+        if job["kind"] == "recognizer":
+            _run_recognizer_job(store, fc, job, db, cancel)
+            return
         if limiter is None:
             effective, _ = runner.parallel_plan(fc, log=log)
             limiter = runner.SlotLimiter(effective)
@@ -155,8 +208,8 @@ def run_job(store: ConfigStore, cfg, job: dict, boot_id: str,
             with _HISTORY_LOCK:
                 core.prepare_history(
                     fc, db, log=log,
-                    trust_history=bool(params.get("trust_history")),
                     reimport=bool(params.get("reimport")),
+                    path=params.get("file") or None,
                     cancel=cancel,
                 )
             if cancel():
@@ -354,8 +407,8 @@ def main(argv=None):
     b = sub.add_parser("bootstrap")
     b.add_argument("--force", action="store_true")
     b.add_argument("--algorithm", default=DEFAULT_MAIN)
-    b.add_argument("--trust-history", action="store_true", help="历史数据全部标记为审核通过")
-    b.add_argument("--reimport", action="store_true", help="按刀号覆盖已有历史记录")
+    b.add_argument("--reimport", action="store_true", help="按刀号覆盖已有历史记录（运维后门）")
+    b.add_argument("--file", default=None, help="重导入使用的 xlsx 路径；不传则用面配置里的 history_xlsx")
     _add_common(b)
     d = sub.add_parser("daemon")
     _add_common(d)
@@ -363,6 +416,9 @@ def main(argv=None):
     o.add_argument("--mode", choices=["finetune", "full"], default="finetune")
     o.add_argument("--algorithm", default=DEFAULT_MAIN)
     _add_common(o)
+    r = sub.add_parser("recognizer", help="按面训练切刀识别模型（候选版本）")
+    r.add_argument("--force", action="store_true", help="忽略确认刀数/天数门槛")
+    _add_common(r)
     args = ap.parse_args(argv)
 
     store = ConfigStore(args.config_db)
@@ -380,8 +436,8 @@ def main(argv=None):
             fc = cfg.for_face(fid)
             db = Db(fc.db_path)
             core.bootstrap(fc, db, log=log, force=args.force, algorithm=args.algorithm,
-                           trust_history=getattr(args, "trust_history", False),
-                           reimport=getattr(args, "reimport", False))
+                           reimport=getattr(args, "reimport", False),
+                           path=getattr(args, "file", None))
     elif args.cmd == "daemon":
         daemon(store, cfg, os.environ.get("YYZJ_BOOT_ID", "dev"))
     elif args.cmd == "once":
@@ -392,6 +448,25 @@ def main(argv=None):
                 continue
             job = store.create_job("train", fid, algorithm=args.algorithm, mode=args.mode)
             run_job(store, cfg, job, os.environ.get("YYZJ_BOOT_ID", "dev"), limiter)
+    elif args.cmd == "recognizer":
+        from yyzj.ingest.recognizer import plugins
+        for fid in face_ids:
+            if not fid:
+                continue
+            fc = cfg.for_face(fid)
+            db = Db(fc.db_path)
+            try:
+                recognizer_train = plugins.trainer(plugins.of_cfg(fc))
+            except (plugins.NotTrainable, plugins.UnknownRecognizer) as exc:
+                print(f"跳过 {fid}：{exc}")
+                continue
+            try:
+                result = recognizer_train.train_recognizer(
+                    fc, db, force=args.force, log=log)
+            except recognizer_train.WaitingForData as exc:
+                print(f"等待数据：{exc}")
+                continue
+            print(f"识别模型 {result['version']} 已生成（候选，需在页面手动启用）")
     return 0
 
 

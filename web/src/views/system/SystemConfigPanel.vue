@@ -50,6 +50,7 @@ const SECTION_LABELS: Record<string, string> = {
   pb_hgb: 'PB_HGB',
   review: '审核规则',
   train: '训练策略',
+  recognizer_train: '识别模型训练',
   server: '服务'
 };
 

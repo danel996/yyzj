@@ -60,6 +60,7 @@
             :warn-mpa="warnMpa"
             @action="onCardAction"
             @reconnect="onReconnect"
+            @recognizer="onRecognizer"
             @algo="onAlgo"
             @export="onExport"
             @anchor="onAnchor"
@@ -86,6 +87,7 @@
       @ready="onHistoryReady"
     />
     <FaceTrainDialog ref="trainRef" @saved="onStepSaved" />
+    <FaceRecognizerDialog ref="recognizerRef" @saved="onStepSaved" />
     <FaceAlgoDialog ref="algoRef" />
     <CutAnchorDialog v-model="anchorVisible" :face-id="anchorFaceId" @saved="onStepSaved" />
     <SettingsDialog v-model="settingsVisible" />
@@ -116,6 +118,7 @@ import CutAnchorDialog from '@/views/dashboard/components/CutAnchorDialog.vue';
 import FaceCard from './components/FaceCard.vue';
 import FaceHistoryDialog from './components/FaceHistoryDialog.vue';
 import FaceOpcDialog from './components/FaceOpcDialog.vue';
+import FaceRecognizerDialog from './components/FaceRecognizerDialog.vue';
 import FaceTrainDialog from './components/FaceTrainDialog.vue';
 import OpsBand from './components/OpsBand.vue';
 import PageHeader from './components/PageHeader.vue';
@@ -164,6 +167,7 @@ const createRef = ref<InstanceType<typeof FaceCreateDialog>>();
 const opcRef = ref<InstanceType<typeof FaceOpcDialog>>();
 const historyRef = ref<InstanceType<typeof FaceHistoryDialog>>();
 const trainRef = ref<InstanceType<typeof FaceTrainDialog>>();
+const recognizerRef = ref<InstanceType<typeof FaceRecognizerDialog>>();
 const algoRef = ref<InstanceType<typeof FaceAlgoDialog>>();
 
 const counts = computed(() => summarizeFaces(faces.value));
@@ -336,6 +340,10 @@ function onAlgo(face: FaceSummary) {
   algoRef.value?.open(face.id);
 }
 
+function onRecognizer(face: FaceSummary) {
+  recognizerRef.value?.open(face.id, face.name || face.id);
+}
+
 const anchorVisible = ref(false);
 const anchorFaceId = ref('');
 
@@ -441,7 +449,7 @@ async function onRestart() {
 function onDelete(face: FaceSummary) {
   const name = face.name || face.id;
   ElMessageBox.confirm(
-    `将删除工作面「${name}」的配置、业务库、模型版本、识别 state 和日志，且不可恢复。`,
+    `将删除工作面「${name}」的配置、业务库、预测模型版本、该面训练的识别模型、识别 state 和日志，且不可恢复。`,
     '删除工作面',
     { type: 'warning', confirmButtonText: '继续' }
   )

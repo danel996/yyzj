@@ -1,7 +1,7 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="刀号锚点"
+    title="刀号标定"
     width="620px"
     destroy-on-close
     @open="load"
@@ -12,7 +12,7 @@
       <div class="summary">
         <span>库内末刀 <b>第 {{ info.last_cut?.cut_no ?? 0 }} 刀</b></span>
         <span v-if="info.last_cut?.cut_time"> · {{ info.last_cut.cut_time }}</span>
-        <span> · 下一刀 <b>{{ info.next_cut_no }}</b></span>
+        <span> · 预测第 <b>{{ info.next_cut_no }}</b> 刀</span>
         <span class="badge" :class="info.numbering.numbering === 'inferred' ? 'inferred' : 'confirmed'">
           {{ info.numbering.numbering === 'inferred' ? '推断' : '已确认' }}
         </span>
@@ -27,10 +27,10 @@
       </div>
 
       <el-form label-width="118px" class="form">
-        <el-form-item label="已完成到第">
+        <el-form-item label="当前刀号">
           <el-input-number v-model="form.anchor_cut" :min="1" style="width: 180px" />
           <span class="unit">刀</span>
-          <span class="sub">下一刀 = {{ form.anchor_cut + 1 }}</span>
+          <span class="sub">保存后：实测第 {{ form.anchor_cut }} 刀，预测第 {{ form.anchor_cut + 1 }} 刀</span>
         </el-form-item>
         <el-form-item label="操作人">
           <el-input v-model="form.operator" placeholder="可留空" />
@@ -55,13 +55,13 @@
           并重写识别内核状态。
         </template>
         <template v-else>
-          保存后新刀从第 <b>{{ form.anchor_cut + 1 }}</b> 刀继续；历史刀号不动，
-          跳过的 {{ Math.max(0, form.anchor_cut - (info.last_cut?.cut_no ?? 0)) }} 刀记入缺口。
+          保存后：当前刀第 <b>{{ form.anchor_cut }}</b> 刀，预测第 <b>{{ form.anchor_cut + 1 }}</b> 刀；
+          历史刀号不动，跳过的 {{ Math.max(0, form.anchor_cut - (info.last_cut?.cut_no ?? 0)) }} 刀记入缺口。
         </template>
       </div>
 
       <div v-if="info.anchors.length" class="anchors">
-        <div class="anchors-title">最近锚点</div>
+        <div class="anchors-title">最近标定</div>
         <div v-for="a in info.anchors.slice(0, 5)" :key="a.id" class="anchor-row">
           <span class="mono">{{ a.created_at }}</span>
           <span>{{ modeText(a.mode) }} → 第 {{ a.anchor_cut }} 刀</span>
@@ -101,7 +101,7 @@
         确认编号无误
       </el-button>
       <el-button type="primary" :loading="saving" :disabled="!info" @click="save">
-        保存锚点
+        保存标定
       </el-button>
     </template>
   </el-dialog>
@@ -189,7 +189,7 @@ async function load() {
     form.value.mode = frozen.value ? 'forward' : 'forward';
     void loadEvidence();
   } catch (err) {
-    error.value = err instanceof Error ? err.message : '读取锚点信息失败';
+    error.value = err instanceof Error ? err.message : '读取标定信息失败';
   } finally {
     loading.value = false;
   }
@@ -218,11 +218,11 @@ async function save() {
     if (form.value.operator.trim()) {
       localStorage.setItem('yyzj.operator', form.value.operator.trim());
     }
-    ElMessage.success(`锚点已保存：下一刀从第 ${result.next_cut_no} 刀继续`);
+    ElMessage.success(`标定已保存：实测第 ${result.anchor_cut} 刀，预测第 ${result.next_cut_no} 刀`);
     emit('saved');
     visible.value = false;
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '保存锚点失败');
+    ElMessage.error(err instanceof Error ? err.message : '保存标定失败');
   } finally {
     saving.value = false;
   }

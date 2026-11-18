@@ -8,16 +8,25 @@
   >
     <el-form label-width="120px" size="small">
       <el-form-item label="数据源">
-        <el-radio-group v-model="form.mock">
-          <el-radio :value="false">现场 OPC</el-radio>
-          <el-radio :value="true">本地 mock 演示</el-radio>
+        <el-radio-group v-model="form.source_kind" @change="onSourceKind">
+          <el-radio value="opcua">现场 OPC</el-radio>
+          <el-radio value="demo">40109 演示（mock 回放）</el-radio>
         </el-radio-group>
-        <div class="source-hint">
-          {{ form.mock ? 'mock：127.0.0.1:4890，1 s/刀，模拟时间步进 300 s，检修关闭' : '现场：稍后在卡片上配置 OPC 地址与点位' }}
-        </div>
       </el-form-item>
       <el-form-item label="工作面名称">
         <el-input v-model="form.name" placeholder="例如 40180 工作面" />
+      </el-form-item>
+      <el-form-item v-if="isDemo" label="演示出刀间隔 (秒)">
+        <el-input-number
+          v-model="form.demo_cut_seconds"
+          :min="DEMO_CUT_SECONDS_MIN"
+          :max="DEMO_CUT_SECONDS_MAX"
+          :step="5"
+        />
+        <div class="hint">
+          mock 每 {{ form.demo_cut_seconds }} 秒出一刀；采集周期自动取 {{ demoRefresh }} 秒。
+          业务时间按历史刀间隔推进，算法看到的刀间隔与真实工况一致。运行中不提供调速。
+        </div>
       </el-form-item>
       <el-form-item label="支架数量" required>
         <el-input-number v-model="form.n_supports" :min="1" />
@@ -82,7 +91,14 @@ import {
   DEFAULT_ALGORITHMS,
   DEFAULT_MAINTENANCE_END,
   DEFAULT_MAINTENANCE_START,
-  blankFacePayload
+  DEFAULT_RECOGNIZER_ID,
+  DEMO_CUT_SECONDS_DEFAULT,
+  DEMO_CUT_SECONDS_MAX,
+  DEMO_CUT_SECONDS_MIN,
+  blankFacePayload,
+  demoRefreshSeconds,
+  facePreset,
+  guessRecognizerId
 } from './faceDefaults';
 
 const emit = defineEmits<{ (event: 'created', id: string): void }>();
@@ -90,7 +106,8 @@ const visible = ref(false);
 const creating = ref(false);
 const errors = ref<string[]>([]);
 const form = reactive({
-  mock: false,
+  source_kind: 'opcua' as 'opcua' | 'demo',
+  demo_cut_seconds: DEMO_CUT_SECONDS_DEFAULT,
   name: '',
   n_supports: 172,
   step_m: 0.865,
@@ -101,19 +118,24 @@ const form = reactive({
   maintenance_end_hour: DEFAULT_MAINTENANCE_END
 });
 
-watch(
-  () => form.mock,
-  (mock) => {
-    if (!mock) return;
-    form.n_supports = 172;
-    form.step_m = 0.865;
-    form.support_spacing_m = 1.75;
-    form.maintenance_enabled = false;
-  }
-);
+const isDemo = computed(() => form.source_kind === 'demo');
+const demoRefresh = computed(() => demoRefreshSeconds(Number(form.demo_cut_seconds) || DEMO_CUT_SECONDS_DEFAULT));
+
+/** 选“40109 演示”时套用演示预设的几何参数，并关闭检修窗口（mock 连续回放）。 */
+function onSourceKind() {
+  if (!isDemo.value) return;
+  const preset = facePreset('40109');
+  form.n_supports = preset.n_supports;
+  form.step_m = preset.step_m;
+  form.support_spacing_m = preset.support_spacing_m;
+  form.demo_cut_seconds = preset.demo_cut_seconds;
+  form.maintenance_enabled = false;
+  if (!form.name.trim()) form.name = '40109 演示';
+}
 
 function reset() {
-  form.mock = false;
+  form.source_kind = 'opcua';
+  form.demo_cut_seconds = DEMO_CUT_SECONDS_DEFAULT;
   form.name = '';
   form.n_supports = 172;
   form.step_m = 0.865;
@@ -123,6 +145,19 @@ function reset() {
   form.maintenance_start_hour = DEFAULT_MAINTENANCE_START;
   form.maintenance_end_hour = DEFAULT_MAINTENANCE_END;
   errors.value = [];
+}
+
+/**
+ * 识别器不在新建时选择（在“配置 OPC”里设置/更换）：这里只按工作面名称给个初值，
+ * 名称里含某个识别器的工作面号就用它，猜不到用默认识别器。
+ */
+async function guessRecognizer(name: string): Promise<string> {
+  try {
+    const list = await api.fetchRecognizers();
+    return guessRecognizerId(name, list.items.map((item) => item.id)) ?? list.default;
+  } catch {
+    return DEFAULT_RECOGNIZER_ID;
+  }
 }
 
 function open() {
@@ -138,16 +173,22 @@ function beforeClose(done: () => void) {
   done();
 }
 
-function buildPayload(): FacePayload {
+function buildPayload(recognizerId: string): FacePayload {
+  const demo = isDemo.value ? facePreset('40109') : null;
   return blankFacePayload({
+    ...(demo
+      ? {
+          tag: demo.tag,
+          url: demo.url,
+          demo_cut_seconds: Number(form.demo_cut_seconds)
+        }
+      : {}),
     name: form.name.trim(),
     n_supports: Number(form.n_supports),
     step_m: Number(form.step_m),
     support_spacing_m: Number(form.support_spacing_m),
-    tag: form.mock ? 'mock' : 'opcua',
-    refresh_seconds: form.mock ? 1 : 60,
-    time_step_seconds: form.mock ? 300 : 0,
     algorithms: [...form.algorithms],
+    recognizer_id: recognizerId,
     maintenance_start_hour: form.maintenance_enabled ? Number(form.maintenance_start_hour) : 0,
     maintenance_end_hour: form.maintenance_enabled ? Number(form.maintenance_end_hour) : 0
   });
@@ -172,7 +213,11 @@ async function create() {
   creating.value = true;
   errors.value = [];
   try {
-    const payload = buildPayload();
+    // 演示面固定用逐刀快照识别器；现场面按名称猜
+    const recognizerId = isDemo.value
+      ? facePreset('40109').recognizer_id
+      : await guessRecognizer(form.name);
+    const payload = buildPayload(recognizerId);
     const saved = await api.createFace(payload);
     visible.value = false;
     ElMessage.success(`已创建 ${saved.id || ''}；请继续配置 OPC`);
@@ -188,13 +233,6 @@ defineExpose({ open });
 </script>
 
 <style scoped>
-.source-hint {
-  margin-top: 4px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #8a94a6;
-}
-
 .algo-group {
   display: flex;
   flex-wrap: wrap;
@@ -224,5 +262,12 @@ defineExpose({ open });
 .maint-off {
   color: var(--screen-dim);
   font-size: 12px;
+}
+
+.hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--screen-dim);
 }
 </style>

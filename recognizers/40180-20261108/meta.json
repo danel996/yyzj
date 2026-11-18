@@ -1,0 +1,13 @@
+{
+  "recognizer": "40180-20261108",
+  "face": "40180",
+  "n_supports": 221,
+  "decision_minutes": 5,
+  "warmup_bins": 36,
+  "bins_window": 80,
+  "pressure_min": 0.0,
+  "pressure_max": 85.0,
+  "fill_value": 30.0,
+  "trained_period": "2026-10-10 to 2026-10-20",
+  "source": "交付"
+}

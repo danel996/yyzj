@@ -4,6 +4,7 @@ import type {
   AnchorApplyResult,
   CutAnchorInfo,
   CutDetail,
+  CutPredictions,
   CutSummary,
   FaceDetail,
   FaceConfigResponse,
@@ -20,8 +21,11 @@ import type {
   OpcMinuteRow,
   OpcStatus,
   OpcTestResult,
+  OpcTrend,
   ProcessStatus,
   ProfileSource,
+  RecognizerList,
+  RecognizerStatus,
   ReviewList,
   Settings,
   SurfaceData,
@@ -118,7 +122,7 @@ export const batchReject = (allPending = true, cutNos: number[] = [], reason?: s
 export const fetchHistoryCuts = (limit = 20000) =>
   http.get<CutSummary[]>('/history/cuts', { params: { limit } }).then((r) => r.data);
 
-/** 兼容旧服务端：没有 /history/* 时仍可用 /cuts 拉历史（带 172 个读数，较大）。 */
+/** 兼容旧服务端：没有 /history/* 时仍可用 /cuts 拉历史（带全量支架读数，较大）。 */
 export const fetchCuts = (limit = 2000) =>
   http.get<CutSummary[]>('/cuts', { params: { limit } }).then((r) => r.data);
 
@@ -175,10 +179,20 @@ export const deleteFace = (id: string, deleteData = false) =>
     })
     .then((r) => r.data);
 
-/** 原始字节上传 xlsx，解析后由前端确认是否应用到表单。 */
-export const uploadFaceXlsx = (id: string, file: File) =>
+/** 上传 xlsx 做体检预览：只在内存里解析，不落盘、不落库。 */
+export const validateFaceXlsx = (file: File, faceId?: string) =>
   http
-    .post<XlsxSummary>(`/faces/${encodeURIComponent(id)}/history`, file, {
+    .post<XlsxSummary>('/faces/validate-history', file, {
+      params: { filename: file.name, ...(faceId ? { face_id: faceId } : {}) },
+      headers: { 'Content-Type': 'application/octet-stream' },
+      timeout: 120000
+    })
+    .then((r) => r.data);
+
+/** 上传历史 xlsx 并直接写入本地库；每个工作面只允许一次。 */
+export const importFaceXlsx = (id: string, file: File) =>
+  http
+    .post<XlsxSummary & { imported?: number }>(`/faces/${encodeURIComponent(id)}/history`, file, {
       params: { filename: file.name },
       headers: { 'Content-Type': 'application/octet-stream' },
       timeout: 120000
@@ -197,7 +211,29 @@ export const resetFace = (id: string) =>
     .post(`/faces/${encodeURIComponent(id)}/reset`, { confirm: id })
     .then((r) => r.data);
 
-// ---------- 刀号锚点 / 编号确认 / 原始分钟证据 ----------
+// ---------- 识别模型 ----------
+export const fetchRecognizers = () =>
+  http.get<RecognizerList>('/recognizers').then((r) => r.data);
+
+export const fetchFaceRecognizer = (id: string) =>
+  http.get<RecognizerStatus>(`/faces/${encodeURIComponent(id)}/recognizer`).then((r) => r.data);
+
+export const trainFaceRecognizer = (id: string, force = false) =>
+  http
+    .post<{ job: Job }>(`/faces/${encodeURIComponent(id)}/recognizer/train`, { force })
+    .then((r) => r.data);
+
+export const activateFaceRecognizer = (id: string, version: string) =>
+  http
+    .post(`/faces/${encodeURIComponent(id)}/recognizer/${encodeURIComponent(version)}/activate`)
+    .then((r) => r.data);
+
+export const useBuiltinRecognizer = (id: string) =>
+  http
+    .post(`/faces/${encodeURIComponent(id)}/recognizer/builtin`)
+    .then((r) => r.data);
+
+// ---------- 刀号标定（后端接口与表名仍为 anchor）/ 编号确认 / 原始分钟证据 ----------
 export const fetchCutAnchor = (id: string) =>
   http.get<CutAnchorInfo>(`/faces/${encodeURIComponent(id)}/anchor`).then((r) => r.data);
 
@@ -210,6 +246,13 @@ export const setCutAnchor = (
     .post<AnchorApplyResult>(`/faces/${encodeURIComponent(id)}/anchor`, body)
     .then((r) => r.data);
 
+/** 当初对第 cutNo 刀做的预测（每个算法一条）：输出面板做同一刀对比（#K 实测 vs #K 预测）。
+ *  第 K+1 刀的预测只在预测面板显示，不从这里取。 */
+export const fetchCutPredictions = (cutNo: number) =>
+  http
+    .get<CutPredictions>(`/predictions/${encodeURIComponent(cutNo)}`)
+    .then((r) => r.data);
+
 export const confirmNumbering = (id: string, note?: string) =>
   http
     .post<{ face: string; confirmed_until_cut: number; numbering: NumberingInfo }>(
@@ -219,6 +262,12 @@ export const confirmNumbering = (id: string, note?: string) =>
 export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000) =>
   http
     .get<{ face: string; items: OpcMinuteRow[] }>('/opc/minutes', { params: { start, end, limit } })
+    .then((r) => r.data);
+
+/** OPC 弹层快速趋势：最近 N 分钟的分钟均值/峰值 + 最近几刀的均值/峰值（服务端已聚合） */
+export const fetchOpcTrend = (minutes = 180, cuts = 12) =>
+  http
+    .get<OpcTrend>('/opc/trend', { params: { minutes, cuts } })
     .then((r) => r.data);
 
 export const fetchOpcDecisions = (limit = 500) =>

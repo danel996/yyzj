@@ -84,22 +84,58 @@
               </div>
             </el-form-item>
             <el-form-item label="采集周期 (秒)">
-              <el-input-number v-model="form.refresh_seconds" :min="1" style="width: 100%" />
+              <el-input-number
+                v-model="form.refresh_seconds"
+                :min="0.2"
+                :step="0.1"
+                :disabled="demoPaced"
+                style="width: 100%"
+              />
+              <div class="hint">{{ cadenceText }}</div>
             </el-form-item>
             <el-form-item label="模拟时间步进 (秒)">
               <el-input-number
                 v-model="form.time_step_seconds"
                 :min="0"
                 :step="60"
-                :disabled="!isMock"
+                :disabled="!isMock || demoPaced"
                 style="width: 100%"
               />
               <div class="hint">
-                仅 mock 可填：每读一次推进的模拟秒数。300 = 5 分钟/次，用于快速跑完识别预热；现场必须为 0。
+                {{ demoPaced
+                  ? '已设置演示出刀间隔：业务时钟按历史刀间隔自动推进，此项不生效。'
+                  : '仅 mock 可填：每读一次推进的模拟秒数。300 = 5 分钟/次，用于快速跑完识别预热；现场必须为 0。' }}
               </div>
             </el-form-item>
           </div>
         </div>
+        <el-form-item v-if="isMock" label="演示出刀间隔 (秒)">
+          <el-input-number
+            v-model="form.demo_cut_seconds"
+            :min="0"
+            :max="DEMO_CUT_SECONDS_MAX"
+            :step="5"
+            style="width: 200px"
+          />
+          <div class="hint">
+            mock 每隔这么多秒出一刀（{{ DEMO_CUT_SECONDS_MIN }}–{{ DEMO_CUT_SECONDS_MAX }} 秒；0 = 不用演示节奏）。
+            采集周期自动取 ÷{{ DEMO_POLLS_PER_CUT }}，业务时间按历史刀间隔推进。
+            修改后需重启 mock 窗口（opcua_mock_server.bat）才生效。
+          </div>
+        </el-form-item>
+        <el-form-item label="识别器" class="rec-item">
+          <el-select v-model="form.recognizer_id" style="width: 100%" :disabled="Boolean(detail?.running)">
+            <el-option v-for="item in recognizers" :key="item.id" :label="item.title" :value="item.id">
+              <span>{{ item.title }}</span>
+              <span class="rec-id">{{ item.id }}</span>
+            </el-option>
+          </el-select>
+          <div class="hint">
+            {{ detail?.running
+              ? '该工作面 OPC 任务正在运行：请先停止采集再更换识别器。'
+              : '更换识别器后识别状态重置（旧状态改名备份），刀号接着库里的标定往下编。' }}
+          </div>
+        </el-form-item>
       </el-form>
 
       <div v-if="testResult" class="test-result" :class="{ bad: !testResult.ok }">
@@ -148,9 +184,15 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import * as api from '@/api';
-import type { FaceDetail, OpcTestResult, ProfileSource } from '@/api/types';
+import type { FaceDetail, OpcTestResult, ProfileSource, RecognizerOption } from '@/api/types';
+import {
+  DEMO_CUT_SECONDS_MAX,
+  DEMO_CUT_SECONDS_MIN,
+  DEMO_POLLS_PER_CUT,
+  demoRefreshSeconds
+} from '../faceDefaults';
 
 const emit = defineEmits<{ (event: 'saved', id: string): void }>();
 
@@ -171,6 +213,7 @@ const advanced = ref(false);
 const faceId = ref('');
 const detail = ref<FaceDetail | null>(null);
 const testResult = ref<OpcTestResult | null>(null);
+const recognizers = ref<RecognizerOption[]>([]);
 
 const form = reactive({
   endpoint: '',
@@ -187,6 +230,8 @@ const form = reactive({
   point_ids: {} as Record<string, string>,
   refresh_seconds: 60,
   time_step_seconds: 0,
+  demo_cut_seconds: 0,
+  recognizer_id: '',
   security_policy: 'None',
   username: '',
   password: '',
@@ -196,6 +241,36 @@ const form = reactive({
 const securityPolicies = SECURITY_POLICIES;
 
 const isMock = computed(() => detail.value?.profile.source.tag === 'mock');
+
+/** mock 每刀保持的秒数（与 mock_opcua.py 的 --hold-seconds 默认值一致）。 */
+const MOCK_HOLD_SECONDS = 10;
+
+/** mock 面设置了演示出刀间隔：采集周期/模拟步进由后端推算，界面只读。 */
+const demoPaced = computed(() => isMock.value && Number(form.demo_cut_seconds) > 0);
+
+watch(
+  () => form.demo_cut_seconds,
+  (value) => {
+    if (demoPaced.value) {
+      form.refresh_seconds = demoRefreshSeconds(Number(value));
+      form.time_step_seconds = 0;
+    }
+  }
+);
+
+const cadenceText = computed(() => {
+  const refresh = Number(form.refresh_seconds) || 0;
+  if (!isMock.value) {
+    return `每 ${refresh || '-'} 秒读取一次；现场建议 ≥ 60 秒，且不允许小于 1 秒。`;
+  }
+  if (demoPaced.value) {
+    return `由演示出刀间隔推算：每 ${refresh} 秒读取一次（每刀约 ${DEMO_POLLS_PER_CUT} 次）。`;
+  }
+  return (
+    `每 ${refresh || '-'} 秒读取一次；mock 回放真实数据，每刀默认保持 ${MOCK_HOLD_SECONDS} 秒。` +
+    '识别需要连续两次读到同一帧，采集周期应不超过保持秒数的 1/3（mock 可用 --hold-seconds 调整）。'
+  );
+});
 
 function parseEndpoint(raw: string) {
   const match = /^opc\.tcp:\/\/(\[[^\]]+\]|[^/:]+):(\d+)(\/.*)?$/i.exec(String(raw || '').trim());
@@ -233,8 +308,9 @@ async function open(id: string) {
   testResult.value = null;
   advanced.value = false;
   try {
-    const data = await api.fetchFace(id);
+    const [data, list] = await Promise.all([api.fetchFace(id), api.fetchRecognizers()]);
     detail.value = data;
+    recognizers.value = list.items;
     const source = data.profile.source;
     const parsed = parseEndpoint(source.url);
     Object.assign(form, {
@@ -252,6 +328,8 @@ async function open(id: string) {
       point_ids: { ...(source.point_ids || {}) },
       refresh_seconds: source.refresh_seconds,
       time_step_seconds: source.time_step_seconds || 0,
+      demo_cut_seconds: source.demo_cut_seconds || 0,
+      recognizer_id: data.profile.recognizer.id || list.default,
       security_policy: source.security_policy || 'None',
       username: source.username || '',
       password: '',
@@ -279,7 +357,8 @@ function buildSource(): ProfileSource {
     points: [...form.points],
     point_ids: { ...form.point_ids },
     refresh_seconds: Number(form.refresh_seconds),
-    time_step_seconds: isMock.value ? Number(form.time_step_seconds) : 0,
+    time_step_seconds: isMock.value && !demoPaced.value ? Number(form.time_step_seconds) : 0,
+    demo_cut_seconds: isMock.value ? Number(form.demo_cut_seconds) || 0 : 0,
     enabled: true,
     security_policy: form.security_policy,
     username: form.username.trim(),
@@ -313,6 +392,10 @@ function validate(): string {
   if (count !== detail.value?.profile.n_supports) {
     return `支架范围实际 ${count} 个，与工作面支架数 ${detail.value?.profile.n_supports} 不一致`;
   }
+  const demoCut = Number(form.demo_cut_seconds) || 0;
+  if (isMock.value && demoCut > 0 && (demoCut < DEMO_CUT_SECONDS_MIN || demoCut > DEMO_CUT_SECONDS_MAX)) {
+    return `演示出刀间隔须在 ${DEMO_CUT_SECONDS_MIN}–${DEMO_CUT_SECONDS_MAX} 秒，或填 0 不用演示节奏`;
+  }
   return '';
 }
 
@@ -345,12 +428,31 @@ async function save() {
     return;
   }
   if (!detail.value) return;
+  const oldRecognizer = detail.value.profile.recognizer.id || '';
+  const recognizerChanged = Boolean(form.recognizer_id) && form.recognizer_id !== oldRecognizer;
+  if (recognizerChanged) {
+    try {
+      await ElMessageBox.confirm(
+        `将识别器由 ${oldRecognizer || '默认'} 更换为 ${form.recognizer_id}。
+` +
+          '识别状态会重置（旧 state 改名备份），刀号接着库里的标定往下编。确认更换？',
+        '更换识别器',
+        { type: 'warning', confirmButtonText: '确认更换', cancelButtonText: '取消' }
+      );
+    } catch {
+      return;
+    }
+  }
   saving.value = true;
   try {
     const payload = {
       ...detail.value.profile,
       revision: detail.value.revision,
-      source: buildSource()
+      source: buildSource(),
+      recognizer: {
+        ...detail.value.profile.recognizer,
+        id: form.recognizer_id || detail.value.profile.recognizer.id
+      }
     };
     const saved = await api.updateFace(faceId.value, payload);
     ElMessage.success(
@@ -371,6 +473,13 @@ defineExpose({ open });
 </script>
 
 <style scoped>
+.rec-id {
+  float: right;
+  margin-left: 12px;
+  color: #8a94a6;
+  font-size: 11px;
+}
+
 .hint {
   margin-top: 4px;
   font-size: 11px;

@@ -11,7 +11,7 @@ import shutil
 import time
 import uuid
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
@@ -64,7 +64,8 @@ class HistoryCut(BaseModel):
 
 
 class PredictReq(BaseModel):
-    """对外固定预测下一刀（horizon=1）；多步递推仅作内部研究能力（见 README 2.3）。"""
+    """对外固定预测下一刀（horizon=1）；多步递推仅作内部研究能力（见 README 2.3）。
+    唯一例外是 3D 预测面板：/surface 的 forecast 提供连续多刀递推（10/20/30 刀选项）。"""
 
     supports: list[int] | None = Field(None, description="支架号（从 1 开始），为空返回全部")
     history: list[HistoryCut] | None = Field(None, description="按时间升序的历史刀，为空使用库中最新数据")
@@ -106,6 +107,10 @@ class TrainReq(BaseModel):
     algorithm: str | None = None
 
 
+class RecognizerTrainReq(BaseModel):
+    force: bool = False
+
+
 class SourceReq(BaseModel):
     type: str = "opcua"
     url: str
@@ -118,8 +123,13 @@ class SourceReq(BaseModel):
     index_step: int = 1
     points: list[str] = Field(default_factory=lambda: ["左前立柱压力", "右前立柱压力"])
     point_ids: dict[str, str] = Field(default_factory=dict)
-    refresh_seconds: float = 60.0
+    refresh_seconds: float = Field(60.0, ge=0.2, le=3600)
+    # 原始分钟证据（opc_minutes）保留天数
+    minutes_keep_days: int = Field(90, ge=1, le=3650)
     time_step_seconds: float = 0.0
+    # 仅 mock 演示面：演示出刀间隔 / 业务刀间隔覆盖（秒）
+    demo_cut_seconds: float = 0.0
+    demo_interval_seconds: float = 0.0
     tag: str = "opcua"
     enabled: bool = True
     security_policy: str = "None"
@@ -129,7 +139,8 @@ class SourceReq(BaseModel):
 
 
 class RecognizerReq(BaseModel):
-    model: str
+    # 识别器 ID（recognizers/ 下的目录名）；缺省：新建用默认识别器，更新沿用原值
+    id: str | None = None
     state: str
     decision_minutes: int = 5
     start_cut: int = 1
@@ -142,6 +153,16 @@ class RecognizerReq(BaseModel):
     threshold: float | None = None
     min_gap_bins: int | None = None
     valid_ratio_min: float | None = None
+
+
+def _reset_recognizer_state(path) -> str | None:
+    """更换识别器时把旧识别 state 改名备份（不删除），返回备份路径；没有 state 返回 None。"""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    backup = path.with_name(f"{path.stem}.{datetime.now():%Y%m%d%H%M%S}.bak")
+    path.replace(backup)
+    return str(backup)
 
 
 class ProfileReq(BaseModel):
@@ -168,8 +189,6 @@ class RestartReq(BaseModel):
 class BootstrapReq(BaseModel):
     algorithms: list[str] | None = None
     force: bool = False
-    trust_history: bool = False
-    reimport: bool = False
     # None=沿用工作面/全局 [train].parallel_training；True/False=本次任务覆盖
     parallel: bool | None = None
 
@@ -287,6 +306,12 @@ def create_app(cfg: Config, source=None, background: bool = True,
                      "、".join(enabled_algorithms(rt.cfg)) or "无",
                      "OPC UA", rt.cfg.db_path)
             await run(rt.svc.reload_model)
+            from yyzj.ingest.recognizer import registry as recognition_registry
+            rec_info = recognition_registry.describe(rt.cfg, rt.db)
+            log.info("face=%s 识别器：%s；识别模型：%s（%s）", rt.face_id,
+                     rec_info["recognizer"], rec_info["path"] or "无", rec_info["source"])
+            if rec_info.get("warning"):
+                log.warning("face=%s %s", rt.face_id, rec_info["warning"])
             if rt.svc.model is not None and rt.svc.latest_prediction is None:
                 with contextlib.suppress(Exception):
                     await run(rt.svc.refresh_prediction)
@@ -562,6 +587,9 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if not payload.get("id"):
             payload["id"] = await run(store.next_face_id)
         rec = dict(payload.get("recognizer") or {})
+        if not rec.get("id"):
+            from yyzj.ingest.recognizer import plugins as _plugins
+            rec["id"] = _plugins.DEFAULT_ID
         state = str(rec.get("state") or "")
         if not state or "pending" in state:
             rec["state"] = str(cfg.workspaces_dir / payload["id"] / "recognizer_state.json")
@@ -589,6 +617,13 @@ def create_app(cfg: Config, source=None, background: bool = True,
         row = store.get_face(face_id)
         if row is None:
             raise HTTPException(404, f"未知工作面：{face_id}")
+        # 识别器 ID 缺省时沿用原值，避免旧前端的请求把 40109 面悄悄改回默认识别器。
+        rec_payload = dict(payload.get("recognizer") or {})
+        if not rec_payload.get("id"):
+            from yyzj.ingest.recognizer import plugins as _plugins
+            rec_payload["id"] = ((row.get("recognizer") or {}).get("id")
+                                 or _plugins.DEFAULT_ID)
+            payload["recognizer"] = rec_payload
         # 密码不回显：前端留空表示沿用原密码，只有显式填写才覆盖。
         src = payload.get("source") or {}
         if not src.get("password") and row.get("source"):
@@ -606,12 +641,19 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if not res["ok"]:
             raise _validation_error(res)
 
-        # 创建闭环状态：历史保存后进入 history_ready；训练任务会改为 training/ready/failed。
-        if payload.get("history_xlsx") and (row.get("onboarding") or "draft") in ("draft", "configuring"):
-            payload["onboarding"] = "history_ready"
-        elif ((payload.get("source") or {}).get("configured")
-              and (row.get("onboarding") or "draft") == "draft"):
-            payload["onboarding"] = "configuring"
+        # 创建闭环状态：历史入库（库里有刀）后进入 history_ready；
+        # 训练任务会改为 training/ready/failed。history_xlsx 只是来源文件名，不参与判定。
+        max_cut = 0
+        if face_id in registry.face_ids:
+            try:
+                max_cut = int(await run(registry.get(face_id).db.max_cut, face_id))
+            except Exception:
+                max_cut = 0
+        if (row.get("onboarding") or "draft") in ("draft", "configuring"):
+            if max_cut > 0:
+                payload["onboarding"] = "history_ready"
+            elif (payload.get("source") or {}).get("configured"):
+                payload["onboarding"] = "configuring"
 
         old_profile = _runtime_profile(registry.get(face_id) if face_id in registry.face_ids else None)
         if old_profile is None:
@@ -638,18 +680,14 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 ], "warnings": res["warnings"],
             })
 
-        if ("recognizer.model" in impact["restart_required"]
-                and old_profile.recognizer and new_profile.recognizer):
-            try:
-                old_feat = await run(profile_service.model_features,
-                                     cfg.path(old_profile.recognizer.model))
-                new_feat = await run(profile_service.model_features,
-                                     cfg.path(new_profile.recognizer.model))
-                if old_feat and old_feat == new_feat:
-                    impact["restart_required"].remove("recognizer.model")
-                    impact["hot"].append("recognizer.model")
-            except Exception as exc:
-                log.warning("模型特征比较失败，按需重启 serve 处理：%s", exc)
+        # 更换识别器：只允许在该面 OPC 任务停止时进行，改完后识别状态重置、刀号接着库里的锚点编。
+        rec_changed = "recognizer.id" in impact["display"]
+        if rec_changed and (opc_tasks.is_running(face_id)):
+            raise HTTPException(409, detail={
+                "message": "更换识别器前请先停止该工作面的 OPC 任务",
+                "errors": [{"field": "recognizer.id",
+                            "message": "OPC 任务运行中不能更换识别器；请先停止采集"}],
+                "warnings": res["warnings"]})
 
         # 历史导入只改 start_cut/base_distance_m 时按热应用处理；已有候选刀的工作面
         # 即使没有 events 也保持重启要求，避免运行中的刀号/距离被悄悄改写。
@@ -667,6 +705,15 @@ def create_app(cfg: Config, source=None, background: bool = True,
             saved_row = await run(store.update_face, face_id, payload, req.revision)
         except RevisionConflict as exc:
             raise _conflict(exc) from None
+
+        if rec_changed:
+            old_id = (old_profile.recognizer.id if old_profile.recognizer else None)
+            moved = _reset_recognizer_state(cfg.path(new_profile.recognizer.state))
+            if rt is not None:
+                rt.recognizer = None
+            store.audit("face.recognizer.change", face_id,
+                        {"from": old_id, "to": new_profile.recognizer.id,
+                         "state_backup": moved}, _client(request))
 
         if rt is None:
             return {
@@ -878,7 +925,21 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if getattr(rt, "recognizer", None) is not None:
             rt.recognizer.set_anchor(next_cut, next_dist)
         rt.svc.latest_prediction = None
-        publish(await run(rt.svc.refresh_prediction), origin="anchor", face_id=face)
+        prediction_msgs = await run(rt.svc.refresh_prediction)
+        # 立即用新刀号重推一次 live：不等 OPC 周期，实测/预测面板标题马上变成新刀号。
+        # values 沿用最近一次 live 的读数，只改刀号/距离/编号状态（当前刀 K = anchor）。
+        live_msgs: list = []
+        last_live = rt.opc_snapshot().get("live")
+        if isinstance(last_live, dict) and last_live.get("values"):
+            confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
+            inferred = (not bool(numbering.get("numbering_confirmed"))
+                        and int(anchor) > confirmed_until)
+            fresh_live = {**last_live, "cut_no": int(anchor),
+                          "distance_m": round(next_dist - step, 4),
+                          "numbering": "inferred" if inferred else "confirmed"}
+            rt.opc_update(live=fresh_live)
+            live_msgs = [("live", fresh_live)]
+        publish(prediction_msgs + live_msgs, origin="anchor", face_id=face)
         return {"face": face, "mode": mode, "anchor_cut": int(anchor),
                 "next_cut_no": next_cut, "next_distance_m": next_dist,
                 "changed": changed, "numbering": await run(rt.svc.numbering_info),
@@ -918,15 +979,58 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 state = await run(rt.db.confirm_numbering, face_id, max_cut)
                 await run(rt.db.add_anchor, face_id, max_cut, None, mode="confirm",
                           operator=None, note=req.note)
+                # 确认后预测的编号角标应立即变成“已确认”：重推预测，不等下一刀/事件轮询
+                publish(await run(rt.svc.refresh_prediction), origin="confirm", face_id=face_id)
         return {"face": face_id, "confirmed_until_cut": state["confirmed_until_cut"],
                 "numbering": await run(rt.svc.numbering_info)}
 
     @api.get("/opc/minutes")
     async def opc_minutes(start: str | None = None, end: str | None = None,
                           limit: int = Query(20000, ge=1, le=100000), rt=Depends(rt_dep)):
-        """原始分钟证据（默认保留 7 天），供操作员核对漏检/误检。"""
+        """原始分钟证据（默认保留 90 天），供操作员核对漏检/误检。"""
         return {"face": rt.cfg.face.id,
                 "items": await run(rt.db.list_minutes, rt.cfg.face.id, start, end, limit)}
+
+    @api.get("/opc/trend")
+    async def opc_trend(minutes: int = Query(180, ge=10, le=1440),
+                        cuts: int = Query(12, ge=3, le=60), rt=Depends(rt_dep)):
+        """OPC 快速趋势：最近 N 分钟的分钟级均值/峰值，以及最近几刀的均值/峰值。
+
+        大屏顶栏的 OPC 弹层用它画“最近数据”小图；原始 172 路分钟证据仍由
+        /opc/minutes 提供，这里在服务端先聚合，避免弹层一次传回几十万个数。
+        """
+        def summarize(values):
+            valid = []
+            for raw in values or []:
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if 0 < value <= 100:
+                    valid.append(value)
+            if not valid:
+                return None, None
+            return round(sum(valid) / len(valid), 2), round(max(valid), 2)
+
+        start = (datetime.now() - timedelta(minutes=int(minutes))).strftime("%Y-%m-%d %H:%M:%S")
+        rows = await run(rt.db.list_minutes, rt.cfg.face.id, start, None, 20000)
+        minute_items = []
+        for row in rows:
+            avg, peak = summarize(row.get("left"))
+            if avg is None:
+                continue
+            minute_items.append({"minute": row["minute"], "avg": avg, "max": peak})
+
+        recent = await run(rt.db.recent_cuts, rt.cfg.face.id, int(cuts))
+        cut_items = []
+        for cut in reversed(recent):
+            avg, peak = summarize(cut.get("values"))
+            if avg is None:
+                continue
+            cut_items.append({"cut_no": int(cut["cut_no"]), "distance_m": cut["distance_m"],
+                              "cut_time": cut["cut_time"], "avg": avg, "max": peak})
+        return {"face": rt.cfg.face.id, "window_minutes": int(minutes),
+                "minutes": minute_items, "cuts": cut_items}
 
     @api.get("/opc/decisions")
     async def opc_decisions(limit: int = Query(500, ge=1, le=5000), rt=Depends(rt_dep)):
@@ -940,20 +1044,33 @@ def create_app(cfg: Config, source=None, background: bool = True,
     @api.post("/faces/{face_id}/history")
     async def upload_face_history(face_id: str, request: Request,
                                   filename: str = Query(..., min_length=1)):
+        """上传历史表并直接写入该面本地库。
+
+        xlsx 只是导入格式：解析在内存里完成，不落盘；历史数据入的是 cuts 表，
+        之后训练只读库。每个工作面只允许导入一次，改历史只能删面重建。
+        """
         if store.get_face(face_id) is None:
             raise HTTPException(404, f"未知工作面：{face_id}")
+        if face_id not in registry.face_ids:
+            raise HTTPException(409, "该工作面尚未加载到当前 serve，请先重启 serve 再导入历史")
+        rt = registry.get(face_id)
+        db_max = int(await run(rt.db.max_cut, face_id))
+        if db_max > 0:
+            raise HTTPException(
+                409, f"该工作面已有 {db_max} 刀历史数据，不允许重复导入；"
+                     "如需更换历史数据，请删除工作面后重建")
+        numbering = await run(rt.db.get_numbering, face_id)
         body = await request.body()
-        db_max = 0
-        numbering = None
-        if face_id in registry.face_ids:
-            rt = registry.get(face_id)
-            db_max = await run(rt.db.max_cut, face_id)
-            numbering = await run(rt.db.get_numbering, face_id)
         try:
-            return await run(profile_service.parse_xlsx, cfg, body, filename, face_id,
-                             db_max, numbering)
+            summary = await run(profile_service.import_xlsx, rt.cfg, rt.db, body, filename,
+                                face_id, store=store, numbering=numbering, log=log.info)
         except profile_service.ProfileError as exc:
             raise _profile_error(exc) from None
+        try:
+            store.set_onboarding(face_id, "history_ready", "")
+        except KeyError:
+            pass
+        return summary
 
     @api.post("/faces/{face_id}/bootstrap")
     async def bootstrap_face(face_id: str, req: BootstrapReq):
@@ -964,8 +1081,6 @@ def create_app(cfg: Config, source=None, background: bool = True,
         try:
             job = await run(jobs.submit, "bootstrap", face_id, force=req.force,
                             params={"algorithms": req.algorithms,
-                                    "trust_history": req.trust_history,
-                                    "reimport": req.reimport,
                                     "parallel": req.parallel})
         except profile_service.ProfileError as exc:
             raise _profile_error(exc) from None
@@ -1092,6 +1207,20 @@ def create_app(cfg: Config, source=None, background: bool = True,
             raise HTTPException(404, "暂无预测")
         return rt.svc.latest_prediction
 
+    @api.get("/predictions/{cut_no}")
+    async def cut_predictions(cut_no: int, rt=Depends(rt_dep)):
+        """当初对第 cut_no 刀做的预测（每个算法一条）。
+
+        输出面板做“同一刀对比”（#K 实测 vs #K 预测）用；第 K+1 刀的预测只在
+        预测面板显示，不从这里取。
+        """
+        preds = await run(rt.db.get_predictions, rt.cfg.face.id, int(cut_no))
+        return {"face": rt.face_id, "cut_no": int(cut_no),
+                "algorithms": {alg: {"values": p["values"],
+                                     "model_version": p.get("model_version"),
+                                     "base_cut": p.get("base_cut")}
+                               for alg, p in preds.items()}}
+
     @api.get("/cuts")
     async def cuts(from_cut: int | None = None, to_cut: int | None = None,
                    limit: int = Query(200, ge=1, le=2000), rt=Depends(rt_dep)):
@@ -1117,11 +1246,21 @@ def create_app(cfg: Config, source=None, background: bool = True,
 
     @api.get("/history/supports/{support}")
     async def history_support(support: int, limit: int = Query(5000, ge=1, le=20000),
+                              from_cut: int | None = None, to_cut: int | None = None,
                               rt=Depends(rt_dep)):
-        """单个支架的历史实测压力序列。"""
+        """单个支架的历史实测压力序列。
+
+        未给范围时取**最近** limit 刀（工作面跑过 limit 刀之后，最早那几刀
+        已经不是现场关心的数据）；给范围时按范围取。
+        """
         if not 1 <= support <= rt.cfg.face.n_supports:
             raise HTTPException(422, f"支架号需在 1–{rt.cfg.face.n_supports}")
-        rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, limit=limit))
+        if from_cut is None and to_cut is None:
+            rows = await run(lambda: rt.db.list_cuts(rt.cfg.face.id, limit=limit, desc=True))
+            rows.reverse()
+        else:
+            rows = await run(lambda: rt.db.list_cuts(
+                rt.cfg.face.id, from_cut, to_cut, limit=limit))
         items = []
         for c in rows:
             values = c.get("values") or []
@@ -1160,11 +1299,15 @@ def create_app(cfg: Config, source=None, background: bool = True,
         rows.reverse()
         items = []
         for c in rows:
+            # 被驳回的刀与训练口径不一致，不画；待处理的刀照常画，前端悬停提示“待处理”
+            if c["status"] == "rejected":
+                continue
             items.append({
                 "cut_no": c["cut_no"],
                 "distance_m": c["distance_m"],
                 "cut_time": c["cut_time"],
                 "values": c["values"],
+                "status": c["status"],
                 # 预测面板只取 forecast；这里不再逐刀查预测表（100 次查询是切换算法的主要固定开销）
                 "predicted": None,
             })
@@ -1296,6 +1439,94 @@ def create_app(cfg: Config, source=None, background: bool = True,
         publish(await run(rt.svc.refresh_prediction), face_id=rt.face_id)
         return rt.svc.model_info(bundle.algorithm_of(rt.cfg.models_dir, version))
 
+    @api.get("/recognizers")
+    async def list_recognizers():
+        """可选的识别器（扫描顶层 recognizers/）；加载失败的目录单独列出。"""
+        from yyzj.ingest.recognizer import plugins
+        return {"default": plugins.DEFAULT_ID, "items": plugins.listing(),
+                "errors": plugins.load_errors()}
+
+    def _recognizer_train_module(face_cfg):
+        """面所选识别器的训练模块；不可训练 → 422，识别器缺失 → 409。"""
+        from yyzj.ingest.recognizer import plugins
+        try:
+            return plugins.trainer(plugins.of_cfg(face_cfg))
+        except plugins.NotTrainable as exc:
+            raise HTTPException(422, str(exc)) from None
+        except plugins.UnknownRecognizer as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @api.get("/faces/{face_id}/recognizer")
+    async def get_face_recognizer(face_id: str):
+        """当前识别器/识别模型（内置或面版本）、门槛进度和版本列表。"""
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        from yyzj.ingest.recognizer import registry as recognition_registry
+        from yyzj.storage.db import Db
+
+        rt = registry.get(face_id) if face_id in registry.face_ids else None
+        face_cfg = rt.cfg if rt is not None else cfg.for_face(face_id)
+        db = rt.db if rt is not None else Db(face_cfg.db_path)
+        info = await run(recognition_registry.describe, face_cfg, db)
+        if not info.get("trainable"):
+            # 不可训练的识别器（如逐刀快照）：只返回概况，界面据此禁用训练入口
+            return {"face": face_id, "current": info, "trainable": False,
+                    "progress": None, "versions": [], "job": None,
+                    "message": "该识别器无需识别模型训练"}
+        recognizer_train = _recognizer_train_module(face_cfg)
+        data = await run(recognizer_train.status, face_cfg, db)
+        data["trainable"] = True
+        data["face"] = face_id
+        jobs = await run(store.list_jobs, face_id=face_id, kind="recognizer", limit=1)
+        data["job"] = jobs[0] if jobs else None
+        return data
+
+    @api.post("/faces/{face_id}/recognizer/train")
+    async def train_face_recognizer(face_id: str, req: RecognizerTrainReq):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        try:
+            job = await run(jobs.submit, "recognizer", face_id, force=req.force)
+        except profile_service.ProfileError as exc:
+            raise _profile_error(exc) from None
+        return {"job": job}
+
+    @api.post("/faces/{face_id}/recognizer/{version}/activate")
+    async def activate_face_recognizer(face_id: str, version: str, request: Request):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        from yyzj.storage.db import Db
+
+        rt = registry.get(face_id) if face_id in registry.face_ids else None
+        face_cfg = rt.cfg if rt is not None else cfg.for_face(face_id)
+        db = rt.db if rt is not None else Db(face_cfg.db_path)
+        recognizer_train = _recognizer_train_module(face_cfg)
+        try:
+            result = await run(recognizer_train.activate, face_cfg, db, version)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if rt is not None:
+            rt.recognizer_reload.set()
+        store.audit("face.recognizer.activate", face_id, {"version": version},
+                    _client(request))
+        return {"face": face_id, **result, "hot_reload": rt is not None}
+
+    @api.post("/faces/{face_id}/recognizer/builtin")
+    async def use_builtin_recognizer(face_id: str, request: Request):
+        if store.get_face(face_id) is None:
+            raise HTTPException(404, f"未知工作面：{face_id}")
+        from yyzj.storage.db import Db
+
+        rt = registry.get(face_id) if face_id in registry.face_ids else None
+        face_cfg = rt.cfg if rt is not None else cfg.for_face(face_id)
+        db = rt.db if rt is not None else Db(face_cfg.db_path)
+        recognizer_train = _recognizer_train_module(face_cfg)
+        result = await run(recognizer_train.deactivate, face_cfg, db)
+        if rt is not None:
+            rt.recognizer_reload.set()
+        store.audit("face.recognizer.builtin", face_id, result, _client(request))
+        return {"face": face_id, **result, "hot_reload": rt is not None}
+
     @api.get("/train/requests")
     async def train_requests(rt=Depends(rt_dep)):
         return await run(jobs.list, face_id=rt.face_id, kind="train")
@@ -1381,7 +1612,8 @@ def create_app(cfg: Config, source=None, background: bool = True,
     @api.put("/system/config/{section}")
     async def update_system_config(section: str, req: GlobalConfigReq):
         if section not in ("app", "paths", "clean", "alerts", "algorithm", "lightgbm",
-                           "pinn", "pb_hgb", "review", "train", "server"):
+                           "pinn", "pb_hgb", "review", "train", "recognizer_train",
+                           "server"):
             raise HTTPException(404, f"未知配置段：{section}")
         if section == "app" and "faces_dir" in req.data:
             raise HTTPException(422, "faces_dir 已移除；工作面配置在数据库 faces 表")
@@ -1462,6 +1694,8 @@ def create_app(cfg: Config, source=None, background: bool = True,
             snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"],
                                      "numbering": number_text} if latest else None),
                          "prediction": rt.svc.latest_prediction, "alerts": list(rt.svc.alerts)[:20],
+                         # 当前采集周期内的实时轮廓：刷新页面/重连后实测曲线不必等到下一刀
+                         "live": rt.opc_snapshot().get("live"),
                          "last_seq": last_seq})
             await ws.send_text(message("snapshot", snap))
             if (time.perf_counter() - t0) * 1000 >= SLOW_MS:

@@ -38,6 +38,8 @@ class FaceRuntime:
     ingest_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # 运行中的切刀识别内核；锚点接口需要直接改它的“下一刀编号”。
     recognizer: object | None = None
+    # 启用了新的按面识别模型：OPC 循环在下一个判断周期边界重建识别服务。
+    recognizer_reload: threading.Event = field(default_factory=threading.Event)
     # 锚点/回溯重编号与采集循环互斥（ingest_lock 之外再包一层，避免读-改-写交叉）。
     numbering_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # 运行时加载的配置版本；与数据库 revision 不一致时提示“待重启/待应用”。
@@ -144,6 +146,9 @@ class FaceRuntime:
                 ),
             },
             "clock": clock,
+            # mock 演示面的节奏与进度核对（cut_seconds / interval_seconds / mock_cut / mismatch）；
+            # 非演示面或采集任务未启动时为 None
+            "demo": runtime_state.get("demo") or None,
         }
 
 

@@ -39,7 +39,7 @@
 
       <ReviewDrawer ref="drawerRef" />
       <HistoryDrawer ref="historyRef" />
-      <ModelDrawer ref="settingsRef" />
+      <ModelDialog ref="settingsRef" />
     </template>
   </div>
 </template>
@@ -49,7 +49,7 @@ import { useRoute, useRouter } from 'vue-router';
 import HistoryDrawer from './components/HistoryDrawer.vue';
 import HydraulicPanel from './components/HydraulicPanel.vue';
 import InversionPanel from './components/InversionPanel.vue';
-import ModelDrawer from './components/ModelDrawer.vue';
+import ModelDialog from './components/ModelDialog.vue';
 import OutputPanel from './components/OutputPanel.vue';
 import ReviewDrawer from './components/ReviewDrawer.vue';
 import ScreenHeader from './components/ScreenHeader.vue';
@@ -58,7 +58,7 @@ import { useScreenStore } from '@/store/modules/screen';
 import { entryAllowed } from '@/utils/faceState';
 
 /**
- * 大屏主页：左侧 2×2 实时视图 + 右侧支架压力数据表，另有审核/模型/历史抽屉。
+ * 大屏主页：左侧 2×2 实时视图 + 右侧支架压力数据表，另有审核/历史抽屉与模型管理对话框。
  * 所选算法全部就绪前不渲染大屏，避免训练中直接输 URL 进入。
  *
  * 先只拉工作面列表做门禁判断；确认可进入后才建立 WebSocket / 激活工作面 /
@@ -207,7 +207,12 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => void boot());
+onMounted(() => {
+  // 从别的面回到大屏时先清空上一个面遗留的实时/曲面状态（T10）：
+  // 新面快照到达前面板应是空态，不能闪出上一个面的曲线与角标。
+  store.resetFaceState();
+  void boot();
+});
 onUnmounted(() => {
   stopGateTimer();
   stopSurfaceTimer();
@@ -216,7 +221,7 @@ onUnmounted(() => {
 
 const drawerRef = ref<InstanceType<typeof ReviewDrawer>>();
 const historyRef = ref<InstanceType<typeof HistoryDrawer>>();
-const settingsRef = ref<InstanceType<typeof ModelDrawer>>();
+const settingsRef = ref<InstanceType<typeof ModelDialog>>();
 </script>
 
 <style scoped>

@@ -151,10 +151,58 @@ class OpcUaReader:
         self._batch = 200
         self._clock: datetime | None = None
         self.last_time_source = "local"
+        # mock 演示面：业务时钟起点/步进由采集循环按 demo_pace 推算后注入；
+        # 同时每轮读 mock 的只读节点 demo/cut_index（原表刀号），供核对进度。
+        self._demo_start: datetime | None = None
+        self._demo_step = 0.0
+        self._demo_node: str | None = None
+        self.last_demo_cut_index: int | None = None
         self._time_provider = time_provider
         # asyncua 的 supervisor 每秒探活；断开后用它立即更新大屏状态，
         # 不必等到下一轮采集才发现。
         self._on_connection_lost = on_connection_lost
+
+    def configure_demo(self, start: datetime | None, step_seconds: float,
+                       cut_index_node: str | None) -> None:
+        """开启演示节奏：业务时钟从 start 起、每读一次前进 step_seconds 秒。"""
+        self._demo_start = start
+        self._demo_step = max(0.0, float(step_seconds))
+        self._demo_node = cut_index_node
+        self._clock = None
+
+    async def _read_demo_cut_index(self) -> int | None:
+        """读 mock 的 demo/cut_index；节点不存在/值非法返回 None（不当断线处理）。"""
+        if not self._demo_node or self.client is None:
+            return None
+        try:
+            value = await self.client.get_node(self._demo_node).read_value()
+            return int(value) if value is not None and int(value) > 0 else None
+        except Exception as exc:
+            if is_connection_loss(exc):
+                raise ConnectionError(f"OPC UA 连接已断开：{exc}") from exc
+            return None
+
+    def _next_stamp(self) -> str | None:
+        """模拟时钟（演示节奏或旧的 time_step_seconds）；真实时钟返回 None。"""
+        if self._demo_step > 0:
+            if self._clock is None:
+                self._clock = self._demo_start or datetime.now().replace(microsecond=0)
+            else:
+                self._clock += timedelta(seconds=self._demo_step)
+            return self._clock.strftime("%Y-%m-%d %H:%M:%S")
+        step = float(getattr(self.source, "time_step_seconds", 0.0) or 0.0)
+        if step <= 0:
+            return None
+        if self._clock is None:
+            # mock 时钟从下一个 5 分钟整点开始，确保每轮都落在判断周期上
+            base = datetime.now().replace(second=0, microsecond=0)
+            rem = base.minute % 5
+            if rem:
+                base += timedelta(minutes=5 - rem)
+            self._clock = base
+        else:
+            self._clock += timedelta(seconds=step)
+        return self._clock.strftime("%Y-%m-%d %H:%M:%S")
 
     def _now_provider(self) -> tuple[datetime, str]:
         """采集时间来源：优先 OPC 服务器时钟，不可用时回退本机时间。"""
@@ -207,6 +255,7 @@ class OpcUaReader:
     async def read_rows(self) -> list[dict]:
         """读取一轮，返回 Excel 识别内核要求的行（每支架一行）。"""
         self._ensure_connected()
+        before = await self._read_demo_cut_index()
         for target in self.targets:
             target.value = None
             target.error = ""
@@ -240,18 +289,12 @@ class OpcUaReader:
             if lost and all(errors):
                 raise ConnectionError(f"OPC UA 连接已断开（{lost[0]}），等待重连")
 
-        step = float(getattr(self.source, "time_step_seconds", 0.0) or 0.0)
-        if step > 0:
-            if self._clock is None:
-                # mock 时钟从下一个 5 分钟整点开始，确保每轮都落在判断周期上
-                base = datetime.now().replace(second=0, microsecond=0)
-                rem = base.minute % 5
-                if rem:
-                    base += timedelta(minutes=5 - rem)
-                self._clock = base
-            else:
-                self._clock += timedelta(seconds=step)
-            stamp = self._clock.strftime("%Y-%m-%d %H:%M:%S")
+        # 压力读取前后各读一次刀号：两次不同说明 mock 恰好在这轮中间换了刀，
+        # 本轮刀号视为未知（不做核对），避免误判。
+        after = await self._read_demo_cut_index()
+        self.last_demo_cut_index = after if after == before else None
+        stamp = self._next_stamp()
+        if stamp is not None:
             self.last_time_source = "mock"
         else:
             # 采集时间以 OPC 服务器时钟为准（现场机与服务器时钟不保证一致，

@@ -18,6 +18,11 @@
       </div>
       <div class="c-top-right">
         <span v-if="backgroundTraining" class="mini-tag train">后台训练中</span>
+        <span
+          v-if="face.recognizer?.warning"
+          class="mini-tag warn"
+          :title="face.recognizer.warning"
+        >识别精度未验证</span>
         <span class="pill" :class="state.tone">
           <i class="dot" :class="state.tone"></i>{{ state.label }}
         </span>
@@ -26,6 +31,13 @@
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="training">训练模型</el-dropdown-item>
+              <el-dropdown-item
+                command="recognizer"
+                :disabled="face.recognizer?.trainable === false"
+                :title="face.recognizer?.trainable === false ? '该识别器无需识别模型训练' : ''"
+              >
+                识别模型
+              </el-dropdown-item>
               <el-dropdown-item command="algo">算法参数</el-dropdown-item>
               <el-dropdown-item
                 command="reconnect"
@@ -34,7 +46,7 @@
                 重连 OPC
               </el-dropdown-item>
               <el-dropdown-item command="export">导出数据</el-dropdown-item>
-              <el-dropdown-item command="anchor">刀号锚点</el-dropdown-item>
+              <el-dropdown-item command="anchor">刀号标定</el-dropdown-item>
               <el-dropdown-item command="delete">删除工作面</el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -166,6 +178,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: 'action', face: FaceSummary, action: FaceNextAction): void;
   (event: 'reconnect', face: FaceSummary): void;
+  (event: 'recognizer', face: FaceSummary): void;
   (event: 'algo', face: FaceSummary): void;
   (event: 'export', face: FaceSummary): void;
   (event: 'anchor', face: FaceSummary): void;
@@ -308,6 +321,7 @@ const offsetText = computed(() => {
 
 function onCommand(command: string) {
   if (command === 'training') emit('action', props.face, 'train');
+  else if (command === 'recognizer') emit('recognizer', props.face);
   else if (command === 'algo') emit('algo', props.face);
   else if (command === 'reconnect') emit('reconnect', props.face);
   else if (command === 'export') emit('export', props.face);
@@ -447,6 +461,12 @@ async function copyAddress() {
   border-color: rgba(79, 195, 247, 0.45);
   color: #90caf9;
   background: rgba(79, 195, 247, 0.12);
+}
+
+.mini-tag.warn {
+  border-color: rgba(255, 145, 0, 0.45);
+  color: #ffcc80;
+  background: rgba(255, 145, 0, 0.12);
 }
 
 .pill {

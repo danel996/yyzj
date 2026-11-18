@@ -8,7 +8,9 @@ deploy : field package, keeps only the root .pixi/ (bundled runtime); nested .pi
          var/, web/node_modules/ are excluded
 
 Both modes keep PB_HGB/ source only: PB_HGB/shuju/ and PB_HGB/models/*.joblib
-(field exports and pretrained weights) are never packaged.
+(field exports and pretrained weights) are never packaged. The built-in
+recognizer plugins under recognizers/ (code + built-in models) are always kept whole;
+copy a new recognizer directory into recognizers/ to add or replace one.
 
 Output: packages/yyzj-{mode}-YYYYMMDD-HHMMSS.zip
 """

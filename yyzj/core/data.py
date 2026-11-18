@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -242,15 +243,50 @@ def load_history_file(path: str | Path, *, n_supports: int | None = None,
     raw = pd.read_excel(path, sheet_name=sheet_name, header=None)
     if raw.empty:
         raise ValueError("历史数据为空")
+    return _load_frame(raw, 0, n_supports, support_spacing_m)
 
+
+def _detect_sheet(sheets: dict) -> tuple[str, int] | None:
+    """在工作簿里找第一张带宽表/长表表头的 sheet，返回 (sheet 名, 表头行号)。"""
+    for name, frame in sheets.items():
+        if frame is None or frame.empty:
+            continue
+        for i in range(min(10, len(frame))):
+            values = {str(x).strip() for x in frame.iloc[i].tolist() if pd.notna(x)}
+            if "相对刀数" in values or (
+                    "工作面距离/m" in values and "工作面长度/m" in values):
+                return str(name), i
+    return None
+
+
+def _load_frame(raw: pd.DataFrame, header_idx: int, n_supports: int | None,
+                support_spacing_m: float | None) -> tuple[CutTable, HistoryInfo]:
     long_header = _find_header(raw, {"工作面距离/m", "工作面长度/m"})
     if long_header is not None:
         return _load_long(raw, long_header, n_supports, support_spacing_m)
-
     wide_header = _find_header(raw, {"相对刀数"})
     if wide_header is None:
         raise ValueError("历史数据缺少‘相对刀数’或长表列名")
     return _load_wide(raw, wide_header, n_supports, support_spacing_m)
+
+
+def load_history_bytes(raw: bytes, *, n_supports: int | None = None,
+                       support_spacing_m: float | None = None
+                       ) -> tuple[CutTable, HistoryInfo, str, int]:
+    """从内存字节读取上传的历史表，返回 (宽表, 体检结果, sheet 名, 表头行号-0基)。
+
+    上传即入库之后不再保留 xlsx 运行副本，所以解析必须直接从请求体做，
+    避免“写文件 → 再读回来”这一圈既慢又留下孤儿文件。
+    """
+    sheets = pd.read_excel(BytesIO(raw), sheet_name=None, header=None)
+    if not sheets:
+        raise ValueError("历史数据为空")
+    found = _detect_sheet(sheets)
+    if found is None:
+        raise ValueError("未找到宽表或长表表头")
+    sheet, header_idx = found
+    table, info = _load_frame(sheets[sheet], header_idx, n_supports, support_spacing_m)
+    return table, info, sheet, header_idx
 
 
 def load_history(cfg: Config) -> CutTable:

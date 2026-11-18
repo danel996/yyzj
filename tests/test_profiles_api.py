@@ -126,10 +126,10 @@ def test_face_training_state_before_training(tmp_path):
     with _client(tmp_path) as client:
         row = client.get("/api/v1/faces").json()[0]
         training = row["training"]
-        assert training["state"] == "not_started"
+        # 历史未入库：还没有可训练的数据，先引导去“导入历史数据”。
+        assert training["state"] == "no_history"
         assert training["ready"] == 0
         assert training["total"] == len(row["algorithms"]) > 0
-        assert training["retryable"] is True
         assert training["missing"] == row["algorithms"]
 
 
@@ -200,16 +200,41 @@ def test_face_create_and_xlsx(tmp_path):
         data = res.json()
         assert data["n_supports"] == 172
         assert data["cuts"] == 422
+        assert data["imported"] == 422
+        assert data["file"] == "history.xlsx"
         assert data["last_cut"] == 422
         assert abs(data["last_distance_m"] - 365.03) < 0.01
         assert data["suggested"]["step_m"] == 0.865
         assert data["suggested"]["start_cut"] == 423
-        uploaded = pathlib.Path(data["file"])
-        uploaded.unlink(missing_ok=True)
-        try:
-            uploaded.parent.rmdir()
-        except OSError:
-            pass
+        # 上传即入库：训练只读库，不再保留 xlsx 运行副本。
+        rt = client.app.state.registry.get("40109")
+        assert rt.db.max_cut("40109") == 422
+        assert not (pathlib.Path(tmp_path) / "var" / "faces" / "40109" / "history.xlsx").exists()
+        assert not (pathlib.Path(tmp_path) / "var" / "faces" / "new").exists()
+
+        # 每面只允许导入一次：第二次上传必须被拒。
+        res = client.post(
+            "/api/v1/faces/40109/history?filename=history.xlsx",
+            content=raw, headers={"Content-Type": "application/octet-stream"},
+        )
+        assert res.status_code == 409, res.text
+
+
+def test_refresh_seconds_floor_depends_on_mock(tmp_path):
+    """采集周期下限：mock 可压到 0.2 秒，现场面仍强制 >= 1 秒。"""
+    from tests._util import face_payload
+    from yyzj.config_store import ConfigStore
+    from yyzj.server import profiles as profile_service
+
+    store = ConfigStore(tmp_path / "config" / "yyzj.db")
+    cfg = load_test_config(tmp_path, fid="40109", n_supports=172)
+    for tag, value, ok in (("mock", 0.5, True), ("opcua", 0.5, False),
+                           ("mock", 0.1, False), ("opcua", 1.0, True)):
+        payload = face_payload(tmp_path, fid="x", n_supports=172)
+        payload["source"]["tag"] = tag
+        payload["source"]["refresh_seconds"] = value
+        res = profile_service.validate_payload(cfg, payload, None, None, store)
+        assert res["ok"] is ok, (tag, value, res["errors"])
 
 
 def test_maintenance_and_restart_endpoints(tmp_path):

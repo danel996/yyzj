@@ -1,10 +1,11 @@
 <template>
   <ModulePanel :sub="isActual ? subText : ''">
     <template #title>
-      {{ titleBase }} - <span class="mode-badge" :class="`mode-${mode}`">{{ modeText }}</span>
+      {{ titleText }} - <span class="mode-badge" :class="`mode-${mode}`">{{ modeText }}</span>
+      <span v-if="isActual && usingLive" class="live-badge" title="按 OPC 采集周期实时刷新，未落库">实时</span>
     </template>
     <template #actions>
-      <!-- 预测面板只显示算法勾选（算法列表由 config.toml [algorithm] 决定） -->
+      <!-- 预测面板只显示算法勾选（算法列表由系统算法配置决定） -->
       <el-checkbox-group v-if="!isActual && store.algorithmOptions.length" v-model="picked" size="small"
         class="algo-picker" @change="onPick">
         <el-checkbox v-for="name in store.algorithmOptions" :key="name" :value="name"
@@ -24,10 +25,14 @@
       </el-checkbox>
     </template>
     <template #stats>
+      <StatBox v-if="!isActual" label="预测目标" :value="targetCutText" />
       <StatBox :label="statsLabel.max" :value="`${fmt(stats.max, 1)} MPa`" />
       <StatBox label="超限" :value="`${stats.over} 个`" :level="stats.overLevel" />
       <StatBox :label="statsLabel.avg" :value="`${fmt(stats.avg, 1)} MPa`" />
     </template>
+
+    <!-- 预测面板明确“预测的是哪一刀”：目标刀号、推进距离与基准刀 -->
+    <div v-if="!isActual" class="panel-meta" :title="predictionSubText">{{ predictionSubText }}</div>
 
     <!-- 空态蒙层放在图表容器外层：ECharts 会独占容器子节点，Vue 不再管理其内部 DOM -->
     <div class="chart-wrap">
@@ -46,23 +51,33 @@ import type { AlgorithmSeries } from '@/api/types';
 import { useScreenStore } from '@/store/modules/screen';
 import { useECharts } from '@/composables/useECharts';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
+import {
+  actualPanelSub,
+  actualPanelTitle,
+  currentCutNo,
+  predictionPanelSub,
+  predictionPanelTitle
+} from '@/utils/panelTitle';
 
 /**
  * 液压支架工作压力面板。
  *
- * mode='actual'     → 实测曲线（实线）；
- * mode='prediction' → 各算法下一刀预测曲线（实线，颜色按固定色序区分）。
+ * 刀号口径（docs/大屏刀号口径与界面整改任务单.md）：
+ * 当前刀 K = 最近识别出的那一刀（标定后取标定值）；
+ * - mode='actual'     → 标题「第 K 刀 实测」，曲线优先用 OPC 实时轮廓；
+ * - mode='prediction' → 标题「第 K+1 刀 预测」，副标题注明基准第 M 刀实测与缺口。
  * 预测模式下可勾选 1 个或多个算法，选择写入 settings.algorithms，与右侧输出面板、历史抽屉共享。
  */
 const props = defineProps<{ mode: 'actual' | 'prediction' }>();
 
 const store = useScreenStore();
 const isActual = computed(() => props.mode === 'actual');
-const titleBase = '液压支架立柱压力';
 const modeText = computed(() => (isActual.value ? '实测' : '预测'));
 const emptyText = computed(() => {
   if (isActual.value) return '等待实测数据…';
-  return store.prediction ? '所选算法暂无预测数据' : '等待预测数据…';
+  const p = store.prediction;
+  if (!p) return '等待预测数据…';
+  return `第 ${p.target_cut} 刀暂无预测（所选算法未产出）`;
 });
 
 /** checkbox 的悬浮提示：缺数据的算法把原因放在 title 里，不在面板上占文本 */
@@ -144,9 +159,14 @@ const seriesMeta = computed<Record<string, AlgorithmSeries>>(() =>
 );
 /** 统计卡片与最大点只按“最优算法”（没有最优时取第一条）计算 */
 const primary = computed<AlgorithmSeries | null>(() => orderedSeries.value[0] ?? null);
-const values = computed<(number | null)[]>(() =>
-  isActual.value ? (store.reading?.values ?? []) : (primary.value?.values ?? [])
-);
+
+/** 实测面板：OPC 采集周期内的实时轮廓优先，没有 live 时回退到最近一刀已落库读数 */
+const liveValues = computed<(number | null)[]>(() => store.liveReading?.values ?? []);
+const usingLive = computed(() => isActual.value && liveValues.value.some((value) => isValid(value)));
+const values = computed<(number | null)[]>(() => {
+  if (!isActual.value) return primary.value?.values ?? [];
+  return usingLive.value ? liveValues.value : (store.reading?.values ?? []);
+});
 
 const hasData = computed(() =>
   isActual.value
@@ -171,13 +191,46 @@ const stats = computed(() => {
   return { max, avg, over, overLevel };
 });
 
-/** 实测面板的副标题；预测面板只保留算法勾选，不再展示文本 */
-const subText = computed(() => {
-  const reading = store.reading;
-  if (!reading) return '等待服务端数据…';
-  const inferred = reading.numbering === 'inferred' ? ' · 刀号推断中' : '';
-  return `${values.value.length} 个支架 / 第 ${reading.cut_no} 刀 ${Number(reading.distance_m).toFixed(1)} m / ${reading.cut_time || ''}${inferred}`;
+/** 当前刀 K（口径见 utils/panelTitle.ts）：live 优先，无 live 用预测目标倒推，最后退回库内末刀 */
+const cutNo = computed(() => currentCutNo(store.liveReading, store.prediction, store.reading));
+
+/** 实测面板：跳号且第 K 刀没有数据（K > 库内末刀且没有 live）时，曲线回退画库内末刀 */
+const hasDataForCut = computed(() => {
+  if (!isActual.value) return true;
+  if (usingLive.value) return true;               // 有 live：实时读数就是当前刀的
+  return store.reading !== null && store.reading.cut_no === cutNo.value;
 });
+
+/** 面板标题：实测「第 K 刀」/ 预测「第 K+1 刀」；跳号无数据时标题带「暂无数据」 */
+const titleText = computed(() =>
+  isActual.value
+    ? actualPanelTitle(cutNo.value, hasDataForCut.value)
+    : predictionPanelTitle(store.prediction)
+);
+
+/** 实测面板的编号角标（T9）：看当前刀 K 自己的状态，不再借用 reading.numbering */
+const cutNumbering = computed<'confirmed' | 'inferred' | null>(() => {
+  if (store.liveReading?.numbering) return store.liveReading.numbering;
+  if (store.reading && store.reading.cut_no === cutNo.value) return store.reading.numbering ?? null;
+  return null;
+});
+
+/** 实测面板的副标题：有 live「实时 · hh:mm:ss」；没有 live 画第 K 刀落库那一帧；
+ *  跳号无数据时注明“显示的是第 M 刀”。不再出现“采集中”的提法。 */
+const subText = computed(() =>
+  isActual.value
+    ? actualPanelSub(store.liveReading, store.reading, cutNo.value,
+                    hasDataForCut.value, cutNumbering.value)
+    : ''
+);
+
+/** 预测面板的统计卡片：当前预测的目标刀号 */
+const targetCutText = computed(() =>
+  store.prediction ? `第 ${store.prediction.target_cut} 刀` : '—'
+);
+
+/** 预测面板副标题（T5）：基准第 M 刀实测；跨缺口时提示仅供参考；编号推断时带角标 */
+const predictionSubText = computed(() => predictionPanelSub(store.prediction));
 
 /** 每隔 10 个支架显示一个刻度，并强制保留首、尾支架；末段过近时跳过前一个标签 */
 function labelIndexes(count: number): Set<number> {
@@ -449,13 +502,51 @@ watch(
 
 /** 仅用于让 watch 依赖到当前面板的数据源，避免把整个 store 作为依赖 */
 function smoke() {
-  return isActual.value ? store.reading : store.prediction;
+  if (!isActual.value) return store.prediction;
+  return store.liveReading ?? store.reading;
 }
 
 onMounted(() => render());
 </script>
 
 <style scoped>
+/* 实测面板的“实时”角标：与 mode-badge 并排，提示当前曲线来自采集周期而不是已落库的一刀 */
+.live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #00e676;
+  background: rgba(0, 230, 118, 0.14);
+  border: 1px solid rgba(0, 230, 118, 0.5);
+  vertical-align: middle;
+}
+
+.live-badge::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #00e676;
+  box-shadow: 0 0 6px #00e676;
+}
+
+/* 预测面板的目标刀号说明 */
+.panel-meta {
+  flex-shrink: 0;
+  margin-bottom: 4px;
+  font-size: 10px;
+  color: #90caf9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .chart-wrap {
   position: relative;
   flex: 1;

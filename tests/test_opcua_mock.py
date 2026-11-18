@@ -43,56 +43,61 @@ def _make(base: Path, fid: str = "r", n: int = 2, **source):
     return cfg.for_face(fid), store
 
 
-def test_cut_generator_continues_numbering_and_never_ends(tmp_path):
-    """新数据生成器：每个生成刀占一个进刀周期、刀号从历史末刀之后继续、永不返回 None。"""
-    from yyzj.ingest.mock_opcua import CutGenerator
+def test_cut_replay_returns_real_values_unmodified(tmp_path):
+    """mock 只回放表里的真实值：不加噪声、不造卸载脉冲，每刀原样一帧。"""
+    from yyzj.ingest.mock_opcua import CutReplay
 
-    cfg, _ = _make(tmp_path, fid="g", n=172)
-    gen = CutGenerator(cfg, seed=7)
-    first = gen.next()
-    assert first["cut_start"] is True
-    assert first["cut_no"] == gen.last_cut_no + 1
-    assert first["cut_time"]
-    for _ in range(gen.BINS_PER_CUT - 1):
-        sample = gen.next()
-        assert sample["cut_start"] is False
-        assert sample["cut_no"] == first["cut_no"]
-    second = gen.next()
-    assert second["cut_start"] is True
-    assert second["cut_no"] == first["cut_no"] + 1
-    assert second["distance_m"] > first["distance_m"]
-    assert first["values"] != second["values"]
-    # 循环一圈后仍然继续生成，不退出
-    for _ in range(gen.BINS_PER_CUT * (gen.total + 1)):
-        cut = gen.next()
-    assert cut is not None and cut["cut_no"] > gen.last_cut_no
+    history = _history(tmp_path / "tpl_g.xlsx", 2, 3)
+    cfg, _ = _make(tmp_path, fid="g", n=2)
+    replay = CutReplay(cfg, data=str(history))
+    assert replay.total == 3 and replay.remaining == 3
+    # _history 的第 cut 刀压力是 [30+cut, 31+cut]
+    for cut in (1, 2, 3):
+        left, info = replay.next()
+        assert left == [30.0 + cut, 31.0 + cut]
+        assert info["cut_no"] == cut
+    # 发完即停止，不循环
+    assert replay.next() is None and replay.remaining == 0
 
 
-def test_history_replay_reads_standard_wide_table(tmp_path):
-    from yyzj.ingest.mock_opcua import HistoryReplay
+def test_cut_replay_start_cut_resumes_from_middle(tmp_path):
+    from yyzj.ingest.mock_opcua import CutReplay
 
-    history = _history(tmp_path / "history.xlsx", 2, 2)
-    cfg, store = _make(tmp_path)
-    row = store.get_face("r")
-    row["history_xlsx"] = history.as_posix()
-    store.update_face("r", row, row["revision"])
-    cfg = load_config(store=store, overrides={
-        "paths": {"workspaces_dir": str(tmp_path / "var" / "faces")},
-    }).for_face("r")
-    replay = HistoryReplay(cfg)
-    assert replay.total == 2
-    first = replay.next()
-    assert first["cut_no"] == 1
-    assert first["values"] == [31.0, 32.0]
-    assert len(first["right"]) == 2
-    assert first["right"][0] != first["values"][0]
-    assert first["right"][1] != first["values"][1]
-    second = replay.next()
-    assert second["cut_no"] == 2
-    assert second["values"] == [32.0, 33.0]
-    assert second["right"][0] != second["values"][0]
-    assert second["right"][1] != second["values"][1]
-    assert replay.next() is None
+    cfg, _ = _make(tmp_path, fid="c", n=2)
+    replay = CutReplay(cfg, data=str(tmp_path / "history_c.xlsx"), start_cut=4)
+    assert replay.remaining == 2
+    assert replay.next()[1]["cut_no"] == 4
+    # 早于回放数据首刀的起点报错；晚于末刀的起点见 test_demo_pace（保持最后一帧）
+    try:
+        CutReplay(cfg, data=str(tmp_path / "history_c.xlsx"), start_cut=0)
+    except ValueError as exc:
+        assert "0" in str(exc)
+    else:
+        raise AssertionError("早于首刀的 start_cut 应报错")
+
+
+def test_mock_source_has_no_fake_data_helpers():
+    """旧的随机游走/抖动/人造右前偏移已移除。"""
+    from yyzj.ingest import mock_opcua
+
+    for name in ("PressureWalk", "SAMPLES_PER_CYCLE", "TEMPLATE_XLSX"):
+        assert not hasattr(mock_opcua, name)
+
+
+def test_shipped_split_files_match_original_table():
+    """拆分出的两个文件合起来就是原表，且刀号连续（前 400 刀历史 + 22 刀 mock）。"""
+    import numpy as np
+
+    from yyzj.core import data as core_data
+
+    root = Path(__file__).resolve().parent.parent / "datas"
+    whole, _ = core_data.load_history_file(root / "40109总推进距离矿压数据.xlsx", n_supports=172)
+    hist, _ = core_data.load_history_file(root / "40109历史_1-400刀.xlsx", n_supports=172)
+    mock, _ = core_data.load_history_file(root / "40109mock_401-422刀.xlsx", n_supports=172)
+    assert len(hist) == 400 and len(mock) == len(whole) - 400
+    assert [int(x) for x in hist.cut_no] == list(range(1, 401))
+    assert int(mock.cut_no[0]) == 401
+    np.testing.assert_array_equal(np.vstack([hist.values, mock.values]), whole.values)
 
 
 def test_mock_server_exposes_string_node_ids(tmp_path):
@@ -128,7 +133,7 @@ async def _run(tmp_path):
                    url=f"opc.tcp://127.0.0.1:{port}",
                    node_id_template="ns={namespace};s=shields/{index}/sensor/{point_id}",
                    refresh_seconds=1)
-    task = asyncio.create_task(serve(cfg, port))
+    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_m.xlsx"), hold_seconds=0.2))
     try:
         await _wait_server(port)
         reader = OpcUaReader(cfg.source)
@@ -147,7 +152,10 @@ async def _run(tmp_path):
         assert len(rows) == 2
         assert set(rows[0]) >= {"采集时间", "支架编号", "左前立柱压力", "右前立柱压力"}
         assert rows[0]["左前立柱压力"] is not None
-        assert any(row["左前立柱压力"] != row["右前立柱压力"] for row in rows)
+        # mock 现在写 SourceTimestamp：源时间不再为空
+        assert rows[0]["源时间"]
+        # 原表只有左前一路：右前与左前相同，不再造偏移值
+        assert all(row["左前立柱压力"] == row["右前立柱压力"] for row in rows)
         assert names == [("左前立柱压力", 2), ("右前立柱压力", 2)]
     finally:
         task.cancel()
@@ -166,7 +174,7 @@ async def _run_probe(tmp_path):
                    url=f"opc.tcp://127.0.0.1:{port}",
                    node_id_template="ns={namespace};s=shields/{index}/sensor/{point_id}",
                    refresh_seconds=1)
-    task = asyncio.create_task(serve(cfg, port))
+    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_p.xlsx"), hold_seconds=0.2))
     try:
         await _wait_server(port)
         result = await probe(cfg.source)

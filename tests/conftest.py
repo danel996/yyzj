@@ -25,8 +25,18 @@ def cfg(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def bootstrapped(cfg):
+    from yyzj.core import data
+    from yyzj.core.history_import import import_history
     from yyzj.storage.db import Db
     from yyzj.trainer.core import bootstrap
     db = Db(cfg.db_path)
-    bootstrap(cfg, db, log=lambda *_: None, trust_history=True)
+    # 新流程：历史由“上传即入库”写入；bootstrap 只训练，不再读 xlsx。
+    if db.max_cut(cfg.face.id) == 0:
+        table, info = data.load_history_file(
+            cfg.path(cfg.face.history_xlsx),
+            n_supports=int(cfg.face.n_supports),
+            support_spacing_m=cfg.face.support_spacing_m,
+        )
+        import_history(cfg, db, table, info, log=lambda *_: None)
+    bootstrap(cfg, db, log=lambda *_: None)
     return db

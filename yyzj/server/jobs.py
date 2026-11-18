@@ -22,6 +22,14 @@ class JobManager:
                params: dict | None = None) -> dict:
         if self.store.get_face(face_id) is None:
             raise ProfileError([{"field": "face", "message": "工作面不存在"}], status=404)
+        if kind == "recognizer":
+            from yyzj.ingest.recognizer import plugins
+            rec = (self.store.get_face(face_id).get("recognizer") or {})
+            try:
+                plugins.trainer(rec.get("id") or plugins.DEFAULT_ID)
+            except (plugins.NotTrainable, plugins.UnknownRecognizer) as exc:
+                raise ProfileError([{"field": "recognizer.id", "message": str(exc)}],
+                                   status=422) from exc
         self.log_dir.mkdir(parents=True, exist_ok=True)
         try:
             job = self.store.create_job(kind, face_id, algorithm=algorithm, mode=mode,

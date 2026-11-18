@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from yyzj.ingest.opcua.clock import OpcClock
 from yyzj.ingest.opcua.loop import _should_pause
-from yyzj.ingest.recognizer import CutService
+from tests._util import CutService
 from yyzj.maintenance import (clock_warning, in_maintenance, next_maintenance_end,
                               next_maintenance_start)
 from tests._util import DEFAULT_MODEL

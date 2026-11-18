@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
+import time
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -53,7 +55,7 @@ def _is_decision_boundary(cfg: Config, rows: list[dict]) -> bool:
     return stamp.minute % minutes == 0
 
 
-async def _maybe_reload_recognizer(rt, cfg: Config, recognizer, run, rows) -> object:
+async def _maybe_reload_recognizer(rt, cfg: Config, recognizer, run, rows, publish=None) -> object:
     """启用新识别模型后，在下一个判断周期边界重建识别服务。
 
     识别状态文件不变，所以预热窗口、刀号和方向都会沿用；加载失败时保留旧模型。
@@ -62,15 +64,20 @@ async def _maybe_reload_recognizer(rt, cfg: Config, recognizer, run, rows) -> ob
     if event is None or not event.is_set() or not _is_decision_boundary(cfg, rows):
         return recognizer
     event.clear()
-    try:
-        numbering = recognizer.numbering_snapshot()
-        fresh = await run(make_recognizer, cfg, True, numbering,
-                          getattr(rt, "db", None))
-    except Exception as exc:
-        rt.opc_update(last_error=f"识别模型热加载失败：{exc}", last_error_at=_now())
-        log.exception("face=%s 识别模型热加载失败，继续使用旧模型", rt.face_id)
-        return recognizer
-    rt.recognizer = fresh
+    # 与刀号标定、摄入用同一把锁：构造新识别器期间标定若落在旧实例上，会被新实例覆盖而丢失；
+    # 两个实例也可能同时写同一个 state 临时文件。
+    async with (getattr(rt, "ingest_lock", None) or contextlib.nullcontext()):
+        try:
+            numbering = await run(recognizer.numbering_snapshot)
+            fresh = await run(make_recognizer, cfg, True, numbering,
+                              getattr(rt, "db", None))
+        except Exception as exc:
+            rt.opc_update(last_error=f"识别模型热加载失败：{exc}", last_error_at=_now())
+            log.exception("face=%s 识别模型热加载失败，继续使用旧模型", rt.face_id)
+            if publish is not None:
+                _loop_alert(rt, publish, f"【识别器】识别模型热加载失败，继续使用旧模型：{exc}")
+            return recognizer
+        rt.recognizer = fresh
     log.info("face=%s 识别模型已热加载，刀号从 %s 继续",
              rt.face_id, numbering.get("next_cut_no"))
     return fresh
@@ -284,10 +291,30 @@ async def _ingest_cycle(rt, cfg: Config, run, recognizer, publish, frame,
                 log.info("face=%s 历史数据尚未导入，暂停计刀（采集与分钟证据照常）", rt.face_id)
             return 0
         events = _demo_mismatch(rt, recognizer, events, mock_cut)
+        done = 0
         for e in events:
-            await _ingest_event(rt, cfg, recognizer, run, publish, e,
-                                origin="opcua", swallow=False)
-        return len(events)
+            try:
+                await _ingest_event(rt, cfg, recognizer, run, publish, e,
+                                    origin="opcua", swallow=False)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # 写库失败（库被锁、磁盘满…）：这一刀及之后的刀退回队列，下个周期按原顺序重试。
+                # 后面的刀不能先入库，否则库里跳号；也不必断开 OPC 重连。
+                failed_no = int(e.get("相对刀数", 0))
+                requeue = getattr(recognizer, "requeue_from", None)
+                if requeue is not None:
+                    requeue(failed_no)
+                count = _ingest_failures[rt.face_id] = _ingest_failures.get(rt.face_id, 0) + 1
+                log.exception("face=%s 第 %s 刀写库失败（连续第 %d 次），下个采集周期按原顺序重试",
+                              rt.face_id, failed_no, count)
+                if count == 3 or count % 60 == 0:
+                    _loop_alert(rt, publish, f"【采集】第 {failed_no} 刀连续 {count} 次写库失败，"
+                                             f"后续刀已暂缓入库；请检查磁盘空间与数据库占用")
+                return done
+            done += 1
+        _ingest_failures.pop(rt.face_id, None)
+        return done
 
     if lock is None:
         return await body()
@@ -518,8 +545,44 @@ async def _setup_demo(rt, cfg: Config, reader, run) -> dict | None:
     return plan
 
 
-def _startup_alert(rt, publish, msg: str) -> None:
-    """启动阶段的致命问题：写持久化告警并推送；告警本身失败不影响原有错误处理。"""
+def _take_jump(clock) -> dict | None:
+    """取走时钟跳变记录（老/测试时钟没有该方法时视为无跳变）。"""
+    fn = getattr(clock, "take_jump", None)
+    return fn() if callable(fn) else None
+
+
+def _behind_recognizer(recognizer, rows) -> bool:
+    """本轮采集分钟早于识别器已处理的分钟（服务器时间回拨）：不再覆盖已有的分钟证据。
+
+    同一分钟内的多轮采集不算（仍按 upsert 保留最后一轮）。
+    """
+    try:
+        last = (getattr(recognizer, "st", None) or {}).get("last_minute")
+        stamp = _minute_key(rows[0].get("采集时间"))
+        return bool(last and stamp and stamp[:16] < str(last)[:16])
+    except Exception:
+        return False
+
+
+def _clock_jump_alert(rt, publish, jump: dict) -> None:
+    seconds = float(jump["seconds"])
+    minutes = abs(seconds) / 60.0
+    if seconds < 0:
+        msg = (f"【OPC 时间】服务器时间向后回拨约 {minutes:.0f} 分钟（{jump['at']}）：回拨期间到追回原时间点之前"
+               f"不会判刀，已有的分钟证据不会被覆盖；请核对服务器校时，必要时用刀号标定补记漏掉的刀")
+    else:
+        msg = (f"【OPC 时间】服务器时间向前跳变约 {minutes:.0f} 分钟（{jump['at']}）：识别窗口会出现空档，"
+               f"请核对服务器校时")
+    log.warning("face=%s %s", rt.face_id, msg)
+    rt.opc_update(clock_jump={"seconds": seconds, "at": jump["at"]})
+    _loop_alert(rt, publish, msg)
+
+
+_ingest_failures: dict[str, int] = {}     # 每面连续写库失败次数
+
+
+def _loop_alert(rt, publish, msg: str) -> None:
+    """采集任务的严重问题：写持久化告警并推送；告警本身失败不影响原有错误处理。"""
     svc = getattr(rt, "svc", None)
     if svc is None or not hasattr(svc, "_push_alert"):
         return
@@ -533,7 +596,7 @@ def _startup_alert(rt, publish, msg: str) -> None:
 def _recovery_alert(rt, recognizer, publish) -> None:
     """state 主文件损坏、已从备份恢复：提示现场核对最近一刀的刀号。"""
     if getattr(recognizer, "state_source", None) == "backup":
-        _startup_alert(rt, publish, "【识别器】state 主文件损坏或缺失，已从备份恢复；"
+        _loop_alert(rt, publish, "【识别器】state 主文件损坏或缺失，已从备份恢复；"
                                     "最近一次写入可能丢失，请核对当前刀号")
 
 
@@ -553,7 +616,7 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                       startup_ok=False, startup_error=str(exc), task_running=False)
         log.exception("OPC UA 面 %s 识别内核初始化失败", rt.face_id)
         # 该面从此不采集，必须让大屏看到（不只是状态字段里的 startup_error）
-        _startup_alert(rt, publish, f"【识别器】初始化失败，本面已停止计刀：{exc}")
+        _loop_alert(rt, publish, f"【识别器】初始化失败，本面已停止计刀：{exc}")
         event = getattr(rt, "startup_event", None)
         if event is not None:
             event.set()
@@ -645,14 +708,22 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
         rt.opc_update(live=None)
         publish([("live", None)], origin="opcua-live", face_id=rt.face_id)
 
+    # 非连接类的持续性异常（识别器/写库故障）每次都会触发重连；重连成功会清掉 last_error，
+    # 界面上的报错一闪而过。sticky_error 一直保留到一个完整采集周期成功为止。
+    sticky_error: dict | None = None
+    consecutive_errors = 0
     try:
         while True:
             try:
                 await reader.connect()
-                rt.opc_update(connected=True, last_error=None, last_error_at=None)
+                rt.opc_update(connected=True,
+                              last_error=sticky_error["msg"] if sticky_error else None,
+                              last_error_at=sticky_error["at"] if sticky_error else None)
                 await clock.sync(reader)
+                _take_jump(clock)           # 重连后的首次同步不算跳变（断线期间时钟本来就在走）
                 rt.opc_update(clock=clock.snapshot())
                 in_maintenance = False
+                next_due = time.monotonic()
                 while True:
                     paused, _ = _should_pause(rt, cfg, clock)
                     if paused and not in_maintenance:
@@ -674,6 +745,10 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                     await clock.sync(reader)
                     rt.opc_update(clock=clock.snapshot(),
                                   time_source=getattr(reader, "last_time_source", "local"))
+                    jump = _take_jump(clock)
+                    if jump:
+                        _clock_jump_alert(rt, publish, jump)
+                        await open_gap("clock_jump")
                     if _tz_suspect(clock):
                         # 时区错标会把检修窗整体平移，宁可暂停计刀也不写错时间
                         rt.opc_update(
@@ -681,16 +756,23 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                                        "已暂停计刀，请核对服务器时区/校时", last_error_at=_now())
                         await open_gap("tz_suspect")
                     elif rows:
-                        rt.opc_update(last_read_at=_now(), last_error=None, last_error_at=None)
+                        rt.opc_update(last_read_at=_now())
+                        if sticky_error is None:
+                            rt.opc_update(last_error=None, last_error_at=None)
                         recognizer = await _maybe_reload_recognizer(
-                            rt, cfg, recognizer, run, rows)
-                        await _persist_minutes(rt, cfg, rows, run)
+                            rt, cfg, recognizer, run, rows, publish)
+                        if not _behind_recognizer(recognizer, rows):
+                            await _persist_minutes(rt, cfg, rows, run)
                         frame = pd.DataFrame(rows)
                         mock_cut = getattr(reader, "last_demo_cut_index", None) if demo else None
                         if demo:
                             _demo_update(rt, mock_state=getattr(reader, "last_demo_state", None))
+                        recognizer.external_gate = paused      # 含手动“恢复计刀”，识别器不再自行判断
                         added = await _ingest_cycle(rt, cfg, run, recognizer, publish, frame,
                                                     mock_cut=mock_cut)
+                        if sticky_error is not None or consecutive_errors:
+                            sticky_error, consecutive_errors = None, 0
+                            rt.opc_update(last_error=None, last_error_at=None)
                         live = _live_payload(cfg, recognizer, rows)
                         if live is not None:
                             # 每个采集周期推送一次当前支架压力轮廓：大屏实测曲线据此实时刷新
@@ -699,7 +781,14 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                         log.debug("face=%s OPC 采集 %d 行，新增候选刀 %d 条",
                                   rt.face_id, len(rows), added)
                         await close_gap()
-                    if await _wake_or_sleep(rt, interval):
+                    next_due += interval
+                    delay = next_due - time.monotonic()
+                    if delay < 0:                      # 本轮超时：从现在重新计时，不连续补读
+                        next_due, delay = time.monotonic(), 0.0
+                    woke_reconnect = await _wake_or_sleep(rt, delay)
+                    if time.monotonic() < next_due - 0.5:
+                        next_due = time.monotonic()    # 被检修/重连事件提前唤醒：节拍重新对齐
+                    if woke_reconnect:
                         # 手动“重连 OPC”：关闭当前连接，回到外层重新 connect。
                         rt.opc_update(connected=False)
                         await reader.close()
@@ -712,6 +801,12 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                 clear_live()
                 await open_gap(str(exc)[:200])
                 connection_error = isinstance(exc, (ConnectionError, TimeoutError, OSError))
+                if not connection_error:
+                    consecutive_errors += 1
+                    sticky_error = {"msg": str(exc) or exc.__class__.__name__, "at": _now()}
+                    if consecutive_errors == 3 or consecutive_errors % 120 == 0:
+                        _loop_alert(rt, publish, f"【采集】连续 {consecutive_errors} 次异常，仍在重试："
+                                                 f"{sticky_error['msg']}")
                 retry = 5.0 if connection_error else min(30.0, max(5.0, interval))
                 if connection_error:
                     # OPC 服务未启动/网络拒绝是现场最常见的可恢复情况，只打一行；

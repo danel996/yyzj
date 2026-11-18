@@ -155,6 +155,9 @@ class CutTracker:
                  maintenance_enabled=True, bins_window=BINS_WINDOW,
                  anomaly_values=None, pressure_min=0.0, pressure_max=85.0, fill_value=30.0):
         self.state_file = Path(state_file)
+        # OPC 采集循环统一判定检修（含手动“恢复计刀”）后写入；None 表示按自身配置判断。
+        # 否则手动恢复只改了采集循环的状态，识别器仍按检修时段停止计刀，界面显示已恢复却漏刀。
+        self.external_gate = None
         self.n = int(supports)
         self.advance = float(advance)
         self.start_cut = int(start_cut)
@@ -312,6 +315,22 @@ class CutTracker:
         out = events[self._delivered:]
         self._delivered = len(events)
         return list(out)
+
+    def requeue_from(self, cut_no) -> bool:
+        """把该刀及之后的候选刀退回“未取走”：写库失败后下个周期按原顺序重新交付。
+
+        不这样做的话，失败的刀已被 take_new_events 取走，要等下次重启才会被补入，
+        期间后面的刀照常入库，库里出现跳号。
+        """
+        for i, ev in enumerate(self.st.get("events") or []):
+            try:
+                same = int(ev.get("相对刀数")) == int(cut_no)
+            except (TypeError, ValueError):
+                continue
+            if same:
+                self._delivered = min(self._delivered, i)
+                return True
+        return False
 
     def replayable_events(self, existing_cut_nos: set[int]) -> list[dict]:
         """返回“已写入 state、但数据库里还没有”的候选刀。
@@ -511,7 +530,10 @@ class CutTracker:
                 self.st['maintenance_gap'] = False
             elif bins:
                 last=pd.Timestamp(bins[-1]['t'])
-                for missing_t in pd.date_range(last + pd.Timedelta(minutes=step),
+                # 时间向前大跳变时空 bin 数可能极大；窗口只留最后 bins_window 个，更早的补了也会被截掉
+                first_blank = max(last + pd.Timedelta(minutes=step),
+                                  stamp - pd.Timedelta(minutes=step * (self.bins_window + 1)))
+                for missing_t in pd.date_range(first_blank,
                                                stamp - pd.Timedelta(minutes=step),
                                                freq=f'{step}min'):
                     blank=dict(t=time_fmt(missing_t),l=[None]*self.n,r=[None]*self.n,
@@ -523,6 +545,8 @@ class CutTracker:
             self._decision(rec)
 
     def _in_maintenance(self, tm):
+        if self.external_gate is not None:
+            return bool(self.external_gate)
         if not self.maintenance_enabled:
             return False
         start, end = self.maintenance_start_hour, self.maintenance_end_hour

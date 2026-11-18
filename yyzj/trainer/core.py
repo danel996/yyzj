@@ -372,7 +372,10 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
 
 
 def prune_versions(cfg: Config, db: Db, log=print, algorithm: str | None = None) -> list[str]:
-    """清理旧版本目录：保留最近 KEEP_VERSIONS 个 + 所有非仿真版本 + 当前 active 版本。
+    """清理旧版本目录：保留最近 KEEP_VERSIONS 个 + 当前 active 版本 + 待确认上线的 candidate。
+
+    不再因为“非仿真”而永久保留：现场数据全是非仿真版本，那样清理等于不做，
+    一套四算法约 22 MB，6 个月会累积到 GB 级。
 
     传 algorithm 时只在该算法的版本内计算保留集（冠军/挑战者各自独立）；
     只删模型文件，meta.json 记录保留；已清理的版本不能被重新上线。
@@ -381,7 +384,7 @@ def prune_versions(cfg: Config, db: Db, log=print, algorithm: str | None = None)
     versions = db.list_versions(face, algorithm)          # 按版本号倒序
     active = db.active_version(face, algorithm) if algorithm else db.active_version(face)
     keep = {v["version"] for v in versions[:KEEP_VERSIONS]}
-    keep |= {v["version"] for v in versions if not v["includes_sim"]}
+    keep |= {v["version"] for v in versions if v["status"] in ("active", "candidate")}
     if active:
         keep.add(active["version"])
     gone = [v["version"] for v in versions if v["version"] not in keep and bundle.strip(md, v["version"])]

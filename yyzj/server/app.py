@@ -36,6 +36,7 @@ from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
 from yyzj.server.jobs import JobManager
 from yyzj.server.opc_tasks import OpcTasks
+from yyzj.job_logs import remove_job_artifacts
 from yyzj.server.processes import ProcessSupervisor
 from yyzj.storage.db import to_json_values
 
@@ -868,6 +869,8 @@ def create_app(cfg: Config, source=None, background: bool = True,
             if log_path.is_file():
                 with contextlib.suppress(OSError):
                     log_path.unlink()
+            # <id>-<算法>.log 与 <id>/ 结果目录也一并清掉
+            remove_job_artifacts(cfg.var_dir / "logs" / "jobs", job["id"])
         if delete_data:
             target = cfg.workspaces_dir / face_id
             if target.exists():

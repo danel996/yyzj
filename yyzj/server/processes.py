@@ -20,6 +20,31 @@ RESPAWN_MAX_SECONDS = 300.0
 RESPAWN_STABLE_SECONDS = 600.0
 
 
+CHILD_LOG_MAX_BYTES = 8 * 1024 * 1024
+CHILD_LOG_BACKUPS = 3
+
+
+def rotate_log(path: Path, max_bytes: int = CHILD_LOG_MAX_BYTES, backups: int = CHILD_LOG_BACKUPS) -> bool:
+    """每次拉起子进程前，若日志超过 max_bytes 就轮转（path → path.1 → …，最旧的删除）。
+
+    子进程把标准输出/错误直接写到这个文件，运行期间无法轮转；有 trainer 自动拉起后，
+    至少每次重启都会截断，不会无限增长。
+    """
+    try:
+        if not path.is_file() or path.stat().st_size <= max_bytes:
+            return False
+        for i in range(backups, 0, -1):
+            src = path if i == 1 else path.with_name(f"{path.name}.{i - 1}")
+            dst = path.with_name(f"{path.name}.{i}")
+            if src.exists():
+                dst.unlink(missing_ok=True)
+                src.replace(dst)
+        return True
+    except OSError as exc:
+        log.warning("轮转日志失败 %s：%s", path, exc)
+        return False
+
+
 class ProcessSupervisor:
     def __init__(self, store: ConfigStore, base_dir: Path, log_dir: Path, boot_id: str):
         self.store = store
@@ -48,12 +73,14 @@ class ProcessSupervisor:
         env = os.environ.copy()
         env["YYZJ_CONFIG_DB"] = str(self.store.path)
         env["YYZJ_BOOT_ID"] = self.boot_id
+        env["YYZJ_NO_CONSOLE_LOG"] = "1"      # trainer 有自己的轮转日志，别再重复写进 child.log
         return env
 
     def _spawn(self, kind: str, face_id: str, argv: list[str], log_name: str) -> dict:
         key = (kind, face_id)
         self._stop(key)
         path = self.log_dir / log_name
+        rotate_log(path)
         handle = open(path, "ab", buffering=0)
         flags = 0
         if os.name == "nt":

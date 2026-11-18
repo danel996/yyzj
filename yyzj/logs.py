@@ -17,6 +17,7 @@ _DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 _MAX_BYTES = 8 * 1024 * 1024
 _BACKUP_COUNT = 5
 _HANDLER_MARK = "_yyzj_log_handler"
+NO_CONSOLE_ENV = "YYZJ_NO_CONSOLE_LOG"
 
 # TensorFlow / matplotlib 等首次导入会打大量 INFO，现场不需要
 _NOISY_LOGGERS = ("tensorflow", "absl", "matplotlib", "PIL", "urllib3", "asyncio", "asyncua")
@@ -69,10 +70,14 @@ def setup_logging(var_dir, name: str = "serve", level: str | int | None = None,
         setattr(file_handler, _HANDLER_MARK, True)
         root.addHandler(file_handler)
 
-    console = logging.StreamHandler()
-    console.setFormatter(formatter)
-    setattr(console, _HANDLER_MARK, True)
-    root.addHandler(console)
+    # 由 serve 拉起的 trainer 把控制台重定向到 trainer-child.log（不会轮转）；它已经有自己的
+    # 轮转日志 trainer.log，再往控制台写一份只会让 trainer-child.log 无限增长。
+    # 只在本进程有自己的日志文件时才关控制台：并行训练 worker（file=False）靠控制台输出。
+    if not (file and os.environ.get(NO_CONSOLE_ENV)):
+        console = logging.StreamHandler()
+        console.setFormatter(formatter)
+        setattr(console, _HANDLER_MARK, True)
+        root.addHandler(console)
 
     for noisy in _NOISY_LOGGERS:
         logging.getLogger(noisy).setLevel(logging.WARNING)

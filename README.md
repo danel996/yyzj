@@ -473,6 +473,8 @@ python run.py trainer bootstrap --face alz-40180-opc-prod --algorithm RF_LSTM
 - 全局并发由 `[train] max_parallel_jobs`、`max_parallel_algorithms` 控制，并按 CPU/内存自适应下调；
   默认 8 是上限，内存或核数不足时会降到更低；需要强制 8 路时设 `parallel_adaptive=false`；
 - 每个 worker 独立进程、独立日志（`var/logs/jobs/<job>-<算法>.log`），取消任务只终止当前批次的 worker；
+- 训练任务记录与日志按 `train.job_keep_days`（默认 30 天，0 = 不清理；始终另留最近 50 个）定期清理，trainer 启动时和每 6 小时一次，连同孤儿日志一起删；`trainer-child.log` 每次拉起 trainer 前超过 8 MB 就轮转（保留 3 份），trainer 的控制台输出不再重复写入它；
+- 每面业务库用 `PRAGMA user_version` 记录结构版本（当前 1）：已是最新版本时打开库不再执行任何迁移语句；库的版本高于程序支持时拒绝打开，避免旧程序写坏新库。以后改表结构在 `yyzj/storage/db.py` 的 `MIGRATIONS` 里加一步并把 `DB_SCHEMA_VERSION` 加 1；
 - 8 路并行不是 8 倍速；总 CPU 工作量不变，收益主要是缩短等待和避免 PINN 等长任务独占训练器。
 
 **模型**：
@@ -1129,7 +1131,7 @@ var/                       运行期数据（不入库）
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
 - OPC UA mock：逐刀回放 40109 第 401–422 刀真实压力，识别、入库、WebSocket、算法预测、审核和训练数据链路均正常（2026-11-18 联调：22 刀刀号连续，每刀四算法预测齐全）；刀号标定可用。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
-- 当前测试：`pytest` **234 passed, 1 skipped**；前端 `npm run check`（typecheck + Vitest 54 例 + build）通过（2026-11-19）。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
+- 当前测试：`pytest` **243 passed, 1 skipped**；前端 `npm run check`（typecheck + Vitest 54 例 + build）通过（2026-11-19）。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
 - 阶段 1–4 已完成；OPC UA 接入与多工作面已完成；现场 OPC UA 地址、点位、模型精度和 Windows 服务化部署仍待现场确认。
 
 > 早期门限为验证 10–20 刀、单轮通过即上线，实测几分钟内连续更替多个版本；因此改为 30 刀触发、30 刀验证、连续两轮通过、至少优于基线 3%。阈值与状态机见 2.6 节。

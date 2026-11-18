@@ -105,6 +105,15 @@ def _columns(c, table: str) -> set[str]:
     return {r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()}
 
 
+def _add_column(c, table: str, ddl: str) -> None:
+    """ALTER TABLE ... ADD COLUMN；并发升级时另一个进程可能刚加完，视为成功。"""
+    try:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column" not in str(exc).lower():
+            raise
+
+
 def _backup_predictions(c, db_path: Path) -> Path | None:
     """迁移前备份整个库（VACUUM INTO）；失败时退化为表级备份，保证可人工恢复。"""
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -145,11 +154,11 @@ def _migrate(c, db_path: Path) -> None:
     for table in ("model_versions",):
         cols = _columns(c, table)
         if cols and "algorithm" not in cols:
-            c.execute(f"ALTER TABLE {table} ADD COLUMN algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'")
+            _add_column(c, table, "algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'")
     # 采集时间来源（opc/local/mock）：旧库补列，默认 NULL 不改变既有行为
     cols = _columns(c, "cuts")
     if cols and "time_source" not in cols:
-        c.execute("ALTER TABLE cuts ADD COLUMN time_source TEXT")
+        _add_column(c, "cuts", "time_source TEXT")
     # 算法标识由 rf_lstm 更名为 RF_LSTM：旧库记录原地改名，避免已有模型/预测失联
     for table in ("model_versions", "predictions"):
         if _columns(c, table):
@@ -157,8 +166,20 @@ def _migrate(c, db_path: Path) -> None:
     # 编号状态：新增“是否已冻结历史”列；旧库视为已确认（历史不回改）
     cols = _columns(c, "numbering_state")
     if cols and "numbering_confirmed" not in cols:
-        c.execute("ALTER TABLE numbering_state ADD COLUMN numbering_confirmed"
-                  " INTEGER NOT NULL DEFAULT 1")
+        _add_column(c, "numbering_state", "numbering_confirmed INTEGER NOT NULL DEFAULT 1")
+
+
+def _migrate_to_v1(c, db_path: Path, schema: str) -> None:
+    """v1 = 版本号出现之前的全部历史结构变化（幂等）：旧库补齐，新库直接建表。"""
+    _migrate(c, db_path)
+    c.executescript(schema)
+    c.executescript(SEED_NUMBERING)
+
+
+# 每面业务库的结构版本（PRAGMA user_version）。以后改表结构：新增一个 _migrate_to_vN，
+# 登记到 MIGRATIONS，并把 DB_SCHEMA_VERSION 加 1；打开库时只会跑尚未执行的步骤。
+DB_SCHEMA_VERSION = 1
+MIGRATIONS = {1: _migrate_to_v1}
 
 
 def now() -> str:
@@ -188,10 +209,21 @@ class Db:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
             c.execute("PRAGMA journal_mode=WAL")
-            # 先迁移已有库（旧 predictions 需要重建主键），再跑 SCHEMA 建表/索引
-            _migrate(c, self.path)
-            c.executescript(SCHEMA)
-            c.executescript(SEED_NUMBERING)
+            version = int(c.execute("PRAGMA user_version").fetchone()[0])
+            if version > DB_SCHEMA_VERSION:
+                # 整目录拷贝部署时可能把新版本程序的库带到旧程序上：旧程序按旧结构读写会写坏数据
+                raise RuntimeError(
+                    f"业务库 {self.path} 的结构版本 {version} 高于程序支持的 {DB_SCHEMA_VERSION}，"
+                    "请使用与该库匹配（或更新）的程序版本")
+            # 已是最新版本：不再执行任何迁移/建表语句（trainer 每 5 秒、每个 worker 都会构造 Db，
+            # 以前每次都会白白执行写语句去抢写锁）
+            for target in range(version + 1, DB_SCHEMA_VERSION + 1):
+                if target == 1:
+                    MIGRATIONS[target](c, self.path, SCHEMA)
+                else:
+                    MIGRATIONS[target](c, self.path)
+                c.execute(f"PRAGMA user_version={target}")
+                c.commit()
 
     @contextmanager
     def conn(self):

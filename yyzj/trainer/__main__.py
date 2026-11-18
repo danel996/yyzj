@@ -26,11 +26,13 @@ from yyzj.config import load_config
 from yyzj.config_store import ConfigStore, JobConflict, now_text
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.cancel import Cancelled
+from yyzj.job_logs import prune_job_artifacts
 from yyzj.logs import setup_logging
 from yyzj.storage.db import Db
 from yyzj.trainer import core, runner
 
 HEARTBEAT_SECONDS = 60
+PRUNE_SECONDS = 6 * 3600       # 旧训练任务日志清理周期
 _HISTORY_LOCK = threading.Lock()
 
 
@@ -378,10 +380,18 @@ def daemon(store: ConfigStore, cfg, boot_id: str) -> None:
     executor = ThreadPoolExecutor(max_workers=max_jobs_cap, thread_name_prefix="trainer-job")
     futures: set = set()
     last_heartbeat = 0.0
+    last_prune = 0.0
     try:
         while not stop_event.is_set():
             # 页面上的工作面增删/配置修改以配置库为准；每轮重新读取。
             cfg = load_config(store=store)
+            if time.time() - last_prune >= PRUNE_SECONDS:
+                last_prune = time.time()
+                try:
+                    prune_job_artifacts(store, cfg.var_dir / "logs" / "jobs",
+                                        keep_days=float(cfg.train.job_keep_days))
+                except Exception:
+                    traceback.print_exc()
             store.upsert_process("trainer", "", pid=os.getpid(), status="running",
                                  message=f"消费任务队列 · 并发 {limiter.active}/{limiter.limit}",
                                  heartbeat_at=now_text())

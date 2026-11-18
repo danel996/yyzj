@@ -496,6 +496,24 @@ class ConfigStore:
                 c.execute("DELETE FROM face_config WHERE face_id=?", (face_id,))
             return cur.rowcount == 1
 
+    def job_ids(self) -> set[int]:
+        with self.conn() as c:
+            return {int(r[0]) for r in c.execute("SELECT id FROM jobs").fetchall()}
+
+    def prune_jobs(self, before_ts: float, keep_latest: int = 50) -> list[dict]:
+        """删除已结束、结束时间早于 before_ts（unix 秒）且不在最近 keep_latest 个之内的任务记录。"""
+        cutoff = datetime.fromtimestamp(before_ts).strftime("%Y-%m-%d %H:%M:%S")
+        marks = ",".join("?" * len(TERMINAL_JOB_STATES))
+        with self.conn() as c:
+            keep = {int(r[0]) for r in c.execute(
+                "SELECT id FROM jobs ORDER BY id DESC LIMIT ?", (max(0, int(keep_latest)),)).fetchall()}
+            rows = [self._job_row(r) for r in c.execute(
+                f"SELECT * FROM jobs WHERE status IN ({marks}) AND finished_at IS NOT NULL"
+                " AND finished_at < ?", (*TERMINAL_JOB_STATES, cutoff)).fetchall()]
+            rows = [r for r in rows if r["id"] not in keep]
+            c.executemany("DELETE FROM jobs WHERE id=?", [(r["id"],) for r in rows])
+        return rows
+
     def delete_jobs_for_face(self, face_id: str) -> list[dict]:
         """删除该面的任务记录，返回被删除的记录（调用方据此清理日志文件）。"""
         with self.conn() as c:

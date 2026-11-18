@@ -122,8 +122,10 @@ def _state_errors(cfg: Config, profile: FaceProfile, *, has_cuts: bool = True) -
     if not path.is_file():
         return errors
     try:
-        import json
-        st = json.loads(path.read_text(encoding="utf-8"))
+        from yyzj.ingest.recognizer.tracker import load_state
+        st, _ = load_state(path)
+        if st is None:
+            return errors
     except Exception as exc:
         _add(errors, "recognizer.state", f"识别 state 无法读取：{exc}")
         return errors
@@ -592,10 +594,12 @@ def detail(cfg: Config, store, registry, opc_tasks, face_id: str) -> dict:
                  "exists": bool(state_path and state_path.is_file())}
         if state_path and state_path.is_file():
             try:
-                import json
-                st = json.loads(state_path.read_text(encoding="utf-8"))
-                state.update({"events": len(st.get("events") or []),
-                              "last_minute": st.get("last_minute")})
+                from yyzj.ingest.recognizer.tracker import load_state
+                st, source = load_state(state_path)
+                st = st or {}
+                state.update({"events": len(st.get("events") or []) + int(st.get("events_trimmed") or 0),
+                              "last_minute": st.get("last_minute"),
+                              "from_backup": source == "backup"})
             except Exception:
                 state["error"] = "state 无法读取"
         runtime = {"face_id": face_id, "db_max_cut": db_max, "state": state}

@@ -754,7 +754,7 @@ serve.bat
 
 ### 2.6 模型上线（冠军/挑战者）
 
-- **触发**：自上一版本训练截止刀号之后，新增 `train_every_n_cuts`（默认 30）刀审核通过数据 → 增量训练；距上次非 rejected 的全量训练超过 `full_retrain_hours`（24 h）→ 全量训练；也可在大屏或 `POST /train` 手动触发。数据不足或训练异常只记录并继续轮询，守护进程不退出。
+- **触发**：自上一版本训练截止刀号之后，新增 `train_every_n_cuts`（默认 30）刀审核通过数据 → 增量训练；距上次非 rejected 的全量训练超过 `full_retrain_hours`（24 h）→ 全量训练；也可在大屏或 `POST /train` 手动触发。数据不足或训练异常只记录并继续轮询，守护进程不退出。自动训练被驳回或失败后按 `retry_backoff_minutes`（默认 30 分钟，连续时翻倍，最长 24 h）退避重试；驳回后还需至少 1 刀新数据才会再训。trainer 意外退出时 serve 会自动拉起（10 s 起翻倍退避，最长 5 分钟）。
 - **训练方式**：`finetune` 在最近 `train_window_cuts` 刀上重训 RF（RF 不支持增量），LSTM 在当前权重上微调 `finetune_epochs` 轮；`full` 全部从头训练并重新拟合融合系数。
 - **验证**：固定使用最近 `holdout_cuts`（30）刀连续段，训练只用其之前的数据；该窗口必须整段落在当前 active 版本训练截止之后，否则报“等待新数据”。
 - **通过条件**：`challenger_mae <= champion_mae × (1 + promote_tolerance=2%)` **且** `challenger_mae <= persistence_mae × (1 - baseline_margin=3%)`。

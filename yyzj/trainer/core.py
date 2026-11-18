@@ -390,6 +390,24 @@ def prune_versions(cfg: Config, db: Db, log=print, algorithm: str | None = None)
     return gone
 
 
+RETRY_BACKOFF_CAP_SECONDS = 24 * 3600.0
+
+
+def retry_wait_seconds(cfg: Config, consecutive: int) -> float:
+    """连续驳回/失败 consecutive 次后，距上一次尝试至少要等的秒数（0 表示不等）。"""
+    if consecutive <= 0:
+        return 0.0
+    base = max(0.0, float(getattr(cfg.train, "retry_backoff_minutes", 30.0))) * 60.0
+    return min(RETRY_BACKOFF_CAP_SECONDS, base * 2 ** (consecutive - 1))
+
+
+def _age_seconds(stamp) -> float | None:
+    try:
+        return (datetime.now() - datetime.fromisoformat(str(stamp))).total_seconds()
+    except (TypeError, ValueError):
+        return None
+
+
 def due_mode(cfg: Config, db: Db, settings: dict, algorithm: str = DEFAULT_MAIN) -> str | None:
     """自动触发判断：新增审核通过刀数达到阈值 → finetune；距上次全量超过 full_retrain_hours → full。"""
     if not spec_of(algorithm).auto_train:
@@ -406,6 +424,20 @@ def due_mode(cfg: Config, db: Db, settings: dict, algorithm: str = DEFAULT_MAIN)
     n_new = db.count_status(face, APPROVED, after_cut=last_try)
     if n_new < max(1, int(settings["train_every_n_cuts"])):
         return None
+    # 驳回退避：驳回不消耗数据（见上），但同一批数据立刻重训多半还是驳回，会每个轮询周期空转一次。
+    # 最近连续 k 个版本都被驳回时，要求驳回之后至少有 1 刀新数据，且距最近一次驳回满退避时长。
+    rejected_run = []
+    for v in versions:                       # 按版本号倒序
+        if v["status"] != "rejected":
+            break
+        rejected_run.append(v)
+    if rejected_run:
+        latest = rejected_run[0]
+        if db.count_status(face, APPROVED, after_cut=latest["train_to_cut"]) < 1:
+            return None
+        age = _age_seconds(latest["created_at"])
+        if age is not None and age < retry_wait_seconds(cfg, len(rejected_run)):
+            return None
     fulls = [v["created_at"] for v in versions if v["mode"] == "full" and v["status"] != "rejected"]
     if fulls:
         # 历史数据有 "YYYY-MM-DD HH:MM:SS" 与 "YYYY-MM-DDTHH:MM:SS" 两种写法，

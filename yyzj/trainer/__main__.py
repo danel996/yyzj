@@ -20,6 +20,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 from yyzj.config import load_config
 from yyzj.config_store import ConfigStore, JobConflict, now_text
@@ -294,6 +295,30 @@ def run_job(store: ConfigStore, cfg, job: dict, boot_id: str,
             store.set_onboarding(face_id, "failed", str(exc) or "训练失败")
 
 
+def _auto_failure_backoff(store: ConfigStore, fc, face_id: str) -> bool:
+    """最近的自动训练任务连续失败时，按退避时长暂停该面的自动入队；返回 True 表示还在退避中。
+
+    失败的任务不产生模型版本，due_mode 每个轮询周期都会再判一次“该训练了”，
+    不退避就会无限重试同一个失败（例如内存不足）。手动训练不受影响。
+    """
+    failures = 0
+    last_finished = None
+    for job in store.list_jobs(face_id=face_id, kind="train", limit=20):
+        if not (job.get("params") or {}).get("auto"):
+            continue
+        if job["status"] != "failed":
+            break
+        failures += 1
+        last_finished = last_finished or job.get("finished_at")
+    if not failures:
+        return False
+    try:
+        age = (datetime.now() - datetime.fromisoformat(str(last_finished))).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return age < core.retry_wait_seconds(fc, failures)
+
+
 def _auto_enqueue(store: ConfigStore, cfg, log=log) -> None:
     """为没有活动任务的工作面创建一批自动训练任务（所有 due 算法同一 job）。"""
     for face_id in list(cfg.face_ids):
@@ -303,6 +328,8 @@ def _auto_enqueue(store: ConfigStore, cfg, log=log) -> None:
             continue
         try:
             fc = cfg.for_face(face_id)
+            if _auto_failure_backoff(store, fc, face_id):
+                continue
             db = Db(fc.db_path)
             settings = core.load_settings(fc, db)
             tasks = []

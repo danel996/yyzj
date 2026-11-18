@@ -48,6 +48,7 @@ HOT_HISTORY_FIELDS = {"recognizer.start_cut", "recognizer.base_distance_m"}
 log = logging.getLogger("yyzj")
 PING_SECONDS = 30
 EVENTS_SECONDS = 2
+TRAINER_WATCH_SECONDS = 15  # trainer 崩溃巡检周期
 
 # 卡顿排查阈值：后台任务/HTTP 请求超过该毫秒数就留一条 WARNING；
 # 事件循环延迟超过该秒数说明有同步代码（或 GIL 被推理长期占用）堵住了推送。
@@ -159,8 +160,11 @@ def _reset_recognizer_state(path) -> str | None:
     path = Path(path)
     if not path.is_file():
         return None
+    from yyzj.ingest.recognizer.tracker import backup_path
     backup = path.with_name(f"{path.stem}.{datetime.now():%Y%m%d%H%M%S}.bak")
     path.replace(backup)
+    # 写盘时的滚动备份（<state>.bak）同样属于旧识别器；留着会被当作“主文件缺失”回退加载
+    backup_path(path).unlink(missing_ok=True)
     return str(backup)
 
 
@@ -290,6 +294,25 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 log.warning("事件循环被阻塞 %.0f ms：期间 WebSocket 推送与 HTTP 响应都会延迟，"
                             "请对照同一时刻的推理/拉取日志", lag * 1000)
 
+    async def trainer_watchdog():
+        """trainer 崩溃巡检：supervisor.watch 记录退出、中断任务并按退避拉起；异常时推送告警。"""
+        while True:
+            await asyncio.sleep(TRAINER_WATCH_SECONDS)
+            try:
+                event = await run(supervisor.watch)
+            except Exception:
+                log.exception("训练器巡检失败")
+                continue
+            if not event or event.get("event") == "respawned":
+                continue
+            if event["event"] == "exited":
+                msg = (f"【训练器】意外退出（退出码 {event.get('exit_code')}），运行中的训练已中断，"
+                       f"{event['retry_in']:.0f} 秒后自动拉起")
+            else:
+                msg = f"【训练器】自动拉起失败：{event.get('error')}，{event['retry_in']:.0f} 秒后重试"
+            hub.publish_all("alert", {"time": datetime.now().strftime("%H:%M:%S"),
+                                      "level": 2, "source": "trainer", "msg": msg})
+
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         t_start = time.perf_counter()
@@ -318,7 +341,8 @@ def create_app(cfg: Config, source=None, background: bool = True,
         log.info("服务初始化完成，用时 %.0f ms", (time.perf_counter() - t_start) * 1000)
         tasks = []
         if background:
-            tasks = [asyncio.create_task(pinger()), asyncio.create_task(monitor_loop())]
+            tasks = [asyncio.create_task(pinger()), asyncio.create_task(monitor_loop()),
+                     asyncio.create_task(trainer_watchdog())]
             if not no_ingest:
                 for rt in registry.all():
                     tasks.append(asyncio.create_task(loop(rt.svc.poll_events, EVENTS_SECONDS, rt.face_id)))
@@ -334,8 +358,11 @@ def create_app(cfg: Config, source=None, background: bool = True,
                     log.info("OPC 连接模式：%s，当前连接 %s", cfg.app.opc_mode,
                              "、".join(opc_tasks.active_ids()) or "无")
                 if cfg.train.auto_start_trainer:
-                    with contextlib.suppress(Exception):
+                    try:
                         supervisor.ensure_trainer()
+                    except Exception:
+                        log.exception("训练器启动失败；巡检会按退避自动重试")
+                        supervisor.trainer_wanted = True
         yield
         await opc_tasks.stop_all()
         for t in tasks:
@@ -932,7 +959,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
         await run(db.add_anchor, face, int(anchor), next_dist, mode="forward",
                   operator=operator, note=note)
         if getattr(rt, "recognizer", None) is not None:
-            rt.recognizer.set_anchor(next_cut, next_dist)
+            await run(rt.recognizer.set_anchor, next_cut, next_dist)
         rt.svc.latest_prediction = None
         prediction_msgs = await run(rt.svc.refresh_prediction)
         # 立即用新刀号重推一次 live：不等 OPC 周期，实测/预测面板标题马上变成新刀号。
@@ -1045,8 +1072,8 @@ def create_app(cfg: Config, source=None, background: bool = True,
             if (getattr(rt, "recognizer", None) is not None
                     and fresh.get("next_cut_no") is not None
                     and fresh.get("next_distance_m") is not None):
-                rt.recognizer.set_anchor(int(fresh["next_cut_no"]),
-                                         float(fresh["next_distance_m"]))
+                await run(rt.recognizer.set_anchor, int(fresh["next_cut_no"]),
+                          float(fresh["next_distance_m"]))
             rt.svc.latest_prediction = None
         except Exception:
             log.exception("face=%s 导入后同步当前刀号失败", face_id)

@@ -277,8 +277,8 @@ async def _ingest_cycle(rt, cfg: Config, run, recognizer, publish, frame,
             drop = getattr(recognizer, "drop_event", None)
             for e in events:
                 cut_no = int(e.get("相对刀数", 0))
-                if drop is None or not drop(cut_no):
-                    recognizer.mark_event_delivered(cut_no)
+                if drop is None or not await run(drop, cut_no):
+                    await run(recognizer.mark_event_delivered, cut_no)
             if rt.face_id not in _gate_warned:
                 _gate_warned.add(rt.face_id)
                 log.info("face=%s 历史数据尚未导入，暂停计刀（采集与分钟证据照常）", rt.face_id)
@@ -434,7 +434,7 @@ async def _ingest_event(rt, cfg: Config, recognizer, run, publish, event: dict,
                         origin: str, swallow: bool = True) -> int:
     cut = _cut_from_event(cfg, event)
     if cut is None:
-        recognizer.mark_event_delivered(int(event.get("相对刀数", 0)))
+        await run(recognizer.mark_event_delivered, int(event.get("相对刀数", 0)))
         return 0
     snapshot = rt.opc_snapshot() if hasattr(rt, "opc_snapshot") else {}
     cut["time_source"] = (snapshot.get("time_source") if isinstance(snapshot, dict) else None) \
@@ -449,7 +449,7 @@ async def _ingest_event(rt, cfg: Config, recognizer, run, publish, event: dict,
         return 0
     publish(msgs, origin=origin, face_id=rt.face_id)
     # 写库/确认无需写库后才标记；崩溃在 mark 之前会由下次启动重放。
-    recognizer.mark_event_delivered(cut["cut_no"])
+    await run(recognizer.mark_event_delivered, cut["cut_no"])
     return len(msgs)
 
 
@@ -464,7 +464,7 @@ async def _replay_events(rt, cfg: Config, recognizer, run, publish) -> None:
         existing = await run(rt.db.cut_nos, rt.face_id)
         # DB 里已存在的先标记为已交付；随后只重放真正缺口的刀。
         if hasattr(recognizer, "mark_existing_delivered"):
-            recognizer.mark_existing_delivered(existing)
+            await run(recognizer.mark_existing_delivered, existing)
         events = recognizer.replayable_events(existing)
     except Exception:
         log.exception("face=%s 启动重放检查失败", rt.face_id)
@@ -518,6 +518,25 @@ async def _setup_demo(rt, cfg: Config, reader, run) -> dict | None:
     return plan
 
 
+def _startup_alert(rt, publish, msg: str) -> None:
+    """启动阶段的致命问题：写持久化告警并推送；告警本身失败不影响原有错误处理。"""
+    svc = getattr(rt, "svc", None)
+    if svc is None or not hasattr(svc, "_push_alert"):
+        return
+    try:
+        alert = svc._push_alert(2, "opc", msg, persist=True)
+        publish([("alert", alert)], origin="opcua", face_id=rt.face_id)
+    except Exception:
+        log.exception("face=%s 推送启动告警失败", rt.face_id)
+
+
+def _recovery_alert(rt, recognizer, publish) -> None:
+    """state 主文件损坏、已从备份恢复：提示现场核对最近一刀的刀号。"""
+    if getattr(recognizer, "state_source", None) == "backup":
+        _startup_alert(rt, publish, "【识别器】state 主文件损坏或缺失，已从备份恢复；"
+                                    "最近一次写入可能丢失，请核对当前刀号")
+
+
 async def opcua_face_loop(rt, registry, hub, publish, run):
     """每个 OPC UA 工作面一个任务；断线自动重连，不阻塞其他面。"""
     cfg = rt.cfg
@@ -528,10 +547,13 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
         numbering = await run(db.get_numbering, rt.face_id) if db is not None else None
         recognizer = await run(make_recognizer, cfg, True, numbering, db)
         rt.recognizer = recognizer
+        _recovery_alert(rt, recognizer, publish)
     except Exception as exc:
         rt.opc_update(connected=False, last_error=str(exc), last_error_at=_now(),
                       startup_ok=False, startup_error=str(exc), task_running=False)
         log.exception("OPC UA 面 %s 识别内核初始化失败", rt.face_id)
+        # 该面从此不采集，必须让大屏看到（不只是状态字段里的 startup_error）
+        _startup_alert(rt, publish, f"【识别器】初始化失败，本面已停止计刀：{exc}")
         event = getattr(rt, "startup_event", None)
         if event is not None:
             event.set()

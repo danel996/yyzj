@@ -162,7 +162,7 @@ class PressureActivityService(CutTracker):
             self.st['decisions'].append(dict(
                 判断时间=rec['t'], 活动概率=None,
                 状态=f'历史窗口预热中（有效 {effective}/{self.warmup}）',
-                候选累计刀数=len(self.st['events'])))
+                候选累计刀数=self.event_count()))
             return
         p=np.asarray([nanarr(x['l']) for x in bs],dtype=np.float32)
         x0,nm=features(p, self.pressure_min, self.pressure_max, self.fill_value)
@@ -244,4 +244,4 @@ class PressureActivityService(CutTracker):
         self.st['decisions'].append(dict(判断时间=rec['t'],活动概率=round(score,5),
                                         有效支架比例=round(quality,3),
                                         方向置信度=confidence,前70区域响应覆盖=front_cov,后30区域辅助覆盖=rear_cov,状态=status,
-                                        候选累计刀数=len(self.st['events'])))
+                                        候选累计刀数=self.event_count()))

@@ -26,6 +26,87 @@ WARMUP_BINS = RECOGNIZER_WARMUP_BINS
 MIN_WARMUP_BINS = RECOGNIZER_MIN_WARMUP_BINS
 BINS_WINDOW = RECOGNIZER_BINS_WINDOW
 
+# state 只保留近期记录：已交付的候选刀与判断记录只增不减时，6 个月会长到数十 MB，
+# 而 state 每个采集周期都整份重写。未交付的候选刀（重放要用）永远保留。
+KEEP_DELIVERED_EVENTS = 50
+KEEP_DECISIONS = 2000          # 5 分钟一个判断周期时约 7 天
+
+
+def write_state(path, st: dict) -> None:
+    """原子写 state：写临时文件并刷盘，旧文件转为 .bak，再把临时文件换上。
+
+    断电时最多丢最后一次写入；主文件损坏时 load_state 会回退到 .bak。
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + '.tmp')
+    data = json.dumps(st, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    with open(temp, 'wb') as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    if path.exists():
+        os.replace(path, backup_path(path))
+    os.replace(temp, path)
+
+
+def backup_path(path) -> Path:
+    path = Path(path)
+    return path.with_suffix(path.suffix + '.bak')
+
+
+def load_state(path) -> tuple[dict | None, str | None]:
+    """读 state：返回 (state, 来源)。来源为 None/“main”/“backup”。
+
+    主文件缺失（换文件的瞬间断电）或损坏时回退到 .bak；两者都不可用时抛 ValueError，
+    不静默当作新 state，否则刀号会从头编起。
+    """
+    path = Path(path)
+    bak = backup_path(path)
+    errors = []
+    for candidate, source in ((path, 'main'), (bak, 'backup')):
+        if not candidate.is_file():
+            continue
+        try:
+            st = json.loads(candidate.read_text(encoding='utf-8'))
+            if not isinstance(st, dict):
+                raise ValueError('内容不是 JSON 对象')
+        except (ValueError, UnicodeDecodeError) as exc:
+            errors.append(f'{candidate.name}：{exc}')
+            log.error('识别 state 文件损坏：%s（%s）', candidate, exc)
+            continue
+        if source == 'backup':
+            log.warning('识别 state 主文件%s，已回退到备份 %s（最多丢失最后一次写入）',
+                        '损坏' if path.exists() else '缺失', bak)
+        return st, source
+    if errors:
+        raise ValueError('识别 state 文件与备份都无法读取：' + '；'.join(errors))
+    return None, None
+
+
+def compact_state(st: dict, delivered_upto: int) -> int:
+    """裁剪 state 里的历史记录，返回从 events 头部删掉的条数（调用方据此平移交付游标）。
+
+    只删 delivered_upto 之前、且已交付的事件；最后一条事件始终保留（编号推导要用）。
+    """
+    decisions = st.get('decisions')
+    if isinstance(decisions, list) and len(decisions) > KEEP_DECISIONS:
+        del decisions[:len(decisions) - KEEP_DECISIONS]
+    events = st.get('events')
+    if not isinstance(events, list):
+        return 0
+    delivered = [i for i, ev in enumerate(events[:delivered_upto]) if ev.get('delivered')]
+    excess = len(delivered) - KEEP_DELIVERED_EVENTS
+    if excess <= 0:
+        return 0
+    drop = set(delivered[:excess])
+    drop.discard(len(events) - 1)
+    if not drop:
+        return 0
+    st['events'] = [ev for i, ev in enumerate(events) if i not in drop]
+    st['events_trimmed'] = int(st.get('events_trimmed') or 0) + len(drop)
+    return len(drop)
+
 def clean_value(v, pmin=0.0, pmax=85.0):
     try:
         value = float(v)
@@ -55,11 +136,11 @@ def rebase_state_file(path, start_cut, base_distance_m) -> bool:
     path = Path(path)
     if not path.is_file():
         return False
-    st = json.loads(path.read_text(encoding='utf-8'))
+    st, _ = load_state(path)
+    if st is None:
+        return False
     rebase_state(st, start_cut, base_distance_m, float(st.get('advance') or 0.0))
-    temp = path.with_suffix(path.suffix + '.tmp')
-    temp.write_text(json.dumps(st, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-    os.replace(temp, path)
+    write_state(path, st)
     return True
 
 
@@ -91,8 +172,9 @@ class CutTracker:
         self.pressure_min = float(pressure_min)
         self.pressure_max = float(pressure_max)
         self.fill_value = float(fill_value)
-        if self.state_file.exists():
-            self.st = json.loads(self.state_file.read_text(encoding='utf-8'))
+        loaded, self.state_source = load_state(self.state_file)
+        if loaded is not None:
+            self.st = loaded
             # 兼容旧版 state：旧版没有这些键，补齐后再做一致性检查
             for key, default in dict(start_cut=1, base_distance_m=0.0, decision_minutes=5,
                                      maintenance_start_hour=8, maintenance_end_hour=16,
@@ -307,11 +389,17 @@ class CutTracker:
             self.save()
         return changed
 
+    def event_count(self) -> int:
+        """累计候选刀数（含已从 state 裁剪掉的早期事件）；只用于展示。"""
+        return len(self.st.get('events') or []) + int(self.st.get('events_trimmed') or 0)
+
     def save(self):
-        self.state_file.parent.mkdir(parents=True, exist_ok=True)
-        temp = self.state_file.with_suffix(self.state_file.suffix + '.tmp')
-        temp.write_text(json.dumps(self.st, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-        os.replace(temp, self.state_file)
+        delivered = getattr(self, "_delivered", None)
+        if delivered is not None:
+            removed = compact_state(self.st, delivered)
+            if removed:
+                self._delivered = max(0, delivered - removed)
+        write_state(self.state_file, self.st)
 
     def pause_for_maintenance(self):
         """进入检修：丢弃未完成分钟，复位活动锁，标记时间轴缺口。

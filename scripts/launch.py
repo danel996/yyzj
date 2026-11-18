@@ -176,7 +176,11 @@ def _wait_windows(child, job, parent) -> int:
                 kill_at = time.time() + GRACE_SECONDS
 
 
-def _parse_args(argv: list[str]) -> tuple[int | None, int, float, list[str]]:
+# 子进程连续运行满该秒数后重启计数清零（见 _restarts_after）
+DEFAULT_STABLE_SECONDS = 600.0
+
+
+def _parse_args(argv: list[str]) -> tuple[int | None, int, float, list[str], float]:
     """解析可选的守护参数；`--` 之后是真正要运行的命令。"""
     if "--" in argv:
         i = argv.index("--")
@@ -186,6 +190,7 @@ def _parse_args(argv: list[str]) -> tuple[int | None, int, float, list[str]]:
     restart_code: int | None = None
     max_restarts = 5
     delay = 2.0
+    stable = DEFAULT_STABLE_SECONDS
     i = 0
     while i < len(opts):
         opt = opts[i]
@@ -198,13 +203,25 @@ def _parse_args(argv: list[str]) -> tuple[int | None, int, float, list[str]]:
         elif opt == "--restart-delay" and i + 1 < len(opts):
             delay = max(0.0, float(opts[i + 1]))
             i += 2
+        elif opt == "--stable-seconds" and i + 1 < len(opts):
+            stable = max(0.0, float(opts[i + 1]))
+            i += 2
         else:
             raise SystemExit(f"未知参数：{opt}")
-    return restart_code, max_restarts, delay, command
+    return restart_code, max_restarts, delay, command, stable
+
+
+def _restarts_after(restarts: int, ran_seconds: float, stable_seconds: float) -> int:
+    """子进程连续运行满 stable_seconds 视为正常运行过，重启计数清零。
+
+    --max-restarts 只用来拦“启动即退出”的重启风暴；长期运行中偶尔的重启请求
+    （改配置后 /system/restart）不应累计到上限后让 serve 再也起不来。
+    """
+    return 0 if stable_seconds > 0 and ran_seconds >= stable_seconds else restarts
 
 
 def main(argv: list[str] | None = None) -> int:
-    restart_code, max_restarts, delay, args = _parse_args(
+    restart_code, max_restarts, delay, args, stable = _parse_args(
         list(sys.argv[1:] if argv is None else argv))
     if not args:
         print("用法：python scripts/launch.py [守护参数 --] <命令> [参数...]", file=sys.stderr)
@@ -216,7 +233,9 @@ def main(argv: list[str] | None = None) -> int:
     if os.name != "nt":
         restarts = 0
         while True:
+            started = time.monotonic()
             rc = subprocess.call([sys.executable, *args], cwd=ROOT)
+            restarts = _restarts_after(restarts, time.monotonic() - started, stable)
             if restart_code is None or rc != restart_code or restarts >= max_restarts:
                 return rc
             restarts += 1
@@ -229,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     job = _create_job()
     parent = _open_parent()
     child = subprocess.Popen([sys.executable, *args], cwd=ROOT)
+    started = time.monotonic()
     if job and not _assign(job, child.pid):
         # Job restrictions can prevent nesting on very old Windows; the normal
         # Ctrl+C path still works, so keep running instead of failing hard.
@@ -238,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while True:
             rc = _wait_windows(child, job, parent)
+            restarts = _restarts_after(restarts, time.monotonic() - started, stable)
             if restart_code is None or rc != restart_code or restarts >= max_restarts:
                 return rc
             if _parent_gone(parent):
@@ -250,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 return 130
             child = subprocess.Popen([sys.executable, *args], cwd=ROOT)
+            started = time.monotonic()
             if job and not _assign(job, child.pid):
                 kernel32.CloseHandle(job)
                 job = None

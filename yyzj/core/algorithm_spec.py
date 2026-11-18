@@ -60,6 +60,16 @@ ALGORITHM_SPECS: dict[str, AlgorithmSpec] = {
         # LightGBM 训练口径：pressure >= 10 有效，无上限。
         valid_min=10.0,
     ),
+    "PB_HGB": AlgorithmSpec(
+        name="PB_HGB",
+        title="物理基线+HGB修正模型",
+        package="PB_HGB",
+        required_files=("hgb.joblib", "low.joblib", "high.joblib", "meta.json"),
+        strip_files=("hgb.joblib", "low.joblib", "high.joblib", "cdf.png"),
+        approved_only=True,
+        valid_min=5.0,
+        valid_max=60.0,
+    ),
     "PINN": AlgorithmSpec(
         name="PINN",
         title="物理信息神经网络",
@@ -72,16 +82,6 @@ ALGORITHM_SPECS: dict[str, AlgorithmSpec] = {
         # PINN 训练口径：只剔除 p<=0，无上限。
         valid_min=0.0,
         valid_min_inclusive=False,
-    ),
-    "PB_HGB": AlgorithmSpec(
-        name="PB_HGB",
-        title="物理基线+HGB修正模型",
-        package="PB_HGB",
-        required_files=("hgb.joblib", "low.joblib", "high.joblib", "meta.json"),
-        strip_files=("hgb.joblib", "low.joblib", "high.joblib", "cdf.png"),
-        approved_only=True,
-        valid_min=5.0,
-        valid_max=60.0,
     ),
 }
 

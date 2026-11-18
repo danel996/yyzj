@@ -1,4 +1,5 @@
 import type { FacePayload } from '@/api/types';
+import { ALGORITHM_ORDER } from '@/constants/screen';
 
 export interface FaceDefaults {
   id?: string;
@@ -89,8 +90,8 @@ export function facePreset(key: string): FacePreset {
 }
 
 /** 新建时可选算法；默认四算法全选，四算法全部就绪才允许进入大屏。 */
-export const ALGORITHM_OPTIONS = ['RF_LSTM', 'LightGBM', 'PINN', 'PB_HGB'];
-export const DEFAULT_ALGORITHMS = ['RF_LSTM', 'LightGBM', 'PINN', 'PB_HGB'];
+export const ALGORITHM_OPTIONS = [...ALGORITHM_ORDER];
+export const DEFAULT_ALGORITHMS = [...ALGORITHM_ORDER];
 export const DEFAULT_MAINTENANCE_START = 8;
 export const DEFAULT_MAINTENANCE_END = 16;
 

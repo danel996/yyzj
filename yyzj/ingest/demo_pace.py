@@ -25,10 +25,26 @@ CUT_SECONDS_MAX = 600.0
 FALLBACK_INTERVAL_SECONDS = 4500.0
 # mock 暴露的只读节点：当前帧在原表里的刀号（serve 用来核对 mock 进度与面刀号）
 CUT_INDEX_NODE = "demo/cut_index"
+# mock 的开始指令节点（可写）：serve 在演示面进入大屏时写入“从原表第几刀开始”和出刀间隔；
+# mock 收到前一直等待，不出刀
+START_CUT_NODE = "demo/start_cut"
+HOLD_SECONDS_NODE = "demo/hold_seconds"
+# mock 的状态节点（只读，字符串）：waiting / running / finished / out_of_range
+STATE_NODE = "demo/state"
+STATE_LABELS = {
+    "waiting": "等待开始",
+    "running": "回放中",
+    "finished": "已放完",
+    "out_of_range": "起始刀超出回放范围",
+}
+
+
+def node_id(name: str, namespace_index: int) -> str:
+    return f"ns={int(namespace_index)};s={name}"
 
 
 def cut_index_node_id(namespace_index: int) -> str:
-    return f"ns={int(namespace_index)};s={CUT_INDEX_NODE}"
+    return node_id(CUT_INDEX_NODE, namespace_index)
 
 
 def demo_cut_seconds(source) -> float:

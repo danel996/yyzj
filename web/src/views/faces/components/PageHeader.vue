@@ -1,7 +1,7 @@
 <template>
   <header class="page-header">
     <div class="brand">
-      <span class="sys">液压支架立柱压力智能监测与预测系统</span>
+      <span class="sys">液压支架立柱压力预测系统</span>
       <span class="sep"></span>
       <span class="page-name">工作面总览</span>
     </div>

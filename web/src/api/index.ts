@@ -6,6 +6,7 @@ import type {
   CutDetail,
   CutPredictions,
   CutSummary,
+  DemoStartResult,
   FaceDetail,
   FaceConfigResponse,
   FacePayload,
@@ -17,11 +18,10 @@ import type {
   Job,
   ModelInfo,
   ModelList,
-  NumberingInfo,
+  OpcHeatmap,
   OpcMinuteRow,
   OpcStatus,
   OpcTestResult,
-  OpcTrend,
   ProcessStatus,
   ProfileSource,
   RecognizerList,
@@ -90,6 +90,12 @@ export const testOpc = (source: ProfileSource) =>
 /** 切换当前工作面；active 模式下服务端会停止旧 OPC 连接并启动新连接。 */
 export const activateFace = (faceId: string) =>
   http.post(`/faces/${encodeURIComponent(faceId)}/activate`).then((r) => r.data);
+
+/** 演示面进入大屏：给 mock 发开始指令（从面的下一刀起、按演示出刀间隔回放）；mock 未启动时抛错。 */
+export const startDemo = (faceId: string) =>
+  http
+    .post<DemoStartResult>('/opc/demo/start', null, { params: { face: faceId } })
+    .then((r) => r.data);
 
 /** 让指定工作面的 OPC 采集循环立即重连。 */
 export const reconnectOpc = (faceId: string) =>
@@ -233,14 +239,13 @@ export const useBuiltinRecognizer = (id: string) =>
     .post(`/faces/${encodeURIComponent(id)}/recognizer/builtin`)
     .then((r) => r.data);
 
-// ---------- 刀号标定（后端接口与表名仍为 anchor）/ 编号确认 / 原始分钟证据 ----------
+// ---------- 刀号标定（后端接口与表名仍为 anchor）/ 原始分钟证据 ----------
 export const fetchCutAnchor = (id: string) =>
   http.get<CutAnchorInfo>(`/faces/${encodeURIComponent(id)}/anchor`).then((r) => r.data);
 
 export const setCutAnchor = (
   id: string,
-  body: { anchor_cut: number; operator?: string | null; note?: string | null;
-          mode: 'forward' | 'retro' }
+  body: { anchor_cut: number }
 ) =>
   http
     .post<AnchorApplyResult>(`/faces/${encodeURIComponent(id)}/anchor`, body)
@@ -253,21 +258,18 @@ export const fetchCutPredictions = (cutNo: number) =>
     .get<CutPredictions>(`/predictions/${encodeURIComponent(cutNo)}`)
     .then((r) => r.data);
 
-export const confirmNumbering = (id: string, note?: string) =>
-  http
-    .post<{ face: string; confirmed_until_cut: number; numbering: NumberingInfo }>(
-      `/faces/${encodeURIComponent(id)}/numbering/confirm`, { note })
-    .then((r) => r.data);
-
 export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000) =>
   http
     .get<{ face: string; items: OpcMinuteRow[] }>('/opc/minutes', { params: { start, end, limit } })
     .then((r) => r.data);
 
-/** OPC 弹层快速趋势：最近 N 分钟的分钟均值/峰值 + 最近几刀的均值/峰值（服务端已聚合） */
-export const fetchOpcTrend = (minutes = 180, cuts = 12) =>
+/** 刀号标定辅助热力图：默认以最近一条分钟证据为终点往前 hours 小时；给了 start/end 用起止时间 */
+export const fetchOpcHeatmap = (
+  faceId: string,
+  params: { hours?: number; start?: string; end?: string; side?: 'left' | 'right' } = {}
+) =>
   http
-    .get<OpcTrend>('/opc/trend', { params: { minutes, cuts } })
+    .get<OpcHeatmap>('/opc/heatmap', { params: { face: faceId, ...params } })
     .then((r) => r.data);
 
 export const fetchOpcDecisions = (limit = 500) =>

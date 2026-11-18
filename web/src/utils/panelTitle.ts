@@ -21,16 +21,35 @@ export function currentCutNo(
   return reading?.cut_no ?? null;
 }
 
-/** 实测面板标题：`第 K 刀 实测`；跳号且第 K 刀没有数据时 `第 K 刀 · 暂无数据`。 */
-export function actualPanelTitle(
-  cutNo: number | null,
-  hasDataForCut: boolean
-): string {
-  if (cutNo === null) return '液压支架立柱压力';
-  return hasDataForCut ? `第 ${cutNo} 刀` : `第 ${cutNo} 刀 · 暂无数据`;
+/** 第 K 刀的推进距离：live 优先（标定后后端立即重推），否则取第 K 刀落库那一帧；都没有返回 null。 */
+export function currentCutDistance(
+  live: LiveReading | null | undefined,
+  reading: HydraulicCut | null | undefined,
+  cutNo: number | null
+): number | null {
+  if (typeof live?.distance_m === 'number') return live.distance_m;
+  if (reading && cutNo !== null && reading.cut_no === cutNo) return reading.distance_m;
+  return null;
 }
 
-/** 实测面板副标题（含推断角标）：
+/** 刀号后面跟推进距离：`第 K 刀 · 推进 363.3 m`；距离未知时只显示刀号。 */
+function cutWithDistance(cutNo: number, distance: number | null | undefined): string {
+  return typeof distance === 'number' && Number.isFinite(distance)
+    ? `第 ${cutNo} 刀 · 推进 ${fmt(distance, 1)} m`
+    : `第 ${cutNo} 刀`;
+}
+
+/** 实测面板标题：`第 K 刀 · 推进 X m`；跳号且第 K 刀没有数据时 `第 K 刀 · 暂无数据`。 */
+export function actualPanelTitle(
+  cutNo: number | null,
+  hasDataForCut: boolean,
+  distance: number | null = null
+): string {
+  if (cutNo === null) return '液压支架立柱压力';
+  return hasDataForCut ? cutWithDistance(cutNo, distance) : `第 ${cutNo} 刀 · 暂无数据`;
+}
+
+/** 实测面板副标题：
  *  有 live → `实时 · hh:mm:ss`；
  *  没有 live → 第 K 刀落库那一帧的时间与推进；
  *  跳号无数据 → 注明曲线显示的其实是第 M 刀（库内末刀）。 */
@@ -38,52 +57,44 @@ export function actualPanelSub(
   live: LiveReading | null | undefined,
   reading: HydraulicCut | null | undefined,
   cutNo: number | null,
-  hasDataForCut: boolean,
-  numbering: 'confirmed' | 'inferred' | null | undefined
+  hasDataForCut: boolean
 ): string {
-  const badge = numbering === 'inferred' ? ' · 刀号推断中' : '';
   if (live) {
     const at = timeText(live.at);
-    return `实时${at ? ` · ${at}` : ''}${badge}`;
+    return `实时${at ? ` · ${at}` : ''}`;
   }
   if (cutNo !== null && !hasDataForCut) {
     const shown = reading?.cut_no;
-    return shown !== undefined && shown !== cutNo
-      ? `显示的是第 ${shown} 刀${badge}`
-      : `暂无数据${badge}`;
+    return shown !== undefined && shown !== cutNo ? `显示的是第 ${shown} 刀` : '暂无数据';
   }
-  if (!reading) return `等待服务端数据${badge}`;
-  const parts = [`落库 · ${fmt(reading.distance_m, 1)} m`];
+  if (!reading) return '等待服务端数据';
+  // 推进距离已在标题里，这里只给落库时间
   const at = timeText(reading.cut_time);
-  if (at) parts.push(at);
-  return `${parts.join(' · ')}${badge}`;
+  return at ? `落库 · ${at}` : '落库';
 }
 
-/** 预测面板标题：`第 K+1 刀 预测`（K+1 = 预测目标刀）。 */
+/** 预测面板标题：`第 K+1 刀 · 推进 X m`（K+1 = 预测目标刀，距离为目标刀推进距离）。 */
 export function predictionPanelTitle(prediction: Prediction | null | undefined): string {
   const target = prediction?.target_cut;
-  return typeof target === 'number' ? `第 ${target} 刀` : '液压支架立柱压力';
+  return typeof target === 'number'
+    ? cutWithDistance(target, prediction?.target_distance_m)
+    : '液压支架立柱压力';
 }
 
-/** 预测面板副标题：`基准第 M 刀实测`；跨缺口时加“仅供参考”，编号推断时带角标。 */
+/** 预测面板副标题：`基准第 M 刀实测`；跨缺口时加“仅供参考”。 */
 export function predictionPanelSub(prediction: Prediction | null | undefined): string {
   if (!prediction) return '等待下一刀预测…';
   const parts = [`基准第 ${prediction.base_cut} 刀实测`];
   if (typeof prediction.gap_cuts === 'number' && prediction.gap_cuts > 0) {
     parts.push(`跨缺口 ${prediction.gap_cuts} 刀，仅供参考`);
   }
-  if (prediction.numbering === 'inferred') parts.push('刀号推断中');
   return parts.join(' · ');
 }
 
 /** 输出面板表头：`#K 实测 vs #K 预测（基准 #K−1）`。 */
-export function outputPanelSub(
-  cutNo: number | null,
-  numbering: 'confirmed' | 'inferred' | null | undefined
-): string {
-  const badge = numbering === 'inferred' ? ' · 刀号推断中' : '';
-  if (cutNo === null) return `实测等待${badge}`;
-  return `#${cutNo} 实测 vs #${cutNo} 预测（基准 #${cutNo - 1}）${badge}`;
+export function outputPanelSub(cutNo: number | null): string {
+  if (cutNo === null) return '实测等待';
+  return `#${cutNo} 实测 vs #${cutNo} 预测（基准 #${cutNo - 1}）`;
 }
 
 /** 只取“时:分:秒”，兼容 'YYYY-MM-DD HH:MM:SS' 与 ISO 字符串。 */

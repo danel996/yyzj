@@ -97,20 +97,32 @@ export const HYDRAULIC = {
   maxValid: 60
 };
 
+/** 算法固定显示顺序：PINN 排最后（与后端 algorithm_spec 注册顺序一致） */
+export const ALGORITHM_ORDER = ['RF_LSTM', 'LightGBM', 'PB_HGB', 'PINN'];
+
+/** 按固定顺序排列算法名；未登记的新算法排在已知算法之后，保持原相对顺序 */
+export function sortAlgorithms(names: readonly string[]): string[] {
+  const rank = (name: string) => {
+    const index = ALGORITHM_ORDER.indexOf(name);
+    return index < 0 ? ALGORITHM_ORDER.length : index;
+  };
+  return [...names].sort((a, b) => rank(a) - rank(b));
+}
+
 /** 算法显示名 */
 export const ALGORITHM_TEXT: Record<string, string> = {
   RF_LSTM: '随机森林–长短期记忆网络堆叠集成回归模型',
   LightGBM: '轻量级梯度提升树',
-  PINN: '物理信息神经网络',
-  PB_HGB: '物理基线+HGB修正模型'
+  PB_HGB: '物理基线+HGB修正模型',
+  PINN: '物理信息神经网络'
 };
 
 /** 表格列头等空间有限处使用的短名 */
 export const ALGORITHM_SHORT: Record<string, string> = {
   RF_LSTM: 'RF–LSTM',
   LightGBM: 'LightGBM',
-  PINN: 'PINN',
-  PB_HGB: 'PB–HGB'
+  PB_HGB: 'PB–HGB',
+  PINN: 'PINN'
 };
 
 /** 算法曲线的固定色序，深色背景下对比更清晰 */

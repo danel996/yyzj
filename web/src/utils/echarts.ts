@@ -1,14 +1,15 @@
 /**
  * ECharts 按需注册。
  *
- * 大屏只用到折线、散点、markLine、visualMap、tooltip、legend 与 graphic；
+ * 大屏只用到折线、散点、热力图（刀号标定）、markLine、dataZoom、visualMap、tooltip、legend 与 graphic；
  * 3D 曲面在 InversionPanel 里通过 utils/echarts-gl 单独注册。这样避免把
  * 完整的 echarts（含 map/bar/pie/gauge 等）打进大屏 chunk。
  */
 import * as echarts from 'echarts/core';
-import { LineChart, ScatterChart } from 'echarts/charts';
+import { HeatmapChart, LineChart, ScatterChart } from 'echarts/charts';
 import {
   AxisPointerComponent,
+  DataZoomComponent,
   DatasetComponent,
   GraphicComponent,
   GridComponent,
@@ -20,9 +21,11 @@ import {
 import { CanvasRenderer } from 'echarts/renderers';
 
 echarts.use([
+  HeatmapChart,
   LineChart,
   ScatterChart,
   AxisPointerComponent,
+  DataZoomComponent,
   DatasetComponent,
   GraphicComponent,
   GridComponent,

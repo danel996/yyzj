@@ -5,8 +5,8 @@
     size="700px"
     direction="rtl"
     :with-header="false"
-    :modal="false"
-    :close-on-click-modal="false"
+    modal-class="screen-drawer-mask"
+    :close-on-click-modal="true"
     @opened="handleOpened"
     @closed="handleClosed"
   >
@@ -21,7 +21,6 @@
       <div class="drawer-head">
         <el-segmented v-model="tab" :options="TAB_OPTIONS" size="small" class="drawer-tabs" @change="handleTabChange" />
         <span class="mode-chip">{{ REVIEW_MODE_TEXT[store.settings.review_mode] }}</span>
-        <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
       </div>
 
       <!-- ===== 数据审核 ===== -->

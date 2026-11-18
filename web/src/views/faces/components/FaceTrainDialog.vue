@@ -383,7 +383,10 @@ async function startTraining() {
       : [...(detail.value.profile.algorithms || [])];
     const result = await api.bootstrapFace(faceId.value, algorithms, true, parallelMode.value);
     job.value = result.job;
-    ElMessage.success(missing.value.length ? '重试任务已提交' : '训练任务已提交');
+    // 首次训练时全部算法都“未就绪”，missing 不为空；只有已有就绪算法时才是补训未就绪的部分
+    ElMessage.success(hasReady.value
+      ? `已提交训练：${algorithms.length} 个未就绪算法`
+      : `已提交训练：全部 ${algorithms.length} 个算法`);
     await Promise.all([loadTrainer(), loadFaceTraining()]);
     startPolling();
   } catch (error) {

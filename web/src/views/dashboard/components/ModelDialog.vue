@@ -127,7 +127,7 @@
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { activateModel, fetchModels, fetchTrainRequests, requestTrain } from '@/api';
 import type { ModelStatus, ModelVersion, ReviewMode, Settings, TrainMode, TrainRequest } from '@/api/types';
-import { MODEL_STATUS_TEXT, MODEL_TAG, REVIEW_MODE_TEXT, TRAIN_MODE_TEXT } from '@/constants/screen';
+import { MODEL_STATUS_TEXT, MODEL_TAG, REVIEW_MODE_TEXT, TRAIN_MODE_TEXT, sortAlgorithms } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt } from '@/utils/format';
 
@@ -152,9 +152,15 @@ const maeText = computed(() => {
   return mae === null || mae === undefined ? '' : `${fmt(mae)} / 基线 ${fmt(store.liveMae?.baseline_mae)}`;
 });
 
+/** 各算法状态按固定顺序排列（PINN 最后），不依赖服务端 JSON 键序 */
+function sortedAlgorithmEntries() {
+  const all = store.algorithms || {};
+  return sortAlgorithms(Object.keys(all)).map((name) => [name, all[name]] as const);
+}
+
 /** 在线版本：算法名 + 版本（RF_LSTM v0008） */
 const modelText = computed(() => {
-  const entries = Object.entries(store.algorithms || {});
+  const entries = sortedAlgorithmEntries();
   if (entries.length) {
     return entries.map(([name, status]) => `${name} ${status?.version ?? '未加载'}`).join(' · ');
   }
@@ -189,7 +195,7 @@ function describeStaleness(age: number | null, behind: number | null) {
 /** 训练陈旧度：训练静默停摆时，版本号和预测曲线都可能看起来正常，必须有独立指示。
  *  多个算法时取最陈旧的一条作为提示，悬停可看各自明细。 */
 const staleness = computed(() => {
-  const entries = Object.entries(store.algorithms || {}).filter(([, status]) => status?.version);
+  const entries = sortedAlgorithmEntries().filter(([, status]) => status?.version);
   if (!entries.length) {
     const m = store.model;
     if (!m) return null;

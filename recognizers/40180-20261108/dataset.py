@@ -1,9 +1,9 @@
-"""按面识别模型的数据集：从分钟证据 + 已确认刀构造判断窗口样本。
+"""按面识别模型的数据集：从分钟证据 + 库内刀构造判断窗口样本。
 
 标签口径（方案 Q19）：
-- 正例：已确认刀识别时间所在的判断窗口；
+- 正例：库内刀识别时间所在的判断窗口；
 - 忽略：正例前后各 2 个窗口；
-- 负例：确认范围内的其余窗口，但排除锚点跳号区间、检修窗口和有效率不足的窗口。
+- 负例：其余窗口，但排除标定跳号区间、检修窗口和有效率不足的窗口。
 
 特征直接复用推理代码 ``pressure_features.features`` + ``spatial_features.add_features``，
 不复制实现，保证训练与线上一致。
@@ -114,10 +114,7 @@ def build_dataset(cfg, db, *, decision_minutes: int | None = None,
     end_hour = int(recognizer.maintenance_end_hour)
     n = int(cfg.face.n_supports)
 
-    state = db.get_numbering(cfg.face.id)
-    until = (None if state.get("numbering_confirmed")
-             else int(state.get("confirmed_until_cut") or 0))
-    cuts = db.list_cuts(cfg.face.id, to_cut=until, limit=10 ** 9)
+    cuts = db.list_cuts(cfg.face.id, limit=10 ** 9)
     cuts = [c for c in cuts if c.get("cut_time")]
     minutes = db.list_minutes(cfg.face.id, limit=10 ** 9)
 

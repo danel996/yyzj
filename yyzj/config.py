@@ -227,7 +227,7 @@ class AlgorithmCfg:
 
     def resolved(self) -> list[str]:
         """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
-        return [name for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB")
+        return [name for name in ("RF_LSTM", "LightGBM", "PB_HGB", "PINN")
                 if getattr(self, name, False)]
 
 
@@ -469,7 +469,7 @@ class Config:
         c.source = copy.deepcopy(profile.source)
         c.recognizer = copy.deepcopy(profile.recognizer) if profile.recognizer else None
         if profile.algorithms is not None:
-            for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB"):
+            for name in ("RF_LSTM", "LightGBM", "PB_HGB", "PINN"):
                 setattr(c.algorithm, name, name in profile.algorithms)
         # 按面算法参数覆盖：全局默认值 < face_config
         for section in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):

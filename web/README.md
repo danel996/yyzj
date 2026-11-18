@@ -117,7 +117,7 @@ src/
   views/dashboard/
     index.vue               门禁 → 顶栏 + 左侧 2×2 面板 + 右侧输出（4:1） + 数据审核/模型/历史抽屉
     components/
-      ScreenHeader.vue      标题、工作面名称/选择器、OPC 状态、连接开关、待处理/历史/设置入口、时钟
+      ScreenHeader.vue      标题、工作面名称/选择器、OPC 状态、连接开关、历史数据、设置菜单（数据审核/模型管理/刀号标定）、时钟
       InversionPanel.vue    工作面压力分布 3D 颜色映射曲面（实测/预测，echarts-gl surface）
       HydraulicPanel.vue    液压支架实测/预测曲线（mode=actual/prediction）
       OutputPanel.vue       右侧逐支架输出：上一刀实测 / 下一刀预测 / 差值，可切换显示

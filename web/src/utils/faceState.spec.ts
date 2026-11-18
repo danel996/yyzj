@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FaceSummary, FaceTraining } from '@/api/types';
-import { enterBlockReason, entryAllowed, resolveFaceSetup, resolveFaceState, summarizeFaces } from './faceState';
+import { enterBlockReason, entryAllowed, resolveFaceSetup, resolveFaceState, summarizeFaces, trainingActionLabel } from './faceState';
 
 function training(overrides: Partial<FaceTraining> = {}): FaceTraining {
   return {
@@ -164,5 +164,15 @@ describe('summarizeFaces', () => {
     expect(counts.noModel).toBe(1);
     expect(counts.pending).toBe(6);
     expect(counts.pendingKnown).toBe(true);
+  });
+});
+
+describe('trainingActionLabel', () => {
+  it('刚导入历史（未提交）是开始训练，失败/取消才是重新训练', () => {
+    expect(trainingActionLabel('not_started')).toBe('开始训练');
+    expect(trainingActionLabel(undefined)).toBe('开始训练');
+    expect(trainingActionLabel('failed')).toBe('重新训练');
+    expect(trainingActionLabel('cancelled')).toBe('重新训练');
+    expect(trainingActionLabel('partial')).toBe('重试未就绪算法');
   });
 });

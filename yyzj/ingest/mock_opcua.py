@@ -5,18 +5,21 @@
 - 数据来自 `datas/40109mock_401-422刀.xlsx`（原 40109 总表的第 401–422 刀，前 400 刀已作为
   历史数据导入）；每刀整体写入一次，保持一个出刀间隔后换下一刀；
   发完后**不退出**，保持最后一帧（大屏仍显示已连接，不会再出新刀）；
-- 两种启动方式：
-  - `--face <id|auto>`：从配置库读该演示面的“演示出刀间隔”作为每刀保持秒数，从面库读
-    下一刀刀号作为起点，端口取面配置的 URL；`auto` 选端口匹配的唯一演示面；
-  - 不带 `--face`：独立调试，`--hold-seconds` / `--start-cut` 手工指定，不读配置库；
+- **mock 与系统始终独立**：不读配置库、不要求先新建工作面，两者的对齐靠人工约定；
+- **默认先等待**：启动后所有压力点位写 -1（无效读数）、`demo/cut_index`=0，等项目侧发开始指令：
+  项目侧写可写节点 `demo/start_cut`（从原表第几刀开始）和 `demo/hold_seconds`（出刀间隔），
+  mock 才开始回放；已在回放/已放完时再收到指令一律忽略（要重放请重启 mock）；
+  起始刀不在回放范围内时保持等待，`demo/state` 报 out_of_range；
+- 命令行 `--start-cut` 跳过等待，直接从该刀开始放（独立调试）；
 - 压力点位不含刀号/推进距离：刀号与距离由项目侧识别器 + 锚点决定；
-  另有只读节点 `demo/cut_index`（当前帧的原表刀号），只供项目侧核对 mock 进度，不参与编号；
+  只读节点 `demo/cut_index`（当前帧的原表刀号）只供项目侧核对 mock 进度，不参与编号；
+  只读节点 `demo/state` 报告 mock 状态；
 - 点位值以 String 暴露（与现场一致），并写入 SourceTimestamp（UaExpert 可对照）；
 - 原表只有“左前立柱压力”一路，右前立柱压力与左前相同（平台要求两个点位都存在）。
 
 启动：
-    opcua_mock_server.bat                    # = --face auto
-    python -m yyzj.ingest.mock_opcua --hold-seconds 5 --start-cut 410
+    opcua_mock_server.bat                    # 等待项目侧的开始指令
+    opcua_mock_server.bat --start-cut 401    # 跳过等待，立即从原表第 401 刀开始
 """
 from __future__ import annotations
 
@@ -24,7 +27,6 @@ import argparse
 import asyncio
 import math
 from datetime import datetime, timezone
-from urllib.parse import urlparse
 
 from asyncua import Server, ua
 
@@ -67,16 +69,19 @@ class CutReplay:
         # 面已越过回放数据末刀（演示已放完）：只重放最后一帧，它与面库末刀相同，不会再出新刀
         self.exhausted = False
         if start_cut is not None:
-            first, last = int(table.cut_no[0]), int(table.cut_no[-1])
-            matches = [i for i, no in enumerate(table.cut_no) if int(no) == int(start_cut)]
-            if matches:
-                self.position = matches[0]
-            elif int(start_cut) > last:
-                self.position = self.total - 1
-                self.exhausted = True
-            else:
-                raise ValueError(
-                    f"起始刀 {start_cut} 不在回放数据范围内（{first}–{last}）")
+            self.seek(start_cut)
+
+    def seek(self, start_cut: int) -> None:
+        """定位到原表第 start_cut 刀；越过末刀则只重放最后一帧，早于首刀报错。"""
+        first, last = int(self.table.cut_no[0]), int(self.table.cut_no[-1])
+        matches = [i for i, no in enumerate(self.table.cut_no) if int(no) == int(start_cut)]
+        if matches:
+            self.position = matches[0]
+        elif int(start_cut) > last:
+            self.position = self.total - 1
+            self.exhausted = True
+        else:
+            raise ValueError(f"起始刀 {start_cut} 不在回放数据范围内（{first}–{last}）")
 
     @property
     def remaining(self) -> int:
@@ -133,11 +138,54 @@ def _print_table(rows: list[dict], *, limit: int | None) -> None:
               flush=True)
 
 
+async def _write_frame(variables, indices, points, left, stamp) -> None:
+    """把一帧压力写到所有支架点位；None 以 "-1" 暴露（无效读数）。右前与左前相同，不造值。"""
+    series = {points[0]: left}
+    if len(points) > 1:
+        series[points[1]] = left
+    for i, index in enumerate(indices):
+        for point in points:
+            arr = series.get(point, left)
+            value = arr[i] if i < len(arr) else None
+            node = variables[index].get(point)
+            if node is None:
+                continue
+            await node.write_value(ua.DataValue(
+                ua.Variant("-1" if value is None else str(value), ua.VariantType.String),
+                SourceTimestamp=stamp))
+
+
+async def _set_state(node, state: str) -> None:
+    await node.write_value(ua.DataValue(ua.Variant(state, ua.VariantType.String)))
+
+
+async def _wait_for_start(replay: "CutReplay", start_node, hold_node, state_node,
+                          default_hold: float) -> float:
+    """等待项目侧的开始指令；返回出刀间隔（秒）。
+
+    起始刀不在回放范围内时保持等待并报 out_of_range；之后写入合法起始刀即可开始。
+    """
+    first, last = int(replay.table.cut_no[0]), int(replay.table.cut_no[-1])
+    reported = None
+    while True:
+        wanted = int(await start_node.read_value() or 0)
+        if wanted > 0:
+            if first <= wanted <= last:
+                replay.seek(wanted)
+                hold = float(await hold_node.read_value() or 0.0)
+                return max(0.05, hold if hold > 0 else default_hold)
+            if reported != wanted:
+                reported = wanted
+                await _set_state(state_node, "out_of_range")
+                print(f"[mock] 收到开始指令：起始刀 {wanted} 不在回放范围 {first}–{last}，继续等待",
+                      flush=True)
+        await asyncio.sleep(0.2)
+
+
 async def serve(cfg: Config, port: int, host: str = "127.0.0.1", *,
                 data: str | None = None, start_cut: int | None = None,
-                hold_seconds: float = HOLD_SECONDS, print_all: bool = False,
-                refresh_seconds: float | None = None) -> None:
-    """refresh_seconds：按面启动时传入面的采集周期，用于“保持时间太短”提示；独立调试为 None。"""
+                hold_seconds: float = HOLD_SECONDS, print_all: bool = False) -> None:
+    """start_cut 为 None：先等待项目侧的开始指令；给定：跳过等待，直接从该刀开始。"""
     source = cfg.source
     start = int(source.index_start)
     end = int(source.index_end)
@@ -182,60 +230,64 @@ async def serve(cfg: Config, port: int, host: str = "127.0.0.1", *,
             identifier = node_id.split(";s=", 1)[1] if ";s=" in node_id else node_id
             node = await group.add_variable(
                 ua.NodeId(identifier, ns), ua.QualifiedName(point, ns),
-                ua.Variant("0", ua.VariantType.String))
+                ua.Variant("-1", ua.VariantType.String))
             await _set_display_name(node, _display_name(index, point))
             variables[index][point] = node
             table_rows.append({"node_id": node_id, "display_name": _display_name(index, point),
                                "point": point, "index": index})
 
-    # 只读节点：当前帧在原表里的刀号；项目侧据此核对 mock 进度与面刀号是否一致
+    # demo 节点：cut_index/state 只读（项目侧据此核对进度、显示状态）；
+    # start_cut/hold_seconds 可写（项目侧的开始指令）
     demo_obj = await server.nodes.objects.add_object(
         ua.NodeId("demo", ns), ua.QualifiedName("demo", ns))
     cut_index_node = await demo_obj.add_variable(
         ua.NodeId(demo_pace.CUT_INDEX_NODE, ns), ua.QualifiedName("cut_index", ns),
         ua.Variant(0, ua.VariantType.Int32))
+    state_node = await demo_obj.add_variable(
+        ua.NodeId(demo_pace.STATE_NODE, ns), ua.QualifiedName("state", ns),
+        ua.Variant("waiting", ua.VariantType.String))
+    start_node = await demo_obj.add_variable(
+        ua.NodeId(demo_pace.START_CUT_NODE, ns), ua.QualifiedName("start_cut", ns),
+        ua.Variant(0, ua.VariantType.Int32))
+    hold_node = await demo_obj.add_variable(
+        ua.NodeId(demo_pace.HOLD_SECONDS_NODE, ns), ua.QualifiedName("hold_seconds", ns),
+        ua.Variant(0.0, ua.VariantType.Double))
+    await start_node.set_writable()
+    await hold_node.set_writable()
 
-    hold = max(0.05, float(hold_seconds))
     replay = CutReplay(cfg, data=data, start_cut=start_cut)
     await server.start()
-    print(f"[mock] face={cfg.face.id} endpoint={endpoint} ns={ns} "
-          f"supports={start}..{end} points={len(node_points)} 数据={data or DATA_XLSX}",
-          flush=True)
-    if replay.exhausted:
-        print("[mock] 工作面已越过回放数据末刀：只保持最后一帧，不会再出新刀。", flush=True)
-    else:
-        print(f"[mock] 只回放真实数据：共 {replay.remaining} 刀，每刀保持 {hold:g} 秒，"
-              "放完保持最后一帧；右前立柱压力与左前相同（原表只有左前一路）。", flush=True)
-    if refresh_seconds is not None and hold < 3 * float(refresh_seconds):
-        print(f"[mock] 注意：每刀保持 {hold:g} 秒小于面的采集周期 {float(refresh_seconds):g}s 的 3 倍，"
-              "项目侧需要连续两次读到同一帧才确认新刀，可能漏刀。", flush=True)
-    print("[mock] 压力点位不含刀号/推进距离，编号以项目侧识别器与锚点为准；Ctrl+C 停止。",
-          flush=True)
+    print(f"[mock] endpoint={endpoint} ns={ns} supports={start}..{end} "
+          f"points={len(node_points)} 数据={data or DATA_XLSX}", flush=True)
+    print("[mock] 只回放真实数据；右前立柱压力与左前相同（原表只有左前一路）；"
+          "压力点位不含刀号/推进距离，编号以项目侧识别器与锚点为准；Ctrl+C 停止。", flush=True)
 
     try:
+        hold = max(0.05, float(hold_seconds))
+        if start_cut is None:
+            await _write_frame(variables, indices, points, [None] * len(indices),
+                               datetime.now(timezone.utc))
+            print("[mock] 等待项目侧的开始指令（大屏进入演示工作面后自动发送）；"
+                  "所有点位暂为 -1，不出刀。", flush=True)
+            hold = await _wait_for_start(replay, start_node, hold_node, state_node, hold)
+            print(f"[mock] 收到开始指令：从原表第 {int(replay.table.cut_no[replay.position])} 刀开始，"
+                  f"每刀保持 {hold:g} 秒。", flush=True)
+        elif replay.exhausted:
+            print("[mock] 起始刀已越过回放数据末刀：只保持最后一帧，不会再出新刀。", flush=True)
+        await _set_state(state_node, "running")
+        print(f"[mock] 回放中：共 {replay.remaining} 刀，每刀保持 {hold:g} 秒，放完保持最后一帧。",
+              flush=True)
+
         while True:
             item = replay.next()
             if item is None:
-                print("[mock] 数据已全部回放完毕：保持最后一帧，不再出新刀（Ctrl+C 停止）", flush=True)
+                await _set_state(state_node, "finished")
+                print("[mock] 回放完毕：保持最后一帧，不再出新刀（Ctrl+C 停止）", flush=True)
                 await asyncio.Event().wait()
             left, info = item
-            # 右前与左前相同：不造值
-            series = {points[0]: left}
-            if len(points) > 1:
-                series[points[1]] = left
             stamp = datetime.now(timezone.utc)
             stamp_text = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-            for i, index in enumerate(indices):
-                for point in points:
-                    arr = series.get(point, left)
-                    value = arr[i] if i < len(arr) else None
-                    node = variables[index].get(point)
-                    if node is None:
-                        continue
-                    await node.write_value(ua.DataValue(
-                        ua.Variant("-1" if value is None else str(value),
-                                   ua.VariantType.String),
-                        SourceTimestamp=stamp))
+            await _write_frame(variables, indices, points, left, stamp)
             await cut_index_node.write_value(ua.DataValue(
                 ua.Variant(int(info["cut_no"]), ua.VariantType.Int32), SourceTimestamp=stamp))
             print(f"[mock] 原表第 {info['cut_no']} 刀 | {stamp_text} | "
@@ -275,92 +327,28 @@ def demo_config(port: int) -> Config:
     return cfg
 
 
-def _url_port(url: str) -> int | None:
-    try:
-        return urlparse(str(url or "")).port
-    except ValueError:
-        return None
-
-
-def resolve_face(config_db: str | None, face: str, port: int | None,
-                 cfg: Config | None = None) -> dict:
-    """按面启动：返回 {face_id, port, hold_seconds, start_cut, refresh_seconds}。
-
-    face="auto" 时在配置库里找演示面（tag=mock 且设置了演示出刀间隔），
-    指定 --port 时只看 URL 端口匹配的面；必须恰好一个。cfg 仅供测试注入。
-    只读面库（下一刀刀号），不写任何数据。
-    """
-    from yyzj.config import load_config
-    from yyzj.storage.db import Db
-
-    if cfg is None:
-        cfg = load_config(config_db=config_db)
-    demo_faces = {fid: p for fid, p in cfg.faces.items() if demo_pace.is_demo(p.source)}
-    if face == "auto":
-        candidates = [fid for fid, p in demo_faces.items()
-                      if port is None or _url_port(p.source.url) == int(port)]
-        if not candidates:
-            raise ValueError("配置库里没有演示面（mock 数据源且设置了演示出刀间隔）"
-                             + (f"，或端口不是 {port}" if port is not None else "")
-                             + "；请先新建 40109 演示面，或用 --face <id> 指定")
-        if len(candidates) > 1:
-            raise ValueError(f"有多个演示面：{', '.join(sorted(candidates))}；请用 --face <id> 指定")
-        face = candidates[0]
-    profile = cfg.faces.get(face)
-    if profile is None:
-        raise ValueError(f"工作面不存在：{face}")
-    if face not in demo_faces:
-        raise ValueError(f"工作面 {face} 不是演示面（需要 mock 数据源并设置演示出刀间隔）")
-    source = profile.source
-    face_port = _url_port(source.url)
-    if port is not None and face_port is not None and int(port) != face_port:
-        raise ValueError(f"--port {port} 与工作面 {face} 的 OPC 地址端口 {face_port} 不一致")
-    db = Db(cfg.for_face(face).db_path)
-    numbering = db.get_numbering(face) or {}
-    start_cut = max(int(db.max_cut(face)) + 1, int(numbering.get("next_cut_no") or 0))
-    return {"face_id": face, "port": int(port or face_port or DEMO_PORT),
-            "hold_seconds": demo_pace.demo_cut_seconds(source),
-            "start_cut": start_cut,
-            "refresh_seconds": demo_pace.refresh_for(demo_pace.demo_cut_seconds(source))}
-
-
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="OPC UA mock：按真实历史数据逐刀回放（不含刀号）")
-    ap.add_argument("--face", default=None,
-                    help="按演示面启动：工作面 id 或 auto；出刀间隔与起始刀号取自该面配置")
-    ap.add_argument("--config-db", default=None, help="配置库路径；默认 config/yyzj.db（仅 --face 用）")
-    ap.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEMO_PORT}（--face 时取面配置）")
+    ap = argparse.ArgumentParser(
+        description="OPC UA mock：按真实历史数据逐刀回放（不含刀号）；默认等待项目侧的开始指令")
+    ap.add_argument("--port", type=int, default=None, help=f"监听端口；默认 {DEMO_PORT}")
     ap.add_argument("--host", default="127.0.0.1",
                     help="监听/宣告地址；需要其他机器连接时用 0.0.0.0")
     ap.add_argument("--data", default=None, help=f"回放数据 xlsx（宽表）；默认 {DATA_XLSX}")
     ap.add_argument("--start-cut", type=int, default=None,
-                    help="从原表的第几刀开始回放；--face 时默认取面的下一刀，否则从头")
+                    help="跳过等待，直接从原表第几刀开始回放；不给则等待项目侧的开始指令")
     ap.add_argument("--hold-seconds", type=float, default=None,
-                    help=f"每刀保持的秒数（仅独立调试）；默认 {HOLD_SECONDS:g}；--face 时取演示出刀间隔")
+                    help=f"每刀保持的秒数；默认 {HOLD_SECONDS:g}；"
+                         "等待开始指令时以指令里的出刀间隔为准")
     ap.add_argument("--print-all", action="store_true", help="打印全部支架点位（默认只打前 6 行）")
     args = ap.parse_args(argv)
 
     try:
-        refresh = None
-        if args.face:
-            if args.hold_seconds is not None:
-                raise ValueError("--face 模式下出刀间隔取自工作面配置，不能再指定 --hold-seconds；"
-                                 "要改请在“配置 OPC”里修改演示出刀间隔")
-            info = resolve_face(args.config_db, args.face, args.port)
-            port = info["port"]
-            hold = float(info["hold_seconds"])
-            refresh = float(info["refresh_seconds"])
-            start_cut = args.start_cut if args.start_cut is not None else info["start_cut"]
-            print(f"[mock] 演示面 {info['face_id']}：每 {hold:g} 秒一刀，"
-                  f"从原表第 {start_cut} 刀开始", flush=True)
-        else:
-            port = int(args.port or DEMO_PORT)
-            hold = float(args.hold_seconds if args.hold_seconds is not None else HOLD_SECONDS)
-            start_cut = args.start_cut
+        port = int(args.port or DEMO_PORT)
+        hold = float(args.hold_seconds if args.hold_seconds is not None else HOLD_SECONDS)
         cfg = demo_config(port)
         asyncio.run(serve(cfg, port, args.host, data=args.data,
-                          start_cut=start_cut, hold_seconds=hold,
-                          print_all=bool(args.print_all), refresh_seconds=refresh))
+                          start_cut=args.start_cut, hold_seconds=hold,
+                          print_all=bool(args.print_all)))
     except KeyboardInterrupt:
         print("[mock] 已停止", flush=True)
     except Exception as exc:  # 缺文件/数据不匹配等启动期错误

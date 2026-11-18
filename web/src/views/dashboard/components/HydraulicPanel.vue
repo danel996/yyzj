@@ -50,10 +50,19 @@ import { HYDRAULIC, algorithmColor, algorithmShort, algorithmText } from '@/cons
 import type { AlgorithmSeries } from '@/api/types';
 import { useScreenStore } from '@/store/modules/screen';
 import { useECharts } from '@/composables/useECharts';
+import {
+  THRESHOLD_LEGEND,
+  THRESHOLD_LEGEND_TEXT,
+  thresholdLegendItem,
+  thresholdLegendTooltip,
+  thresholdSeries,
+  useThresholdToggle
+} from '@/utils/thresholdLegend';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
 import {
   actualPanelSub,
   actualPanelTitle,
+  currentCutDistance,
   currentCutNo,
   predictionPanelSub,
   predictionPanelTitle
@@ -88,6 +97,8 @@ function checkboxTitle(name: string): string {
 
 const chartEl = ref<HTMLDivElement>();
 const chart = useECharts(chartEl);
+/** 预警/危险线开关：默认隐藏，图例点击后在重绘间保持 */
+const thresholdToggle = useThresholdToggle(chart);
 
 /** 面板本地勾选：与 store 的全局选择双向同步 */
 const picked = ref<string[]>([...store.selectedAlgorithms]);
@@ -201,26 +212,20 @@ const hasDataForCut = computed(() => {
   return store.reading !== null && store.reading.cut_no === cutNo.value;
 });
 
-/** 面板标题：实测「第 K 刀」/ 预测「第 K+1 刀」；跳号无数据时标题带「暂无数据」 */
+/** 面板标题：实测「第 K 刀 · 推进 X m」/ 预测「第 K+1 刀 · 推进 X m」；跳号无数据时标题带「暂无数据」 */
 const titleText = computed(() =>
   isActual.value
-    ? actualPanelTitle(cutNo.value, hasDataForCut.value)
+    ? actualPanelTitle(cutNo.value, hasDataForCut.value,
+                       currentCutDistance(store.liveReading, store.reading, cutNo.value))
     : predictionPanelTitle(store.prediction)
 );
-
-/** 实测面板的编号角标（T9）：看当前刀 K 自己的状态，不再借用 reading.numbering */
-const cutNumbering = computed<'confirmed' | 'inferred' | null>(() => {
-  if (store.liveReading?.numbering) return store.liveReading.numbering;
-  if (store.reading && store.reading.cut_no === cutNo.value) return store.reading.numbering ?? null;
-  return null;
-});
 
 /** 实测面板的副标题：有 live「实时 · hh:mm:ss」；没有 live 画第 K 刀落库那一帧；
  *  跳号无数据时注明“显示的是第 M 刀”。不再出现“采集中”的提法。 */
 const subText = computed(() =>
   isActual.value
     ? actualPanelSub(store.liveReading, store.reading, cutNo.value,
-                    hasDataForCut.value, cutNumbering.value)
+                    hasDataForCut.value)
     : ''
 );
 
@@ -243,37 +248,6 @@ function labelIndexes(count: number): Set<number> {
   }
   return out;
 }
-
-const thresholds = computed(() => ({
-  silent: true,
-  symbol: 'none',
-  lineStyle: { type: 'dashed' as const },
-  label: { fontSize: 9 },
-  data: [
-    {
-      name: '预警',
-      yAxis: store.warnMpa,
-      lineStyle: { color: '#ff9100' },
-      label: {
-        color: '#ff9100',
-        position: 'insideEndBottom',
-        padding: [1, 3],
-        formatter: `预警 ${store.warnMpa}`
-      }
-    },
-    {
-      name: '危险',
-      yAxis: store.dangerMpa,
-      lineStyle: { color: '#ff1744' },
-      label: {
-        color: '#ff1744',
-        position: 'insideEndTop',
-        padding: [1, 3],
-        formatter: `危险 ${store.dangerMpa}`
-      }
-    }
-  ]
-}));
 
 interface LineSpec {
   name: string;
@@ -341,19 +315,6 @@ function toSeries(spec: LineSpec, index: number) {
   };
 }
 
-/** 阈值线单独一条不可见 series：图例里隐藏某条算法曲线时，预警/危险线仍保留 */
-function thresholdSeries() {
-  return {
-    name: '__threshold',
-    type: 'line' as const,
-    data: [],
-    silent: true,
-    legendHoverLink: false,
-    z: 1,
-    markLine: thresholds.value
-  };
-}
-
 /** 支架数按当前数据长度确定：实测取读数个数，预测取各算法曲线中最长的一条 */
 const supportCount = computed(() =>
   isActual.value
@@ -396,34 +357,39 @@ function renderLine() {
   chart.setOption({
     backgroundColor: 'transparent',
     grid: { left: 38, right: 16, top: 36, bottom: 30 },
-    legend: isActual.value
-      ? { show: false }
-      : {
-        top: 0,
-        right: 8,
-        data: orderedSeries.value.map((series) => series.algorithm),
-        itemWidth: 18,
-        itemHeight: 8,
-        itemGap: 14,
-        textStyle: { color: '#b0bec5', fontSize: 10 },
-        inactiveColor: '#546e7a',
-        // 最优项单独标记为 ★（最优），其余只显示短名，节省宽度
-        formatter: (name: string) => {
-          if (name === bestAlgorithm.value) return `★ ${algorithmShort(name)}（最优）`;
-          return algorithmShort(name);
-        },
-        // 图例悬浮：完整名称 + 版本；最优项加 ★
-        tooltip: {
-          show: true,
-          formatter: (params: { name?: string }) => {
-            const name = params?.name ?? '';
-            const meta = seriesMeta.value[name];
-            const title = `${algorithmText(name)}${meta?.version ? ` ${meta.version}` : ''}`;
-            const badge = name === bestAlgorithm.value ? '<br>★ 最优' : '';
-            return `${title}${badge}`;
-          }
-        }
+    legend: {
+      top: 0,
+      right: 8,
+      // 实测面板只有阈值线一项；预测面板为各算法曲线 + 阈值线
+      data: [
+        ...(isActual.value ? [] : orderedSeries.value.map((series) => series.algorithm)),
+        thresholdLegendItem
+      ],
+      selected: thresholdToggle.selected(),
+      itemWidth: 18,
+      itemHeight: 8,
+      itemGap: 14,
+      textStyle: { color: '#b0bec5', fontSize: 10 },
+      inactiveColor: '#546e7a',
+      // 最优项单独标记为 ★（最优），其余只显示短名，节省宽度
+      formatter: (name: string) => {
+        if (name === THRESHOLD_LEGEND) return THRESHOLD_LEGEND_TEXT;
+        if (name === bestAlgorithm.value) return `★ ${algorithmShort(name)}（最优）`;
+        return algorithmShort(name);
       },
+      // 图例悬浮：完整名称 + 版本；最优项加 ★
+      tooltip: {
+        show: true,
+        formatter: (params: { name?: string }) => {
+          const name = params?.name ?? '';
+          if (name === THRESHOLD_LEGEND) return thresholdLegendTooltip(store.warnMpa, store.dangerMpa);
+          const meta = seriesMeta.value[name];
+          const title = `${algorithmText(name)}${meta?.version ? ` ${meta.version}` : ''}`;
+          const badge = name === bestAlgorithm.value ? '<br>★ 最优' : '';
+          return `${title}${badge}`;
+        }
+      }
+    },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'line', lineStyle: { color: '#4fc3f7', type: 'dashed' } },
@@ -483,7 +449,7 @@ function renderLine() {
       axisLine: { show: true, lineStyle: { color: '#3a6ea5', width: 1 } },
       splitLine: { lineStyle: { color: '#1e3a5a', type: 'dashed' } }
     },
-    series: [...specs.map(toSeries), thresholdSeries()]
+    series: [...specs.map(toSeries), thresholdSeries(store.warnMpa, store.dangerMpa)]
   });
 }
 

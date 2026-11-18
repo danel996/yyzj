@@ -110,7 +110,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRouter } from 'vue-router';
 import * as api from '@/api';
 import type { FaceSummary, HealthStatus, Job, ProcessStatus, Settings } from '@/api/types';
-import { entryAllowed, summarizeFaces, type FaceNextAction } from '@/utils/faceState';
+import { entryAllowed, summarizeFaces, trainingActionLabel, type FaceNextAction } from '@/utils/faceState';
 import FaceCreateDialog from './FaceCreateDialog.vue';
 import EmptyGuide from './components/EmptyGuide.vue';
 import FaceAlgoDialog from './components/FaceAlgoDialog.vue';
@@ -187,8 +187,11 @@ const entryHint = computed(() => {
   if (faces.value.some((face) => !face.loaded || face.restart_required)) {
     return '请先重启 serve 加载工作面';
   }
-  if (faces.value.some((face) => face.training?.retryable)) {
-    return '训练未完成，请先在首页重新训练';
+  const retry = faces.value.find((face) => face.training?.retryable);
+  if (retry) {
+    return retry.training?.state === 'not_started'
+      ? '训练尚未开始，请在卡片上点击“开始训练”'
+      : `训练未完成，请在卡片上点击“${trainingActionLabel(retry.training?.state)}”`;
   }
   return '暂无已完成训练的工作面';
 });
@@ -372,7 +375,13 @@ function maybeNotifyTraining() {
   );
   if (!pending.length) return;
   retryNoticeShown.value = true;
-  ElMessage.warning(`有 ${pending.length} 个工作面训练未完成，请在卡片上点击“重新训练”`);
+  // 按状态给出卡片上实际的按钮名：刚导入历史是“开始训练”，失败/取消才是“重新训练”。
+  const labels = [...new Set(pending.map((face) => trainingActionLabel(face.training?.state)))];
+  const notStarted = pending.every((face) => face.training?.state === 'not_started');
+  const head = notStarted
+    ? `有 ${pending.length} 个工作面尚未开始训练`
+    : `有 ${pending.length} 个工作面训练未完成`;
+  ElMessage.warning(`${head}，请在卡片上点击${labels.map((label) => `“${label}”`).join('或')}`);
 }
 
 const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));

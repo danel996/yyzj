@@ -185,15 +185,8 @@ function diffText(value: number | null | undefined, noPrediction: boolean): stri
   return value === null || value === undefined ? '—' : `${value > 0 ? '+' : ''}${fmt(value, 1)} MPa`;
 }
 
-/** 表头角标（T9）：第 K 刀自己的编号状态 */
-const cutNumbering = computed<'confirmed' | 'inferred' | null>(() => {
-  if (store.liveReading?.numbering) return store.liveReading.numbering;
-  if (store.reading && store.reading.cut_no === cutNo.value) return store.reading.numbering ?? null;
-  return null;
-});
-
 const subText = computed(() => {
-  const head = outputPanelSub(cutNo.value, cutNumbering.value);
+  const head = outputPanelSub(cutNo.value);
   const versions = Object.entries(cutPredictions.value)
     .map(([name, entry]) => `${algorithmShort(name)} ${entry.model_version ?? '-'}`)
     .join(' · ');

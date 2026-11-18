@@ -75,10 +75,11 @@ def test_profile_rejects_bad_demo_settings(source):
 
 # ---------- 识别器撤销候选刀 ----------
 
-def _frame(values, t):
+def _frame(values, t, src=None):
+    """src：整帧统一的源时间（mock 写帧时的时间戳）；None 表示源时间未知，走两帧去抖。"""
     return pd.DataFrame([
         {"采集时间": t, "轮次": 1, "支架编号": i + 1, "左前立柱压力": v, "右前立柱压力": v,
-         "异常": "", "源时间": t}
+         "异常": "", "源时间": src}
         for i, v in enumerate(values)])
 
 
@@ -116,22 +117,21 @@ def test_mismatched_mock_cut_is_discarded_without_burning_a_cut_no(tmp_path):
     async def run(fn, *a, **kw):
         return fn(*a, **kw)
 
-    async def cycle(values, t, mock_cut):
+    async def cycle(values, t, mock_cut, src):
         return await _ingest_cycle(rt, cfg, run, svc, lambda *a, **kw: None,
-                                   frame=_frame(values, t), mock_cut=mock_cut)
+                                   frame=_frame(values, t, src), mock_cut=mock_cut)
 
     async def scenario():
-        await cycle([20.0, 21.0], "2026-01-01 00:00:00", 401)
-        assert await cycle([20.0, 21.0], "2026-01-01 00:00:05", 401) == 0
+        # mock 一次性写完的完整帧：当轮就判刀，核对不一致当轮撤销
+        assert await cycle([20.0, 21.0], "2026-01-01 00:00:00", 401, "2025-12-31 23:59:58") == 0
         assert rt.cuts == []
         assert "--start-cut 411" in rt.opc["demo"]["mismatch"]
         assert svc.numbering_snapshot()["next_cut_no"] == 411
         assert svc.st["events"] == []
         # 同一帧继续读到：不会再被当成新刀
-        assert await cycle([20.0, 21.0], "2026-01-01 00:00:10", 401) == 0
-        # mock 按正确刀号重启后恢复计刀，提示消失
-        await cycle([30.0, 31.0], "2026-01-01 00:00:15", 411)
-        assert await cycle([30.0, 31.0], "2026-01-01 00:00:20", 411) == 1
+        assert await cycle([20.0, 21.0], "2026-01-01 00:00:05", 401, "2025-12-31 23:59:58") == 0
+        # mock 按正确刀号重启后恢复计刀，提示消失；完整帧当轮计刀
+        assert await cycle([30.0, 31.0], "2026-01-01 00:00:15", 411, "2026-01-01 00:00:13") == 1
         assert [c["cut_no"] for c in rt.cuts] == [411]
         assert rt.opc["demo"]["mismatch"] is None
 
@@ -203,21 +203,56 @@ async def _run_reader(tmp_path):
             pass
 
 
-def test_resolve_face_reads_pace_and_next_cut_from_config(tmp_path):
-    from yyzj.ingest.mock_opcua import resolve_face
+def test_mock_has_no_config_db_dependency():
+    """mock 与系统始终独立：不再读配置库、不再按演示面启动。"""
+    from yyzj.ingest import mock_opcua
 
-    from yyzj.config import load_config
+    assert not hasattr(mock_opcua, "resolve_face")
+    with pytest.raises(SystemExit):
+        mock_opcua.main(["--face", "auto"])
+
+
+def test_mock_waits_then_starts_on_command_and_ignores_repeats(tmp_path):
+    asyncio.run(_run_wait_and_start(tmp_path))
+
+
+async def _run_wait_and_start(tmp_path):
+    from yyzj.ingest.mock_opcua import serve
+    from yyzj.ingest.opcua.client import OpcUaReader, send_demo_start
 
     port = _free_port()
-    _make(tmp_path, fid="demo", n=2, url=f"opc.tcp://127.0.0.1:{port}", demo_cut_seconds=30)
-    _, store = _make(tmp_path, fid="plain", n=2, url="opc.tcp://127.0.0.1:4999")
-    cfg = load_config(store=store, overrides={
-        "paths": {"workspaces_dir": str(tmp_path / "var" / "faces")}})
-    info = resolve_face(None, "auto", None, cfg=cfg)
-    assert info["face_id"] == "demo" and info["port"] == port
-    assert info["hold_seconds"] == 30 and info["refresh_seconds"] == 5
-    assert info["start_cut"] == 1
-    with pytest.raises(ValueError, match="不是演示面"):
-        resolve_face(None, "plain", None, cfg=cfg)
-    with pytest.raises(ValueError, match="端口"):
-        resolve_face(None, "auto", port + 1, cfg=cfg)
+    cfg, _ = _make(tmp_path, fid="w", n=2, url=f"opc.tcp://127.0.0.1:{port}", refresh_seconds=1)
+    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_w.xlsx")))
+    reader = OpcUaReader(cfg.source)
+    try:
+        await _wait_server(port)
+        reader.configure_demo(None, 0.0, demo_pace.cut_index_node_id(2))
+        await reader.connect()
+        # 等待状态：压力为无效读数 -1，刀号 0（读不到），状态 waiting
+        rows = await reader.read_rows()
+        assert reader.last_demo_state == "waiting"
+        assert reader.last_demo_cut_index is None
+        assert all(float(r["左前立柱压力"]) == -1 for r in rows if r["左前立柱压力"] is not None)
+        # 起始刀超出回放范围：保持等待并报 out_of_range
+        assert await send_demo_start(cfg.source, 99, 30) == "out_of_range"
+        # 合法指令：开始回放，从第 3 刀起
+        assert await send_demo_start(cfg.source, 3, 30) == "running"
+        await reader.read_rows()
+        assert reader.last_demo_cut_index == 3 and reader.last_demo_state == "running"
+        # 已在回放：再发指令一律忽略，不倒回
+        await send_demo_start(cfg.source, 1, 5)
+        await reader.read_rows()
+        assert reader.last_demo_cut_index == 3
+    finally:
+        await reader.close()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+def test_send_demo_start_reports_unreachable_mock(tmp_path):
+    from yyzj.ingest.opcua.client import send_demo_start
+
+    cfg, _ = _make(tmp_path, fid="u", n=2, url=f"opc.tcp://127.0.0.1:{_free_port()}")
+    cfg.source.timeout_seconds = 1
+    with pytest.raises(ConnectionError):
+        asyncio.run(send_demo_start(cfg.source, 1, 30))

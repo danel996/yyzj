@@ -17,7 +17,7 @@ import type {
   SurfaceData
 } from '@/api/types';
 import { RECONNECT_MAX_DELAY, RECONNECT_MIN_DELAY, wsUrl } from '@/config';
-import { SURFACE_WINDOW_CUTS, algorithmText } from '@/constants/screen';
+import { SURFACE_WINDOW_CUTS, algorithmText, sortAlgorithms } from '@/constants/screen';
 
 /** 服务端尚未推送设置时的兜底值（与系统默认配置一致，审核默认 hybrid） */
 const DEFAULT_SETTINGS: Settings = {
@@ -91,8 +91,8 @@ export const useScreenStore = defineStore('screen', () => {
   /** 服务端启用/可用的算法顺序（系统算法配置决定）；缺 algorithms 状态时回退设置里的勾选集 */
   const algorithmOptions = computed<string[]>(() => {
     const keys = Object.keys(algorithms.value || {});
-    if (keys.length) return keys;
-    return settings.value.algorithms ?? [];
+    if (keys.length) return sortAlgorithms(keys);
+    return sortAlgorithms(settings.value.algorithms ?? []);
   });
 
   /** 主算法（RF_LSTM）那一条：顶层 values / 输出面板统计都以它为准 */
@@ -118,7 +118,7 @@ export const useScreenStore = defineStore('screen', () => {
       return [{ algorithm: 'RF_LSTM', title: algorithmText('RF_LSTM'),
                 version: p.model_version ?? '-', values: p.values }];
     }
-    const ordered = selectedAlgorithms.value
+    const ordered = sortAlgorithms(selectedAlgorithms.value)
       .map((name) => all.find((s) => s.algorithm === name))
       .filter((s): s is AlgorithmSeries => Boolean(s));
     if (ordered.length) return ordered;
@@ -133,7 +133,7 @@ export const useScreenStore = defineStore('screen', () => {
     // 勾选集只能落在服务端启用的算法内（系统算法配置决定可选集合）
     const allowed = new Set(algorithmOptions.value);
     const picked = (next.algorithms ?? []).filter((name) => !allowed.size || allowed.has(name));
-    if (picked.length) selectedAlgorithms.value = [...picked];
+    if (picked.length) selectedAlgorithms.value = sortAlgorithms(picked);
     else if (allowed.size) selectedAlgorithms.value = [...allowed];
     else selectedAlgorithms.value = [];
   }
@@ -145,7 +145,7 @@ export const useScreenStore = defineStore('screen', () => {
       ? list
       : [selectedAlgorithms.value[0] ?? algorithmOptions.value[0] ?? 'RF_LSTM'];
     const picked = requested.filter((name) => !allowed.size || allowed.has(name));
-    const nextList = picked.length ? picked : [...allowed];
+    const nextList = sortAlgorithms(picked.length ? picked : [...allowed]);
     const prev = [...selectedAlgorithms.value];
     selectedAlgorithms.value = nextList;
     try {

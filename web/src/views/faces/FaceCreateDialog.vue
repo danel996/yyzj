@@ -16,18 +16,6 @@
       <el-form-item label="工作面名称">
         <el-input v-model="form.name" placeholder="例如 40180 工作面" />
       </el-form-item>
-      <el-form-item v-if="isDemo" label="演示出刀间隔 (秒)">
-        <el-input-number
-          v-model="form.demo_cut_seconds"
-          :min="DEMO_CUT_SECONDS_MIN"
-          :max="DEMO_CUT_SECONDS_MAX"
-          :step="5"
-        />
-        <div class="hint">
-          mock 每 {{ form.demo_cut_seconds }} 秒出一刀；采集周期自动取 {{ demoRefresh }} 秒。
-          业务时间按历史刀间隔推进，算法看到的刀间隔与真实工况一致。运行中不提供调速。
-        </div>
-      </el-form-item>
       <el-form-item label="支架数量" required>
         <el-input-number v-model="form.n_supports" :min="1" />
       </el-form-item>
@@ -92,11 +80,7 @@ import {
   DEFAULT_MAINTENANCE_END,
   DEFAULT_MAINTENANCE_START,
   DEFAULT_RECOGNIZER_ID,
-  DEMO_CUT_SECONDS_DEFAULT,
-  DEMO_CUT_SECONDS_MAX,
-  DEMO_CUT_SECONDS_MIN,
   blankFacePayload,
-  demoRefreshSeconds,
   facePreset,
   guessRecognizerId
 } from './faceDefaults';
@@ -107,7 +91,6 @@ const creating = ref(false);
 const errors = ref<string[]>([]);
 const form = reactive({
   source_kind: 'opcua' as 'opcua' | 'demo',
-  demo_cut_seconds: DEMO_CUT_SECONDS_DEFAULT,
   name: '',
   n_supports: 172,
   step_m: 0.865,
@@ -119,7 +102,6 @@ const form = reactive({
 });
 
 const isDemo = computed(() => form.source_kind === 'demo');
-const demoRefresh = computed(() => demoRefreshSeconds(Number(form.demo_cut_seconds) || DEMO_CUT_SECONDS_DEFAULT));
 
 /** 选“40109 演示”时套用演示预设的几何参数，并关闭检修窗口（mock 连续回放）。 */
 function onSourceKind() {
@@ -128,14 +110,12 @@ function onSourceKind() {
   form.n_supports = preset.n_supports;
   form.step_m = preset.step_m;
   form.support_spacing_m = preset.support_spacing_m;
-  form.demo_cut_seconds = preset.demo_cut_seconds;
   form.maintenance_enabled = false;
   if (!form.name.trim()) form.name = '40109 演示';
 }
 
 function reset() {
   form.source_kind = 'opcua';
-  form.demo_cut_seconds = DEMO_CUT_SECONDS_DEFAULT;
   form.name = '';
   form.n_supports = 172;
   form.step_m = 0.865;
@@ -180,7 +160,8 @@ function buildPayload(recognizerId: string): FacePayload {
       ? {
           tag: demo.tag,
           url: demo.url,
-          demo_cut_seconds: Number(form.demo_cut_seconds)
+          // 演示出刀间隔取预设默认值，之后在“配置 OPC”里改
+          demo_cut_seconds: demo.demo_cut_seconds
         }
       : {}),
     name: form.name.trim(),
@@ -262,12 +243,5 @@ defineExpose({ open });
 .maint-off {
   color: var(--screen-dim);
   font-size: 12px;
-}
-
-.hint {
-  margin-top: 4px;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--screen-dim);
 }
 </style>

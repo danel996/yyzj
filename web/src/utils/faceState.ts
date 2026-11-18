@@ -68,6 +68,16 @@ export function resolveFaceState(face: FaceSummary): FaceState {
   return { key: 'idle', label: '未运行', tone: 'idle' };
 }
 
+/**
+ * 训练动作按钮文案的唯一口径：从未提交 → 开始训练；失败/取消 → 重新训练；部分就绪 → 重试未就绪算法。
+ * 提示语里引用按钮名时也用它，避免“刚导入历史就提示重新训练”。
+ */
+export function trainingActionLabel(state?: string | null): string {
+  if (state === 'partial') return '重试未就绪算法';
+  if (state === 'failed' || state === 'cancelled') return '重新训练';
+  return '开始训练';
+}
+
 /** 进入大屏的前置条件；返回空字符串表示可进入。 */
 export function enterBlockReason(face: FaceSummary): string {
   if (!face.loaded) return '该工作面尚未加载到当前 serve，请先重启 serve';
@@ -83,7 +93,7 @@ export function enterBlockReason(face: FaceSummary): string {
     }
     if (training.total === 0) return '该工作面没有启用算法，请重建工作面';
     if (training.ready < training.total) {
-      if (training.state === 'not_started') return '训练尚未提交，请先在首页点击重新训练';
+      if (training.state === 'not_started') return '训练尚未开始，请先在首页点击“开始训练”';
       if (training.state === 'failed' || training.state === 'cancelled') {
         return '训练未完成，请先在首页重新训练';
       }

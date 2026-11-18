@@ -1,45 +1,76 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import type { CutAnchorInfo, OpcHeatmap } from '@/api/types';
 
-/** 刀号标定对话框的 GET /faces/{id}/anchor 固定返回 */
-const anchorInfo = vi.hoisted(() => ({
-  face: '40109',
-  last_cut: { cut_no: 5, distance_m: 4.325, cut_time: '2026-11-18 10:05:00',
-              source: 'real', status: 'approved' },
-  numbering: { confirmed_until_cut: 0, numbering_confirmed: 0, next_cut_no: 6,
-               next_distance_m: 5.19, max_cut: 5, numbering: 'inferred' },
-  recognizer: null,
-  next_cut_no: 6,
-  estimate: { hours: 4, production_hours: 2, nominal_minutes: 90, missed: 2,
-              missed_min: 1, missed_max: 4, maintenance_now: false },
-  suggested_cut: 7,
-  anchors: [{ id: 1, anchor_cut: 4, anchor_distance_m: 3.46, mode: 'forward',
-              operator: '张三', note: '班报核对', created_at: '2026-11-17 08:00:00' }],
-  applied_live: false
+/** GET /faces/{id}/anchor 的返回：库内末刀 5，未标定（当前刀 = 末刀） */
+const state = vi.hoisted(() => ({
+  info: null as unknown as CutAnchorInfo,
+  heatmap: null as unknown as OpcHeatmap,
+  heatmapError: ''
 }));
 
-vi.mock('@/api', () => ({
-  fetchCutAnchor: vi.fn(async () => anchorInfo),
+const api = vi.hoisted(() => ({
+  fetchCutAnchor: vi.fn(async () => state.info),
+  fetchOpcHeatmap: vi.fn(async () => {
+    if (state.heatmapError) throw new Error(state.heatmapError);
+    return state.heatmap;
+  }),
   setCutAnchor: vi.fn(async (faceId: string, body: { anchor_cut: number }) => ({
-    face: faceId, mode: 'forward', anchor_cut: body.anchor_cut,
-    next_cut_no: body.anchor_cut + 1, next_distance_m: 6.055,
-    changed: {}, numbering: anchorInfo.numbering, applied_live: true
-  })),
-  confirmNumbering: vi.fn(async (faceId: string) => ({
-    face: faceId, confirmed_until_cut: 5, numbering: anchorInfo.numbering
-  })),
-  fetchOpcDecisions: vi.fn(async () => ({ items: [] })),
-  fetchOpcMinutes: vi.fn(async () => ({ items: [] }))
+    face: faceId, anchor_cut: body.anchor_cut,
+    next_cut_no: body.anchor_cut + 1, next_distance_m: 6.055, applied_live: true
+  }))
 }));
+
+vi.mock('@/api', () => api);
+
+/** jsdom 没有 canvas：只记录交给 ECharts 的配置 */
+const chart = vi.hoisted(() => ({ setOption: vi.fn(), clear: vi.fn(), resize: vi.fn() }));
+vi.mock('@/composables/useECharts', () => ({ useECharts: () => chart }));
 
 import CutAnchorDialog from './CutAnchorDialog.vue';
 
-/** 刀号标定对话框文案（T6）：标题、输入“当前刀号”、保存提示、按钮。 */
-describe('CutAnchorDialog 文案', () => {
+function heatmap(overrides: Partial<OpcHeatmap> = {}): OpcHeatmap {
+  return {
+    face: '40109',
+    side: 'left',
+    bin_minutes: 5,
+    start: '2026-11-16 10:05:00',
+    end: '2026-11-18 10:05:00',
+    n_supports: 3,
+    times: ['2026-11-18 10:00:00', '2026-11-18 10:05:00'],
+    values: [[3, 30, null], [45, 40, 38]],
+    minute_count: 2880,
+    coverage: 1,
+    cuts: [{ cut_no: 5, cut_time: '2026-11-18 10:05:00', distance_m: 4.3, bin: 1 }],
+    anchors: [],
+    ...overrides
+  };
+}
+
+function info(overrides: Partial<CutAnchorInfo> = {}): CutAnchorInfo {
+  return {
+    face: '40109',
+    last_cut: { cut_no: 5, cut_time: '2026-11-18 10:05:00' },
+    max_cut: 5,
+    current_cut: 5,
+    next_cut_no: 6,
+    min_anchor_cut: 6,
+    applied_live: false,
+    ...overrides
+  };
+}
+
+/** 刀号标定对话框：只输入“当前刀号”，必须大于库内末刀。 */
+describe('CutAnchorDialog', () => {
   beforeEach(() => {
-    localStorage.clear();
     document.body.innerHTML = '';
+    state.info = info();
+    state.heatmap = heatmap();
+    state.heatmapError = '';
+    api.setCutAnchor.mockClear();
+    api.fetchOpcHeatmap.mockClear();
+    chart.setOption.mockClear();
   });
 
   function mountDialog() {
@@ -54,35 +85,97 @@ describe('CutAnchorDialog 文案', () => {
     await flushPromises();
   }
 
-  it('标题为「刀号标定」，输入项叫「当前刀号」，按钮为「保存标定」', async () => {
+  function input(): HTMLInputElement {
+    return document.body.querySelector('.el-input-number input') as HTMLInputElement;
+  }
+
+  function button(label: string): HTMLButtonElement {
+    return [...document.body.querySelectorAll('button')]
+      .find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+  }
+
+  it('只有现状、当前刀号和保存效果，按钮只有取消 / 保存', async () => {
     const wrapper = mountDialog();
     await open(wrapper);
     const text = document.body.textContent ?? '';
-    expect(text).toContain('刀号标定');            // 标题（不再叫“刀号锚点”）
-    expect(text).not.toContain('刀号锚点');
-    expect(text).toContain('当前刀号');             // 输入框标签（不再叫“已完成到第”）
-    expect(text).not.toContain('已完成到第');
-    expect(text).toContain('保存标定');             // 按钮（不再叫“保存锚点”）
-    expect(text).not.toContain('保存锚点');
+    expect(text).toContain('刀号标定');
+    expect(text).toContain('当前第 5 刀，预测第 6 刀');
+    expect(text).toContain('当前刀号');
+    expect(text).toContain('须大于库内末刀第 5 刀');
+    for (const gone of ['操作人', '备注', '生效方式', '回溯', '建议值', '最近标定', '确认编号', '推断']) {
+      expect(text).not.toContain(gone);
+    }
+    expect(button('取消')).toBeTruthy();
+    expect(button('保存')).toBeTruthy();
     wrapper.unmount();
   });
 
-  it('输入提示按新口径：保存后实测第 N 刀、预测第 N+1 刀', async () => {
+  it('未标定时默认填末刀 + 1，预览实测 / 预测刀号', async () => {
     const wrapper = mountDialog();
     await open(wrapper);
-    const text = document.body.textContent ?? '';
-    expect(text).toContain('保存后：实测第 7 刀，预测第 8 刀');   // 建议值 7 的预览
-    expect(text).toContain('最近标定');                // 列表标题（不再叫“最近锚点”）
+    expect(input().value).toBe('6');
+    expect(document.body.textContent).toContain('保存后：实测第 6 刀，预测第 7 刀');
     wrapper.unmount();
   });
 
-  it('forward 预览用“当前刀 / 预测刀”的说法，不再出现“下一刀从第 N 刀继续”', async () => {
+  it('标定过（当前刀领先末刀）时默认填当前刀', async () => {
+    state.info = info({ current_cut: 420, next_cut_no: 421 });
+    const wrapper = mountDialog();
+    await open(wrapper);
+    expect(input().value).toBe('420');
+    wrapper.unmount();
+  });
+
+  it('保存只提交 anchor_cut', async () => {
+    const wrapper = mountDialog();
+    await open(wrapper);
+    button('保存').click();
+    await flushPromises();
+    expect(api.setCutAnchor).toHaveBeenCalledWith('40109', { anchor_cut: 6 });
+    expect(wrapper.emitted('saved')).toBeTruthy();
+    wrapper.unmount();
+  });
+
+  it('打开时按当前面取最近 48 小时左前立柱热力图并画出来', async () => {
+    const wrapper = mountDialog();
+    await open(wrapper);
+    expect(api.fetchOpcHeatmap).toHaveBeenCalledWith('40109', { side: 'left', hours: 48 });
+    expect(chart.setOption).toHaveBeenCalled();
+    const option = chart.setOption.mock.calls.at(-1)![0];
+    expect(option.series[0].type).toBe('heatmap');
+    // null 格不画
+    expect(option.series[0].data).toHaveLength(5);
+    expect(document.body.textContent).toContain('每格 5 分钟');
+    wrapper.unmount();
+  });
+
+  it('没有分钟数据时提示，标定表单照常可用', async () => {
+    state.heatmap = heatmap({ minute_count: 0, coverage: 0, values: [[null, null, null]] });
     const wrapper = mountDialog();
     await open(wrapper);
     const text = document.body.textContent ?? '';
-    expect(text).toContain('当前刀第 7 刀');
-    expect(text).toContain('预测第 8 刀');
-    expect(text).not.toContain('下一刀从第');
+    expect(text).toContain('该时段无 OPC 分钟数据');
+    expect(input().value).toBe('6');
+    button('保存').click();
+    await flushPromises();
+    expect(api.setCutAnchor).toHaveBeenCalledWith('40109', { anchor_cut: 6 });
+    wrapper.unmount();
+  });
+
+  it('分钟数据稀疏时提示“仅供参考”', async () => {
+    state.heatmap = heatmap({ coverage: 0.05 });
+    const wrapper = mountDialog();
+    await open(wrapper);
+    expect(document.body.textContent).toContain('分钟数据不足，轨迹仅供参考');
+    wrapper.unmount();
+  });
+
+  it('热力图读取失败只影响图，表单仍可用', async () => {
+    state.heatmapError = '服务端错误';
+    const wrapper = mountDialog();
+    await open(wrapper);
+    expect(document.body.textContent).toContain('服务端错误');
+    expect(button('保存').disabled).toBe(false);
     wrapper.unmount();
   });
 });

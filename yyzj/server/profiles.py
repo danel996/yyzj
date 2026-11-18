@@ -111,7 +111,9 @@ def _template_fields(template: str) -> set[str]:
         return set()
 
 
-def _state_errors(cfg: Config, profile: FaceProfile) -> list[dict]:
+def _state_errors(cfg: Config, profile: FaceProfile, *, has_cuts: bool = True) -> list[dict]:
+    """has_cuts=False（库里还没有刀，即历史未导入）时不拦起始刀号/距离：
+    保存时 state 会按新起点重排（见 app.update_face），导入前的候选刀从未入库。"""
     errors: list[dict] = []
     r = profile.recognizer
     if r is None:
@@ -137,7 +139,7 @@ def _state_errors(cfg: Config, profile: FaceProfile) -> list[dict]:
         if key in st and st[key] != expected:
             _add(errors, "recognizer.state",
                  f"识别 state 的{label}（{st[key]}）与配置（{expected}）不一致；请重置 state 或新建工作面")
-    if st.get("events"):
+    if st.get("events") and has_cuts:
         if "start_cut" in st and int(st["start_cut"]) != int(r.start_cut):
             _add(errors, "recognizer.start_cut", "已有候选刀，起始刀号不能修改；请重置 state")
         if "base_distance_m" in st and float(st["base_distance_m"]) != float(r.base_distance_m):
@@ -330,7 +332,13 @@ def validate_payload(cfg: Config, payload: dict, face_id: str | None = None,
             if rec.get("state") and cfg.path(rec["state"]).resolve() == state_path.resolve():
                 _add(errors, "recognizer.state", f"state 与 {other['id']} 共用；每个工作面必须独立")
                 break
-    errors.extend(_state_errors(cfg, profile))
+    has_cuts = True
+    if registry is not None and face_id in registry.face_ids:
+        try:
+            has_cuts = int(registry.get(face_id).db.max_cut(face_id)) > 0
+        except Exception:
+            has_cuts = True
+    errors.extend(_state_errors(cfg, profile, has_cuts=has_cuts))
 
     # 历史数据以本地库为真相源：只用导入时记下的体检元数据校验支架数，
     # 不再回读 xlsx（上传后也不保留运行副本）。

@@ -1,6 +1,6 @@
 """工作面 CRUD、任务、重置、系统配置。"""
 import pathlib
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
 
@@ -99,21 +99,68 @@ def test_system_config_update_requires_restart(tmp_path):
         assert client.get("/api/v1/healthz").json()["restart_required"] is True
 
 
-def test_opc_trend_aggregates_minutes_and_cuts(tmp_path):
-    """/opc/trend 在服务端聚合成均值/峰值：分钟证据与最近几刀都不回传 172 路原始数组。"""
+def test_opc_heatmap_takes_min_per_bin_and_marks_cuts(tmp_path):
+    """/opc/heatmap：5 分钟一片、每架取最小值（保留移架压降），无效值跳过；
+    默认窗口以最近一条分钟证据为终点；叠加时间窗内的每刀与标定跳号。"""
     client, cfg = _client(tmp_path)
     with client:
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         db = Db(cfg.db_path)
-        # 0/200 视为无效；None 跳过。有效值 10/20 → 均值 15、峰值 20。
-        db.upsert_minute("40109", stamp, [10, 20, None, 200], [1, 2, 3, 4])
-        db.insert_cut("40109", 1, 0.0, stamp, [10, 20, None, 200],
+        n = 172
+        base = datetime(2026, 11, 10, 8, 0, 0)
+
+        def row(values):
+            return values + [30.0] * (n - len(values))
+
+        # 08:00–08:04 同一片：第 1 架 40→3（移架压降），第 2 架有 -1/200 无效值
+        for k, (a, b) in enumerate([(40, 35), (3, -1), (38, 200), (41, 36), (42, 37)]):
+            stamp = (base + timedelta(minutes=k)).strftime("%Y-%m-%d %H:%M:%S")
+            db.upsert_minute("40109", stamp, row([a, b]), row([50, 50]))
+        # 08:05 下一片
+        db.upsert_minute("40109", "2026-11-10 08:05:00", row([45, 44]), row([10, 10]))
+        db.insert_cut("40109", 7, 6.0, "2026-11-10 08:03:00", [30.0] * n,
                       "mock", "auto_approved", {})
-        data = client.get("/api/v1/opc/trend?minutes=60&cuts=5").json()
-        assert data["minutes"][-1] == {"minute": stamp, "avg": 15.0, "max": 20.0}
-        assert data["cuts"][-1]["cut_no"] == 1
-        assert data["cuts"][-1]["avg"] == 15.0
-        assert data["cuts"][-1]["max"] == 20.0
+        db.insert_cut("40109", 6, 5.0, "2026-11-01 08:00:00", [30.0] * n,
+                      "mock", "auto_approved", {})
+        db.add_anchor_gap("40109", "2026-11-10 08:03:00", 7, 20, 13)
+
+        res = client.get("/api/v1/opc/heatmap?face=40109")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["bin_minutes"] == 5
+        assert data["end"] == "2026-11-10 08:05:00"
+        assert data["n_supports"] == n
+        i0 = data["times"].index("2026-11-10 08:00:00")
+        assert data["values"][i0][0] == 3.0
+        assert data["values"][i0][1] == 35.0
+        assert data["values"][i0 + 1][:2] == [45.0, 44.0]
+        # 窗口外的第 6 刀不画
+        assert [c["cut_no"] for c in data["cuts"]] == [7]
+        assert data["cuts"][0]["bin"] == i0
+        assert data["anchors"] == [{"at": "2026-11-10 08:03:00", "from_cut": 7,
+                                    "to_cut": 20, "bin": i0}]
+
+        right = client.get("/api/v1/opc/heatmap?face=40109&side=right").json()
+        assert right["values"][i0 + 1][:2] == [10.0, 10.0]
+
+
+def test_opc_heatmap_bin_grows_with_window_and_caps_at_7_days(tmp_path):
+    client, _ = _client(tmp_path)
+    with client:
+        def get(qs):
+            return client.get(f"/api/v1/opc/heatmap?face=40109&{qs}")
+
+        end = "2026-11-10 00:00:00"
+        assert get(f"hours=24&end={end}").json()["bin_minutes"] == 5
+        assert get(f"hours=72&end={end}").json()["bin_minutes"] == 10
+        week = get(f"hours=168&end={end}").json()
+        assert week["bin_minutes"] == 20
+        assert len(week["times"]) <= 600
+        assert get("hours=169").status_code == 422
+        assert get("start=2026-11-01 00:00:00&end=2026-11-09 00:00:01").status_code == 422
+        assert get("start=2026-11-09 00:00:00&end=2026-11-08 00:00:00").status_code == 422
+        empty = get(f"hours=24&end={end}").json()
+        assert empty["minute_count"] == 0 and empty["coverage"] == 0
+        assert client.get("/api/v1/opc/trend?face=40109").status_code == 404
 
 
 def test_opc_test_reports_bad_source_without_saving(tmp_path):

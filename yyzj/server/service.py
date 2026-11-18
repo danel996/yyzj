@@ -343,9 +343,6 @@ class Service:
             })
         # 顶层只认主算法：主算法没产出时留空，绝不拿 series[0] 顶替
         primary = next((s for s in series if s["algorithm"] == self.primary_alg()), None)
-        confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
-        inferred = (not bool(numbering.get("numbering_confirmed"))
-                    and int(target) > confirmed_until)
         # 目标刀距离：编号状态与目标一致时用标定算好的下一刀距离（跨缺口）；
         # 否则按“库内末刀 + 一步推进”。
         if (db_next is not None and int(db_next) == int(target)
@@ -357,7 +354,6 @@ class Service:
             "model_version": primary["version"] if primary else None,
             "base_cut": base_cut, "target_cut": int(target),
             "gap_cuts": gap_cuts,
-            "numbering": "inferred" if inferred else "confirmed",
             "target_distance_m": target_distance,
             "values": primary["values"] if primary else [],
             "series": series, "missing": missing,
@@ -422,12 +418,6 @@ class Service:
         """处理新到的一刀，返回推送消息。重复刀号忽略。"""
         t_all = time.perf_counter()
         cut_no = cut["cut_no"]
-        numbering = self.db.get_numbering(self.face)
-        confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
-        # burn-in（尚未“确认编号无误”）期间，水位之后的新刀不参与评分/训练；
-        # 确认后 numbering_confirmed=1，新刀按正常流程参与评分与训练。
-        inferred = (not bool(numbering.get("numbering_confirmed"))
-                    and int(cut_no) > confirmed_until)
         t0 = time.perf_counter()
         s = self.settings()
         prev = self.db.prev_cuts(self.face, cut_no, 5)
@@ -448,18 +438,24 @@ class Service:
                                       time_source=cut.get("time_source"))
         insert_ms = _elapsed_ms(t0)
         if not inserted:
-            log.info("第 %s 刀已存在，忽略重复接入（来源 %s，判定 %.0f ms）", cut_no, source_tag, qc_ms)
-            return []
+            existing = self.db.get_cut(self.face, cut_no)
+            if existing is None or str(existing.get("cut_time") or "") == str(cut.get("cut_time") or ""):
+                log.info("第 %s 刀已存在，忽略重复接入（来源 %s，判定 %.0f ms）", cut_no, source_tag, qc_ms)
+                return []
+            # 同号不同刀：识别器刀号落后于库内（state 重置/丢失等），新实测会被丢掉，必须让现场看到
+            msg = (f"【刀号冲突】第 {cut_no} 刀与库内已有刀同号（库内 {existing.get('cut_time')}，"
+                   f"新到 {cut.get('cut_time')}），新数据未入库，请在刀号标定中检查编号")
+            log.warning("face=%s %s（来源 %s）", self.face, msg, source_tag)
+            return self._alert(2, "ingest", msg)
         msgs = [("reading", {**cut, "status": status, "source": source_tag, "qc": qc,
-                             "excluded": excluded,
-                             "numbering": "inferred" if inferred else "confirmed"})]
+                             "excluded": excluded})]
 
         # 评分：本刀实测 vs 之前对本刀的各算法预测，以及沿用上一刀基线
         t0 = time.perf_counter()
         preds = self.db.get_predictions(self.face, cut_no)
         escalate_reason = None
         dev_hit = 0
-        if preds and prev and not inferred:
+        if preds and prev:
             real = data.clean(np.array([np.nan if v is None else v for v in cut["values"]]), self.cfg)
             last_row, _, _ = data.matrix_from_cuts(prev[-1:], self.cfg, training=False)
             base = metrics(real, last_row[0])
@@ -769,16 +765,14 @@ class Service:
             return self._forecast_locks.setdefault(algorithm, threading.Lock())
 
     def numbering_info(self) -> dict:
-        """当前编号/门禁概况；大屏和接口共用。"""
+        """当前编号概况（下一刀编号/距离、库内末刀）；大屏和接口共用。"""
         state = self.db.get_numbering(self.face)
         latest = self.db.recent_cuts(self.face, 1)
         max_cut = int(latest[0]["cut_no"]) if latest else 0
-        until = int(state.get("confirmed_until_cut") or 0)
-        inferred = (not bool(state.get("numbering_confirmed")) and max_cut > until)
         return {
-            **state,
+            "next_cut_no": state.get("next_cut_no"),
+            "next_distance_m": state.get("next_distance_m"),
             "max_cut": max_cut,
-            "numbering": "inferred" if inferred else "confirmed",
         }
 
     def status(self) -> dict:

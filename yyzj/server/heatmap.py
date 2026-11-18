@@ -1,0 +1,124 @@
+"""刀号标定辅助热力图：把原始分钟证据（opc_minutes）聚合成“时间 × 支架号”的压力矩阵。
+
+横轴是时间片，纵轴是支架号，格子取该时间片内的**最小值**：降柱移架时压力瞬间掉下去，
+取平均会把这一下抹平，取最小值才能让移架轨迹（蓝/白色）在图上连成往返线。
+窗口越长时间片越粗，保证列数不超过 MAX_COLUMNS，避免一次回传几十万个数。
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta
+
+# 时间片候选（分钟）；默认 5 分钟，与识别器判断周期一致
+BIN_CHOICES = (5, 10, 15, 20, 30, 60)
+MAX_COLUMNS = 600
+MAX_HOURS = 7 * 24
+DEFAULT_HOURS = 48
+# 有效压力范围（MPa）：-1、空值、超量程都不参与取最小值
+VALID_MIN, VALID_MAX = 0.0, 100.0
+
+FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def parse_time(text) -> datetime | None:
+    s = str(text or "").strip().replace("T", " ")
+    if not s:
+        return None
+    for fmt in (FMT, "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s[:19] if fmt == FMT else s, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def pick_bin_minutes(span_minutes: float) -> int:
+    """最小的候选时间片，使列数不超过 MAX_COLUMNS。"""
+    for step in BIN_CHOICES:
+        if span_minutes / step <= MAX_COLUMNS:
+            return step
+    return BIN_CHOICES[-1]
+
+
+def _floor(t: datetime, step: int) -> datetime:
+    """按当天零点对齐到时间片起点。"""
+    minutes = t.hour * 60 + t.minute
+    base = t.replace(hour=0, minute=0, second=0, microsecond=0)
+    return base + timedelta(minutes=minutes - minutes % step)
+
+
+def _valid(raw) -> float | None:
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v < VALID_MIN or v > VALID_MAX:
+        return None
+    return v
+
+
+def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_supports: int,
+                  side: str = "left", cuts: list[dict] | None = None,
+                  anchors: list[dict] | None = None) -> dict:
+    """rows 为 list_minutes 的结果（minute/left/right）；cuts 含 cut_no/cut_time/distance_m；
+    anchors 是标定跳号记录（at/from_cut/to_cut）。返回可直接给前端画图的结构。"""
+    span = max(1.0, (end - start).total_seconds() / 60.0)
+    step = pick_bin_minutes(span)
+    first = _floor(start, step)
+    n_bins = max(1, int(math.floor((end - first).total_seconds() / 60.0 / step)) + 1)
+    times = [(first + timedelta(minutes=i * step)).strftime(FMT) for i in range(n_bins)]
+    n = int(n_supports)
+    values: list[list[float | None]] = [[None] * n for _ in range(n_bins)]
+    minute_count = 0
+
+    def bin_index(t: datetime | None) -> int | None:
+        if t is None or t < first:
+            return None
+        i = int((t - first).total_seconds() // 60 // step)
+        return i if 0 <= i < n_bins else None
+
+    for row in rows:
+        i = bin_index(parse_time(row.get("minute")))
+        if i is None:
+            continue
+        minute_count += 1
+        arr = row.get(side) or []
+        col = values[i]
+        for j in range(min(n, len(arr))):
+            v = _valid(arr[j])
+            if v is not None and (col[j] is None or v < col[j]):
+                col[j] = v
+    for col in values:
+        for j, v in enumerate(col):
+            if v is not None:
+                col[j] = round(v, 1)
+
+    cut_marks = []
+    for cut in cuts or []:
+        i = bin_index(parse_time(cut.get("cut_time")))
+        if i is None:
+            continue
+        cut_marks.append({"cut_no": int(cut["cut_no"]), "cut_time": cut.get("cut_time"),
+                          "distance_m": cut.get("distance_m"), "bin": i})
+    anchor_marks = []
+    for item in anchors or []:
+        i = bin_index(parse_time(item.get("at")))
+        if i is None:
+            continue
+        anchor_marks.append({"at": item.get("at"), "from_cut": item.get("from_cut"),
+                             "to_cut": item.get("to_cut"), "bin": i})
+
+    return {
+        "side": side,
+        "bin_minutes": step,
+        "start": start.strftime(FMT),
+        "end": end.strftime(FMT),
+        "n_supports": n,
+        "times": times,
+        "values": values,
+        "minute_count": minute_count,
+        # 有数据的分钟占窗口分钟数的比例；前端低于阈值时提示“分钟数据不足”
+        "coverage": round(min(1.0, minute_count / span), 4),
+        "cuts": cut_marks,
+        "anchors": anchor_marks,
+    }

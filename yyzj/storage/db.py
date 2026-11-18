@@ -50,14 +50,15 @@ CREATE TABLE IF NOT EXISTS counters (
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, type TEXT, data TEXT
 );
--- 操作员刀号锚点：只追加，不覆盖；forward=只影响下一刀，retro=burn-in 内回溯重编号
+-- 操作员刀号标定：只追加，不覆盖；只影响下一刀（mode 列保留给老记录：retro/confirm）
 CREATE TABLE IF NOT EXISTS cut_anchors (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     face_id TEXT NOT NULL, anchor_cut INTEGER NOT NULL, anchor_distance_m REAL,
     mode TEXT NOT NULL DEFAULT 'forward', operator TEXT, note TEXT, created_at TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_anchors_face ON cut_anchors(face_id, id DESC);
--- 编号状态：confirmed_until_cut 是训练门禁（<= 它才进训练），next_* 是下一刀编号/距离
+-- 编号状态：next_* 是下一刀编号/距离；confirmed_until_cut/numbering_confirmed 是已废弃的
+-- burn-in 门禁列，保留不删、代码不再读
 CREATE TABLE IF NOT EXISTS numbering_state (
     face_id TEXT PRIMARY KEY, confirmed_until_cut INTEGER NOT NULL DEFAULT 0,
     numbering_confirmed INTEGER NOT NULL DEFAULT 0,
@@ -72,7 +73,7 @@ CREATE INDEX IF NOT EXISTS ix_opc_minutes_face ON opc_minutes(face_id, minute DE
 """
 
 # 老库升级：已有刀的面默认全部视为“已确认”，避免新增门禁把历史数据挡在训练之外。
-# numbering_confirmed=1 表示编号已冻结（正式期不再回溯重编号）。
+# （门禁已取消，这两列只为兼容老库保留。）
 SEED_NUMBERING = """
 INSERT OR IGNORE INTO numbering_state(face_id, confirmed_until_cut, numbering_confirmed, updated_at)
 SELECT face_id, COALESCE(MAX(cut_no), 0), 1, datetime('now', 'localtime')
@@ -355,14 +356,21 @@ class Db:
 
     def add_anchor_gap(self, face_id, started_at, cuts_before, cuts_after,
                        confirmed_missing, note=None) -> int:
-        """锚点跳号：记录为一条已闭合缺口，confirmed_missing 是操作员确认漏掉的刀数。"""
+        """标定跳号：记录为一条已闭合缺口，confirmed_missing 是操作员确认漏掉的刀数。
+
+        新刀到来前重新标定（纠正手误）时，同一 cuts_before 的旧标定缺口作废，
+        换成本次的，保证缺口记录只反映最后一次标定。
+        """
         with self.conn() as c:
+            c.execute("DELETE FROM opc_gaps WHERE face_id=? AND cuts_before=?"
+                      " AND note LIKE 'operator anchor%'", (face_id, int(cuts_before)))
             return int(c.execute(
                 "INSERT INTO opc_gaps (face_id, started_at, ended_at, seconds, in_maintenance,"
                 " cuts_before, cuts_after, confirmed_missing, note, created_at)"
                 " VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (face_id, str(started_at), now(), None, 0, int(cuts_before), int(cuts_after),
-                 int(confirmed_missing), note or "operator anchor", now())).lastrowid)
+                 int(confirmed_missing),
+                 "operator anchor" + (f"：{note}" if note else ""), now())).lastrowid)
 
     def close_gap(self, gap_id, ended_at, *, seconds=None, cuts_after=None) -> bool:
         with self.conn() as c:
@@ -430,11 +438,6 @@ class Db:
                  cur["next_cut_no"], cur["next_distance_m"], now()))
         return self.get_numbering(face_id)
 
-    def confirm_numbering(self, face_id, until_cut) -> dict:
-        cur = self.get_numbering(face_id)
-        until = max(int(cur.get("confirmed_until_cut") or 0), int(until_cut))
-        return self.set_numbering(face_id, confirmed_until_cut=until, numbering_confirmed=1)
-
     def upsert_minute(self, face_id, minute, left, right) -> None:
         with self.conn() as c:
             c.execute(
@@ -465,6 +468,31 @@ class Db:
                         "right": _loads(r["right"]) or []})
         return out
 
+    def latest_minute(self, face_id) -> str | None:
+        """最近一条分钟证据的时间；热力图默认窗口以它为终点（演示面业务时间不等于墙钟）。"""
+        with self.conn() as c:
+            r = c.execute("SELECT MAX(minute) FROM opc_minutes WHERE face_id=?", (face_id,)).fetchone()
+        return str(r[0]) if r and r[0] else None
+
+    def cuts_between(self, face_id, start, end) -> list[dict]:
+        """时间窗内的刀（只取刀号、时间、距离，不带 172 路读数），按时间升序。"""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT cut_no, cut_time, distance_m FROM cuts WHERE face_id=?"
+                " AND cut_time>=? AND cut_time<=? ORDER BY cut_time, cut_no",
+                (face_id, str(start), str(end))).fetchall()
+        return [dict(r) for r in rows]
+
+    def anchor_jumps_between(self, face_id, start, end) -> list[dict]:
+        """时间窗内的标定跳号：at 是跳号前最后一刀的时间，from_cut→to_cut 是标定前后的刀号。"""
+        with self.conn() as c:
+            rows = c.execute(
+                "SELECT started_at, cuts_before, cuts_after FROM opc_gaps WHERE face_id=?"
+                " AND note LIKE 'operator anchor%' AND started_at>=? AND started_at<=?"
+                " ORDER BY started_at, id", (face_id, str(start), str(end))).fetchall()
+        return [{"at": r["started_at"], "from_cut": r["cuts_before"], "to_cut": r["cuts_after"]}
+                for r in rows]
+
     def minute_day_count(self, face_id, start=None) -> int:
         """有效分钟数据覆盖的天数；识别模型训练门槛使用。"""
         q = "SELECT COUNT(DISTINCT substr(minute, 1, 10)) FROM opc_minutes WHERE face_id=?"
@@ -475,58 +503,10 @@ class Db:
             return int(c.execute(q, args).fetchone()[0])
 
     def count_confirmed_cuts(self, face_id) -> int:
-        """已确认编号范围内的刀数：编号冻结后全部计入，否则只到 confirmed_until_cut。"""
-        state = self.get_numbering(face_id)
-        until = None if state.get("numbering_confirmed") else int(state.get("confirmed_until_cut") or 0)
+        """识别模型训练可用的刀数（编号门禁已取消，= 库内全部刀数）。"""
         with self.conn() as c:
-            if until is None:
-                return int(c.execute("SELECT COUNT(*) FROM cuts WHERE face_id=?",
-                                     (face_id,)).fetchone()[0])
-            return int(c.execute("SELECT COUNT(*) FROM cuts WHERE face_id=? AND cut_no<=?",
-                                 (face_id, int(until))).fetchone()[0])
-
-    def renumber_apply(self, face_id, from_cut, delta, step) -> dict:
-        """burn-in 回溯重编号：cuts/predictions/model_versions/opc_gaps 一次性平移。
-
-        调用方负责暂停采集/预测并在事务外重写 state.json；这里只保证库内一致。
-        旧号按降序改写，避免 delta>0 时主键撞车。
-        """
-        from_cut, delta, step = int(from_cut), int(delta), float(step)
-        if delta == 0:
-            return {"cuts": 0, "predictions": 0, "versions": 0, "gaps": 0}
-        with self.conn() as c:
-            rows = c.execute(
-                "SELECT cut_no, distance_m FROM cuts WHERE face_id=? AND cut_no>=?"
-                " ORDER BY cut_no DESC", (face_id, from_cut)).fetchall()
-            for r in rows:
-                new_no = int(r["cut_no"]) + delta
-                new_dist = None if r["distance_m"] is None else float(r["distance_m"]) + delta * step
-                c.execute("UPDATE cuts SET cut_no=?, distance_m=? WHERE face_id=? AND cut_no=?",
-                          (new_no, new_dist, face_id, int(r["cut_no"])))
-            preds = c.execute(
-                "SELECT target_cut, base_cut, algorithm FROM predictions"
-                " WHERE face_id=? AND (target_cut>=? OR base_cut>=?) ORDER BY target_cut DESC",
-                (face_id, from_cut, from_cut)).fetchall()
-            for r in preds:
-                target = int(r["target_cut"])
-                base = r["base_cut"]
-                c.execute(
-                    "UPDATE predictions SET target_cut=?, base_cut=?"
-                    " WHERE face_id=? AND target_cut=? AND algorithm=?",
-                    (target + delta, None if base is None else int(base) + delta,
-                     face_id, target, r["algorithm"]))
-            versions = 0
-            for col, cond in (("train_from_cut", ">="), ("train_to_cut", ">=")):
-                versions += c.execute(
-                    f"UPDATE model_versions SET {col}={col}+? WHERE face_id=? AND {col} {cond} ?",
-                    (delta, face_id, from_cut)).rowcount
-            gaps = 0
-            for col in ("cuts_before", "cuts_after"):
-                gaps += c.execute(
-                    f"UPDATE opc_gaps SET {col}={col}+? WHERE face_id=? AND {col}>=?",
-                    (delta, face_id, from_cut)).rowcount
-        return {"cuts": len(rows), "predictions": len(preds),
-                "versions": versions, "gaps": gaps}
+            return int(c.execute("SELECT COUNT(*) FROM cuts WHERE face_id=?",
+                                 (face_id,)).fetchone()[0])
 
     # ---------- model_versions ----------
     def _ver_row(self, r) -> dict:

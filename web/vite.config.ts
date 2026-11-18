@@ -50,7 +50,17 @@ export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
     build: {
       outDir: 'dist',
       // echarts 体积较大，内网无 CDN，统一打进产物
-      chunkSizeWarningLimit: 4096
+      chunkSizeWarningLimit: 4096,
+      rolldownOptions: {
+        output: {
+          // echarts/zrender 单独成块：大屏与刀号标定对话框（首页也会打开）共用它，
+          // 不分组时 rolldown 会把运行时 __exportAll 塞进含 useECharts 的公共块，
+          // 与 api 块循环引用，页面加载即报“__exportAll is not a function”
+          codeSplitting: {
+            groups: [{ name: 'echarts', test: /node_modules[\\/](echarts|zrender)[\\/]/ }]
+          }
+        }
+      }
     }
   };
 });

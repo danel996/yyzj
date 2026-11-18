@@ -112,7 +112,37 @@ def make_recognizer(cfg: Config, maintenance_enabled: bool = True,
         if (next_cut is not None and next_dist is not None
                 and int(next_cut) >= int(current["next_cut_no"])):
             svc.set_anchor(int(next_cut), float(next_dist))
+    # 编号下限 = 库内末刀 + 1。编号状态只在导入/标定时写，实时出刀不更新它；
+    # state 被重置（换识别器）、损坏删除或路径失效时，只靠上面两者会把刀号拉回旧值，
+    # 新刀与已入库刀撞号后被 INSERT OR IGNORE 静默丢弃。
+    if db is not None:
+        _raise_to_db_floor(cfg, svc, db)
     return svc
+
+
+def _raise_to_db_floor(cfg: Config, svc, db) -> None:
+    """识别器下一刀低于“库内末刀 + 1”时抬到该值，距离按末刀距离 + 每刀推进。"""
+    try:
+        latest = db.recent_cuts(cfg.face.id, 1)
+    except Exception:
+        log.exception("face=%s 读取库内末刀失败，无法校验识别器刀号下限", cfg.face.id)
+        return
+    if not latest:
+        return
+    last = latest[-1]
+    floor_cut = int(last["cut_no"]) + 1
+    current = svc.numbering_snapshot()
+    if int(current["next_cut_no"]) >= floor_cut:
+        return
+    step = float(cfg.face.step_m)
+    if last.get("distance_m") is not None:
+        floor_dist = float(last["distance_m"]) + step
+    else:
+        # 末刀没有距离时按识别器当前编号外推，保持距离与刀号同步前进
+        floor_dist = float(current["next_distance_m"]) + (floor_cut - int(current["next_cut_no"])) * step
+    log.warning("face=%s 识别器下一刀 %s 低于库内末刀 %s，已抬到第 %s 刀（距离 %.3f m）",
+                cfg.face.id, current["next_cut_no"], floor_cut - 1, floor_cut, floor_dist)
+    svc.set_anchor(floor_cut, floor_dist)
 
 
 def _parse_until(value) -> datetime | None:
@@ -242,8 +272,13 @@ async def _ingest_cycle(rt, cfg: Config, run, recognizer, publish, frame,
         if not events:
             return 0
         if not await _history_imported(rt, run):
+            # 直接从 state 删除（不只是标记已交付）：否则 state 留着候选刀，
+            # 随后导入历史改起始刀号/距离会被“已有候选刀”校验拦下。
+            drop = getattr(recognizer, "drop_event", None)
             for e in events:
-                recognizer.mark_event_delivered(int(e.get("相对刀数", 0)))
+                cut_no = int(e.get("相对刀数", 0))
+                if drop is None or not drop(cut_no):
+                    recognizer.mark_event_delivered(cut_no)
             if rt.face_id not in _gate_warned:
                 _gate_warned.add(rt.face_id)
                 log.info("face=%s 历史数据尚未导入，暂停计刀（采集与分钟证据照常）", rt.face_id)
@@ -323,8 +358,7 @@ async def _persist_minutes(rt, cfg: Config, rows: list[dict], run=None) -> None:
         log.exception("face=%s 清理过期分钟证据失败", rt.face_id)
 
 
-def _live_payload(cfg: Config, recognizer, rows: list[dict],
-                  numbering_state: dict | None = None) -> dict | None:
+def _live_payload(cfg: Config, recognizer, rows: list[dict]) -> dict | None:
     """把一轮 OPC 采集压成“当前这一刀各支架的实测轮廓”。
 
     大屏的实测曲线此前只在切刀完成时刷新，一刀可能要几十分钟，现场看起来
@@ -336,8 +370,6 @@ def _live_payload(cfg: Config, recognizer, rows: list[dict],
     （卸载、移架等过程）仍属于第 K 刀，标成“第 K+1 刀采集中”会多标一刀。
     distance_m 同理取当前刀的推进距离 = next_distance_m − step；
     （也可以取识别内核最后一条事件的距离，两者等价，这里选不依赖事件结构的算法。）
-    numbering 是当前刀 K 的编号状态（推断/已确认），按库内编号水位计算，
-    大屏据此显示推断角标，不再借用 reading.numbering。
     """
     n = int(cfg.face.n_supports)
     by_index = {}
@@ -368,18 +400,11 @@ def _live_payload(cfg: Config, recognizer, rows: list[dict],
     next_dist = numbering.get("next_distance_m")
     # 当前刀 K 的推进距离；next_distance 缺失时保持 None，前端回退到库内末刀距离。
     current_dist = (float(next_dist) - step) if (next_dist is not None and current_cut is not None) else None
-    state = numbering_state or {}
-    confirmed_until = int(state.get("confirmed_until_cut") or 0)
-    inferred = (current_cut is not None
-                and not bool(state.get("numbering_confirmed"))
-                and int(current_cut) > confirmed_until)
     return {
         "values": values,
         "at": rows[0].get("采集时间"),
         "cut_no": current_cut,
         "distance_m": current_dist,
-        "numbering": (None if current_cut is None
-                      else "inferred" if inferred else "confirmed"),
     }
 
 
@@ -483,6 +508,7 @@ async def _setup_demo(rt, cfg: Config, reader, run) -> dict | None:
         "clock_start": (plan["clock_start"].strftime("%Y-%m-%d %H:%M:%S")
                         if plan["clock_start"] else None),
         "mock_cut": None,
+        "mock_state": None,
         "mismatch": None,
     })
     log.info("face=%s 演示节奏：每 %.3g 秒一刀，采集 %.3g 秒/次，业务刀间隔 %.0f 秒，"
@@ -639,16 +665,11 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                         await _persist_minutes(rt, cfg, rows, run)
                         frame = pd.DataFrame(rows)
                         mock_cut = getattr(reader, "last_demo_cut_index", None) if demo else None
+                        if demo:
+                            _demo_update(rt, mock_state=getattr(reader, "last_demo_state", None))
                         added = await _ingest_cycle(rt, cfg, run, recognizer, publish, frame,
                                                     mock_cut=mock_cut)
-                        # live 带当前刀的编号状态（推断/已确认）：读一次编号水位，单行查询开销可忽略
-                        live_state: dict = {}
-                        if db is not None:
-                            try:
-                                live_state = await run(db.get_numbering, rt.face_id) or {}
-                            except Exception:
-                                live_state = {}
-                        live = _live_payload(cfg, recognizer, rows, live_state)
+                        live = _live_payload(cfg, recognizer, rows)
                         if live is not None:
                             # 每个采集周期推送一次当前支架压力轮廓：大屏实测曲线据此实时刷新
                             rt.opc_update(live=live)

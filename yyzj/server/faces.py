@@ -230,7 +230,7 @@ class FaceRegistry:
         rt.cfg.source = copy.deepcopy(profile.source)
         rt.cfg.recognizer = copy.deepcopy(profile.recognizer)
         if profile.algorithms is not None:
-            for name in ("RF_LSTM", "LightGBM", "PINN", "PB_HGB"):
+            for name in ("RF_LSTM", "LightGBM", "PB_HGB", "PINN"):
                 setattr(rt.cfg.algorithm, name, name in profile.algorithms)
         if revision is not None:
             rt.revision = int(revision)

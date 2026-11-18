@@ -20,7 +20,7 @@
     <template v-else>
       <ScreenHeader
         @back-list="router.push('/')"
-        @open-review="drawerRef?.toggle()"
+        @open-review="drawerRef?.open()"
         @open-history="historyRef?.open()"
         @open-settings="settingsRef?.open()"
       />
@@ -53,6 +53,7 @@ import ModelDialog from './components/ModelDialog.vue';
 import OutputPanel from './components/OutputPanel.vue';
 import ReviewDrawer from './components/ReviewDrawer.vue';
 import ScreenHeader from './components/ScreenHeader.vue';
+import { ElMessage } from 'element-plus';
 import * as api from '@/api';
 import { useScreenStore } from '@/store/modules/screen';
 import { entryAllowed } from '@/utils/faceState';
@@ -120,7 +121,7 @@ const gateText = computed(() => {
     return `已就绪 ${t.ready}/${t.total}${detail}，全部完成后可进入大屏。`;
   }
   if (t?.state === 'not_started') {
-    return '历史数据已保存，训练尚未提交；请返回首页点击“重新训练”。';
+    return '历史数据已保存，训练尚未开始；请返回首页点击“开始训练”。';
   }
   if (t?.state === 'failed') {
     return t.message
@@ -181,11 +182,25 @@ function startSurfaceTimer() {
   if (!surfaceTimer) surfaceTimer = window.setInterval(() => void store.loadSurface(), 30000);
 }
 
+/** 演示面进入大屏时让 mock 开始出刀；mock 没启动只提示，不阻塞大屏。 */
+async function sendDemoStart() {
+  if (face.value?.tag !== 'mock') return;
+  try {
+    const res = await api.startDemo(currentFaceId.value);
+    if (res.mock_state === 'out_of_range') {
+      ElMessage.warning(`mock 回放范围不含第 ${res.start_cut} 刀，未开始出刀`);
+    }
+  } catch (e) {
+    ElMessage.warning(e instanceof Error ? e.message : 'mock 未连接，请先启动 opcua_mock_server.bat');
+  }
+}
+
 function startRealtime() {
   if (realtimeStarted.value) return;
   realtimeStarted.value = true;
   store.connect();
   void api.activateFace(currentFaceId.value).catch(() => undefined);
+  void sendDemoStart();
   void store.loadOpcStatus();
   // 首屏曲面出来后再预取其他算法：切换算法时直接命中本地缓存，不必等后端递推
   void store.loadSurface().then(() => store.prefetchSurfaces());

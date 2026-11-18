@@ -92,6 +92,7 @@ class _FakeRecognizer:
     def __init__(self, events):
         self.events = events
         self.delivered: list[int] = []
+        self.dropped: list[int] = []
 
     def ingest(self, frame, flag):
         return None
@@ -102,6 +103,10 @@ class _FakeRecognizer:
 
     def mark_event_delivered(self, cut_no):
         self.delivered.append(int(cut_no))
+
+    def drop_event(self, cut_no):
+        self.dropped.append(int(cut_no))
+        return True
 
 
 class _FakeService:
@@ -140,7 +145,8 @@ def test_opc_cycle_is_gated_until_history_imported(tmp_path):
                                     lambda *a, **kw: None, frame=None)
         assert count == 0
         assert rt.svc.cuts == []
-        assert rec.delivered == [1]  # 事件被消化掉，不会下次启动又冒出来
+        assert rec.dropped == [1]  # 事件从 state 删除，不会下次启动又冒出来，也不挡导入改起点
+        assert rec.delivered == []
 
         rt.db.value = 5  # 历史导入完成
         rec.events = [_event(6)]

@@ -5,8 +5,8 @@
     size="1040px"
     direction="rtl"
     :with-header="false"
-    :modal="false"
-    :close-on-click-modal="false"
+    modal-class="screen-drawer-mask"
+    :close-on-click-modal="true"
     @opened="handleOpened"
   >
     <div class="history-inner">
@@ -15,7 +15,6 @@
           历史数据
           <span>按刀号 / 按推进距离</span>
         </div>
-        <el-button size="small" aria-label="关闭" @click="close">✕</el-button>
       </div>
 
       <div class="history-row">
@@ -146,6 +145,14 @@ import { useECharts } from '@/composables/useECharts';
 import { CUT_STATUS_TEXT, REVIEW_TAG, HYDRAULIC, algorithmColor, algorithmShort } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt, isValidPressure } from '@/utils/format';
+import {
+  THRESHOLD_LEGEND,
+  THRESHOLD_LEGEND_TEXT,
+  thresholdLegendItem,
+  thresholdLegendTooltip,
+  thresholdSeries,
+  useThresholdToggle
+} from '@/utils/thresholdLegend';
 
 const store = useScreenStore();
 const TAB_OPTIONS = [
@@ -171,6 +178,9 @@ const supportChartEl = ref<HTMLDivElement>();
 const supportChart = useECharts(supportChartEl);
 const cutChartEl = ref<HTMLDivElement>();
 const cutChart = useECharts(cutChartEl);
+/** 两张历史图各自的预警/危险线开关：默认隐藏，图例点击后在重绘间保持 */
+const supportThreshold = useThresholdToggle(supportChart);
+const cutThreshold = useThresholdToggle(cutChart);
 const isValid = (value: number | null | undefined) =>
   isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
@@ -308,6 +318,26 @@ async function stepCut(delta: number) {
   }
 }
 
+/** 历史图通用图例：曲线项 + 预警/危险线开关 */
+function thresholdAwareLegend(names: string[], selected: Record<string, boolean>) {
+  return {
+    top: 0,
+    right: 8,
+    itemWidth: 18,
+    itemHeight: 8,
+    textStyle: { color: '#b0bec5', fontSize: 10 },
+    inactiveColor: '#546e7a',
+    data: [...names, thresholdLegendItem],
+    selected,
+    formatter: (name: string) => (name === THRESHOLD_LEGEND ? THRESHOLD_LEGEND_TEXT : name),
+    tooltip: {
+      show: true,
+      formatter: (params: { name?: string }) =>
+        params?.name === THRESHOLD_LEGEND ? thresholdLegendTooltip(store.warnMpa, store.dangerMpa) : (params?.name ?? '')
+    }
+  };
+}
+
 /** 当前刀各支架实测 + 各算法预测曲线；随「上一刀 / 下一刀」逐刀刷新 */
 function drawCutChart() {
   const cut = detail.value;
@@ -327,16 +357,7 @@ function drawCutChart() {
       connectNulls: false,
       data: values.map((value) => (isValid(value) ? value : null)),
       lineStyle: { width: 1.8, color: '#4fc3f7' },
-      areaStyle: { color: 'rgba(79,195,247,0.12)' },
-      markLine: {
-        silent: true,
-        symbol: 'none',
-        label: { fontSize: 9 },
-        data: [
-          { yAxis: store.warnMpa, lineStyle: { color: '#ff9100', type: 'dashed' }, label: { color: '#ff9100', position: 'insideEndBottom', padding: [1, 3], formatter: `预警 ${store.warnMpa}` } },
-          { yAxis: store.dangerMpa, lineStyle: { color: '#ff1744', type: 'dashed' }, label: { color: '#ff1744', position: 'insideEndTop', padding: [1, 3], formatter: `危险 ${store.dangerMpa}` } }
-        ]
-      }
+      areaStyle: { color: 'rgba(79,195,247,0.12)' }
     }
   ];
   if (showPrediction.value) {
@@ -354,11 +375,15 @@ function drawCutChart() {
       });
     });
   }
+  series.push(thresholdSeries(store.warnMpa, store.dangerMpa));
   cutChart.setOption(
     {
       backgroundColor: 'transparent',
       grid: { left: 44, right: 16, top: 28, bottom: 28 },
-      legend: { top: 0, right: 8, itemWidth: 18, itemHeight: 8, textStyle: { color: '#b0bec5', fontSize: 10 } },
+      legend: thresholdAwareLegend(
+        series.filter((item) => item.name !== THRESHOLD_LEGEND).map((item) => item.name),
+        cutThreshold.selected()
+      ),
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'line', lineStyle: { color: '#4fc3f7', type: 'dashed' } },
@@ -414,6 +439,7 @@ function drawSupportTrend() {
     {
       backgroundColor: 'transparent',
       grid: { left: 44, right: 16, top: 28, bottom: 30 },
+      legend: thresholdAwareLegend([`支架 #${supportNo.value}`], supportThreshold.selected()),
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'line', lineStyle: { color: '#4fc3f7', type: 'dashed' } },
@@ -453,17 +479,9 @@ function drawSupportTrend() {
           connectNulls: false,
           data: points.map((point) => [point.cut_no, point.value]),
           lineStyle: { width: 1.6, color: '#4fc3f7' },
-          areaStyle: { color: 'rgba(79,195,247,0.12)' },
-          markLine: {
-            silent: true,
-            symbol: 'none',
-            label: { fontSize: 9 },
-            data: [
-              { yAxis: store.warnMpa, lineStyle: { color: '#ff9100', type: 'dashed' }, label: { color: '#ff9100', position: 'insideEndBottom', padding: [1, 3], formatter: `预警 ${store.warnMpa}` } },
-              { yAxis: store.dangerMpa, lineStyle: { color: '#ff1744', type: 'dashed' }, label: { color: '#ff1744', position: 'insideEndTop', padding: [1, 3], formatter: `危险 ${store.dangerMpa}` } }
-            ]
-          }
-        }
+          areaStyle: { color: 'rgba(79,195,247,0.12)' }
+        },
+        thresholdSeries(store.warnMpa, store.dangerMpa)
       ]
     },
     true

@@ -68,15 +68,6 @@ def _algo_cuts(algorithm: str, cuts: list[dict]) -> list[dict]:
     return cuts
 
 
-def _confirmed_cuts(db: Db, face: str, cuts: list[dict]) -> list[dict]:
-    """训练门禁：burn-in 期间只使用已确认编号的刀；确认后不再过滤。"""
-    state = db.get_numbering(face)
-    if state.get("numbering_confirmed"):
-        return cuts
-    until = int(state.get("confirmed_until_cut") or 0)
-    return [c for c in cuts if int(c["cut_no"]) <= until]
-
-
 def _ctx(cfg: Config, db: Db, algorithm: str, cuts: list[dict]):
     """按算法准备训练上下文。"""
     return _plugin(algorithm).build_ctx(cfg, db, cuts)
@@ -230,7 +221,7 @@ def train_initial(cfg: Config, db: Db, algorithm: str = DEFAULT_MAIN, *,
         if approved < int(cfg.pinn.min_cuts):
             raise RuntimeError(f"PINN 至少需要 {cfg.pinn.min_cuts} 刀审核通过数据，当前 {approved}")
 
-    cuts = _algo_cuts(algorithm, _confirmed_cuts(db, face, db.all_cuts(face)))
+    cuts = _algo_cuts(algorithm, db.all_cuts(face))
     plugin = _plugin(algorithm)
     if hasattr(plugin, "bootstrap_import") and getattr(cfg.pinn, "migrate_pretrained", False):
         version = db.next_version()
@@ -301,7 +292,7 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     active = db.active_version(face, algorithm)
     if active is None:
         raise RuntimeError(f"没有 {title(algorithm)} 的 active 模型，请先运行 bootstrap --algorithm {algorithm}")
-    cuts = _confirmed_cuts(db, face, db.all_cuts(face))
+    cuts = db.all_cuts(face)
     last_ok = max((i for i, c in enumerate(cuts) if c["status"] in APPROVED), default=-1)
     cuts = cuts[:last_ok + 1]
     if tc.train_window_cuts > 0:

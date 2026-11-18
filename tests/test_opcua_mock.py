@@ -133,7 +133,7 @@ async def _run(tmp_path):
                    url=f"opc.tcp://127.0.0.1:{port}",
                    node_id_template="ns={namespace};s=shields/{index}/sensor/{point_id}",
                    refresh_seconds=1)
-    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_m.xlsx"), hold_seconds=0.2))
+    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_m.xlsx"), start_cut=1, hold_seconds=0.2))
     try:
         await _wait_server(port)
         reader = OpcUaReader(cfg.source)
@@ -174,7 +174,7 @@ async def _run_probe(tmp_path):
                    url=f"opc.tcp://127.0.0.1:{port}",
                    node_id_template="ns={namespace};s=shields/{index}/sensor/{point_id}",
                    refresh_seconds=1)
-    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_p.xlsx"), hold_seconds=0.2))
+    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_p.xlsx"), start_cut=1, hold_seconds=0.2))
     try:
         await _wait_server(port)
         result = await probe(cfg.source)

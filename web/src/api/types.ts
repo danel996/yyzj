@@ -75,8 +75,6 @@ export interface HydraulicCut {
   status?: ReviewStatus;
   source?: string;
   qc?: QcReport | null;
-  /** 该刀编号是否已被操作员确认；inferred 时大屏显示“推断”角标 */
-  numbering?: 'confirmed' | 'inferred';
 }
 
 /** OPC 采集周期内的实时轮廓（WS live / snapshot.live）：不是已落库的一刀 */
@@ -89,8 +87,6 @@ export interface LiveReading {
   cut_no?: number | null;
   /** 当前刀 K 的推进距离（next_distance_m − 一步） */
   distance_m?: number | null;
-  /** 当前刀 K 的编号状态（推断/已确认）；与 reading.numbering 分开推送 */
-  numbering?: 'confirmed' | 'inferred' | null;
 }
 
 export interface Prediction {
@@ -109,8 +105,6 @@ export interface Prediction {
   missing?: Record<string, string>;
   /** 主算法（RF_LSTM）未产出时为 true；此时顶层 values 为空 */
   primary_missing?: boolean;
-  /** 目标刀号是否为推断编号 */
-  numbering?: 'confirmed' | 'inferred';
   created_at?: string;
 }
 
@@ -381,8 +375,19 @@ export interface OpcDemoStatus {
   clock_start: string | null;
   /** 最近一次核对时 mock 回放的原表刀号 */
   mock_cut: number | null;
+  /** mock 状态：waiting / running / finished / out_of_range；读不到为 null */
+  mock_state?: string | null;
   /** mock 进度与面刀号不一致时的提示；一致时为 null */
   mismatch: string | null;
+}
+
+/** POST /opc/demo/start 返回：给 mock 发出的开始指令与 mock 回报的状态 */
+export interface DemoStartResult {
+  face: string;
+  start_cut: number;
+  hold_seconds: number;
+  mock_state: string | null;
+  mock_state_label: string | null;
 }
 
 /** /opc/test 单个点位样本 */
@@ -778,57 +783,23 @@ export interface RealtimeMessage<T = unknown> {
 }
 
 /** 刀号标定：GET /faces/{id}/anchor */
-export interface CutAnchorEstimate {
-  hours: number | null;
-  production_hours: number | null;
-  nominal_minutes: number;
-  missed: number;
-  missed_min: number;
-  missed_max: number;
-  maintenance_now: boolean;
-}
-
-export interface CutAnchorLast {
-  cut_no: number;
-  distance_m: number | null;
-  cut_time: string | null;
-  source: string;
-  status: string;
-}
-
-export interface NumberingInfo {
-  face_id?: string;
-  confirmed_until_cut: number;
-  numbering_confirmed: number;
-  next_cut_no: number | null;
-  next_distance_m: number | null;
-  updated_at?: string | null;
-  max_cut: number;
-  numbering: 'confirmed' | 'inferred';
-}
-
+/** 刀号标定对话框：当前刀 K、预测刀 K+1；标定值必须大于库内末刀 M */
 export interface CutAnchorInfo {
   face: string;
-  last_cut: CutAnchorLast | null;
-  numbering: NumberingInfo;
-  recognizer: { next_cut_no: number; next_distance_m: number; events: number;
-                last_event_cut: number | null; last_event_time: string | null } | null;
+  last_cut: { cut_no: number; cut_time: string | null } | null;
+  max_cut: number;
+  current_cut: number;
   next_cut_no: number;
-  estimate: CutAnchorEstimate;
-  suggested_cut: number;
-  anchors: Array<{ id: number; anchor_cut: number; anchor_distance_m: number | null;
-                   mode: string; operator: string | null; note: string | null; created_at: string }>;
+  /** = 库内末刀 + 1 */
+  min_anchor_cut: number;
   applied_live: boolean;
 }
 
 export interface AnchorApplyResult {
   face: string;
-  mode: string;
   anchor_cut: number;
   next_cut_no: number;
   next_distance_m: number;
-  changed: Record<string, number>;
-  numbering: NumberingInfo;
   applied_live: boolean;
 }
 
@@ -838,26 +809,37 @@ export interface OpcMinuteRow {
   right: Array<number | null>;
 }
 
-/** /opc/trend 的分钟聚合点 */
-export interface OpcTrendMinute {
-  minute: string;
-  avg: number | null;
-  max: number | null;
-}
-
-/** /opc/trend 的逐刀聚合点 */
-export interface OpcTrendCut {
+/** /opc/heatmap 上的一刀：bin 是所在时间片下标 */
+export interface HeatmapCut {
   cut_no: number;
-  distance_m: number | null;
   cut_time: string | null;
-  avg: number | null;
-  max: number | null;
+  distance_m: number | null;
+  bin: number;
 }
 
-/** /opc/trend：OPC 弹层“最近数据”小图 */
-export interface OpcTrend {
+/** /opc/heatmap 上的标定跳号：第 from_cut 刀之后标定为第 to_cut 刀 */
+export interface HeatmapAnchor {
+  at: string;
+  from_cut: number;
+  to_cut: number;
+  bin: number;
+}
+
+/** /opc/heatmap：刀号标定辅助热力图（时间 × 支架号，格子取时间片内最小压力） */
+export interface OpcHeatmap {
   face: string;
-  window_minutes: number;
-  minutes: OpcTrendMinute[];
-  cuts: OpcTrendCut[];
+  side: 'left' | 'right';
+  bin_minutes: number;
+  start: string;
+  end: string;
+  n_supports: number;
+  /** 每个时间片的起点 */
+  times: string[];
+  /** values[时间片][支架号 - 1]，无数据为 null */
+  values: Array<Array<number | null>>;
+  minute_count: number;
+  /** 有数据的分钟占窗口的比例 */
+  coverage: number;
+  cuts: HeatmapCut[];
+  anchors: HeatmapAnchor[];
 }

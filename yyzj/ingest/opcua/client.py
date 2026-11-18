@@ -16,6 +16,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 from asyncua.crypto.cert_gen import generate_self_signed_app_certificate
 
 from yyzj.config import SourceCfg
+from yyzj.ingest import demo_pace
 
 log = logging.getLogger("yyzj.opcua")
 
@@ -157,6 +158,7 @@ class OpcUaReader:
         self._demo_step = 0.0
         self._demo_node: str | None = None
         self.last_demo_cut_index: int | None = None
+        self.last_demo_state: str | None = None
         self._time_provider = time_provider
         # asyncua 的 supervisor 每秒探活；断开后用它立即更新大屏状态，
         # 不必等到下一轮采集才发现。
@@ -177,6 +179,19 @@ class OpcUaReader:
         try:
             value = await self.client.get_node(self._demo_node).read_value()
             return int(value) if value is not None and int(value) > 0 else None
+        except Exception as exc:
+            if is_connection_loss(exc):
+                raise ConnectionError(f"OPC UA 连接已断开：{exc}") from exc
+            return None
+
+    async def _read_demo_state(self) -> str | None:
+        """读 mock 的 demo/state（waiting/running/finished/out_of_range）；读不到返回 None。"""
+        if not self._demo_node or self.client is None:
+            return None
+        node_id = self._demo_node.rsplit(";s=", 1)[0] + ";s=" + demo_pace.STATE_NODE
+        try:
+            value = await self.client.get_node(node_id).read_value()
+            return str(value) if value else None
         except Exception as exc:
             if is_connection_loss(exc):
                 raise ConnectionError(f"OPC UA 连接已断开：{exc}") from exc
@@ -293,6 +308,7 @@ class OpcUaReader:
         # 本轮刀号视为未知（不做核对），避免误判。
         after = await self._read_demo_cut_index()
         self.last_demo_cut_index = after if after == before else None
+        self.last_demo_state = await self._read_demo_state()
         stamp = self._next_stamp()
         if stamp is not None:
             self.last_time_source = "mock"
@@ -330,3 +346,28 @@ class OpcUaReader:
                          "源时间": max(stamps) if stamps else None,
                          "异常": "; ".join(errors)})
         return rows
+
+
+async def send_demo_start(source: SourceCfg, start_cut: int, hold_seconds: float) -> str | None:
+    """给 mock 发开始指令：写 demo/start_cut 与 demo/hold_seconds，返回写入后的 demo/state。
+
+    用独立的短连接，不占用采集循环的连接；连不上或节点不存在时抛 ConnectionError，
+    由调用方转成给操作员看的提示。
+    """
+    reader = OpcUaReader(source)
+    ns = int(source.namespace_index)
+    try:
+        await reader.connect()
+        client = reader.client
+        # 先写出刀间隔再写起始刀：mock 看到起始刀就会立即读间隔
+        await client.get_node(demo_pace.node_id(demo_pace.HOLD_SECONDS_NODE, ns)).write_value(
+            ua.DataValue(ua.Variant(float(hold_seconds), ua.VariantType.Double)))
+        await client.get_node(demo_pace.node_id(demo_pace.START_CUT_NODE, ns)).write_value(
+            ua.DataValue(ua.Variant(int(start_cut), ua.VariantType.Int32)))
+        await asyncio.sleep(0.5)  # mock 约 0.2 秒轮询一次开始指令
+        value = await client.get_node(demo_pace.node_id(demo_pace.STATE_NODE, ns)).read_value()
+        return str(value) if value else None
+    except Exception as exc:
+        raise ConnectionError(f"{type(exc).__name__}: {exc}") from exc
+    finally:
+        await reader.close()

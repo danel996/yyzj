@@ -3,16 +3,15 @@ rem OPC UA mock: replay REAL 40109 data cut by cut (no noise, no random walk, no
 rem Data: datas\40109mock_401-422cut.xlsx (cuts 401-422 of the original 40109 table);
 rem cuts 1-400 are imported as history data when the face is created.
 rem
-rem Default: --face auto. The mock finds the demo face in config\yyzj.db (mock data source
-rem with a demo cut interval), holds each cut for that interval and starts from the face's
-rem next cut number. After the last cut it keeps the last frame (no new cuts) until Ctrl+C.
-rem Change the cut interval in the face's OPC dialog, then restart this window.
-rem Examples (append args to override):
-rem   opcua_mock_server.bat --face face-0010          (pick the demo face explicitly)
-rem   opcua_mock_server.bat --start-cut 410           (force the start cut of the original table)
+rem Standalone: the mock does NOT read config\yyzj.db and needs no face. It waits (all points -1,
+rem no cuts) until the project sends a start command; opening the demo face dashboard does that
+rem automatically (start cut = the face next cut, interval = the face demo cut interval).
+rem Later start commands are ignored (restart this window to replay). After the last cut it
+rem keeps the last frame (no new cuts) until Ctrl+C.
+rem Examples (append args):
+rem   opcua_mock_server.bat --start-cut 401           (skip waiting, start at cut 401 of the table)
+rem   opcua_mock_server.bat --start-cut 401 --hold-seconds 5
 rem   opcua_mock_server.bat --print-all               (print every support, not just the first 6)
-rem Standalone debug without the config db:
-rem   .pixi\envs\default\python.exe -m yyzj.ingest.mock_opcua --hold-seconds 5 --start-cut 401
 rem Regenerate the two data files: python scripts\split_40109.py
 rem The face recognizer must be 40109-20261108 (per-cut snapshot).
 chcp 65001 >nul
@@ -26,7 +25,7 @@ if not exist "%PY%" (
   exit /b 1
 )
 set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%"
-"%PY%" -m yyzj.ingest.mock_opcua --face auto %*
+"%PY%" -m yyzj.ingest.mock_opcua %*
 echo.
 echo OPC UA mock stopped.
 pause

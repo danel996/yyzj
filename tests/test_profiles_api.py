@@ -122,6 +122,34 @@ def test_history_start_offset_hot_applies_without_cuts(tmp_path):
         assert abs(rt.cfg.recognizer.base_distance_m - 365.03) < 1e-6
 
 
+def test_history_start_offset_rebases_pre_history_candidates(tmp_path):
+    """建面后先跑 OPC、state 已有候选刀但库里没刀：导入历史改起点不应被拦，state 按新起点重排。"""
+    with _client(tmp_path) as client:
+        detail = _detail(client)
+        state_path = pathlib.Path(client.app.state.registry.get("40109").cfg.path(
+            detail["profile"]["recognizer"]["state"]))
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        r = detail["profile"]["recognizer"]
+        state_path.write_text(json.dumps({
+            "supports": 172, "advance": detail["profile"]["step_m"],
+            "decision_minutes": r["decision_minutes"],
+            "pressure_min": r["pressure_min"], "pressure_max": r["pressure_max"],
+            "fill_value": r["fill_value"],
+            "start_cut": r["start_cut"], "base_distance_m": r["base_distance_m"],
+            "events": [{"相对刀数": r["start_cut"], "推进距离_m": 0.865, "delivered": True}],
+            "next_cut_no": r["start_cut"] + 1, "next_distance_m": 1.73,
+        }, ensure_ascii=False), encoding="utf-8")
+        payload = dict(detail["profile"])
+        payload["revision"] = detail["revision"]
+        payload["recognizer"] = dict(r, start_cut=401, base_distance_m=346.0)
+        res = client.put("/api/v1/faces/40109", json=payload)
+        assert res.status_code == 200, res.text
+        st = json.loads(state_path.read_text(encoding="utf-8"))
+        assert st["events"] == []
+        assert st["start_cut"] == 401 and st["base_distance_m"] == 346.0
+        assert st["next_cut_no"] == 401
+
+
 def test_face_training_state_before_training(tmp_path):
     with _client(tmp_path) as client:
         row = client.get("/api/v1/faces").json()[0]

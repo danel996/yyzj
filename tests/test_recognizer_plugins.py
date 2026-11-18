@@ -118,10 +118,12 @@ def test_active_version_is_per_recognizer(tmp_path):
 
 # ---------- 逐刀快照判刀 ----------
 
-def _frame(values, t="2026-11-18 10:00:00"):
+def _frame(values, t="2026-11-18 10:00:00", source_times=None):
+    """source_times：每个支架的源时间；默认不带（源时间未知，走两帧去抖）。"""
+    stamps = source_times or [None] * len(values)
     return pd.DataFrame([
         {"采集时间": t, "轮次": 1, "支架编号": i + 1, "左前立柱压力": v, "右前立柱压力": v,
-         "异常": "", "源时间": t}
+         "异常": "", "源时间": stamps[i]}
         for i, v in enumerate(values)])
 
 
@@ -170,6 +172,29 @@ def test_snapshot_ignores_repeats_and_half_written_frames(tmp_path):
     events = svc.take_new_events()
     assert [e["相对刀数"] for e in events] == [2]
     assert events[0]["推进距离_m"] == pytest.approx(0.865 * 2)
+
+
+def test_snapshot_atomic_frame_counts_cut_immediately(tmp_path):
+    """整帧源时间一致（mock 一次性写完）：当轮确认，刀号不比曲线晚一个采集周期。"""
+    _, svc = _snapshot_service(tmp_path)
+    svc.ingest(_frame(A, "2026-11-18 10:00:01", ["2026-11-18 09:59:58"] * 4))
+    events = svc.take_new_events()
+    assert [e["相对刀数"] for e in events] == [1]
+    assert events[0]["进刀时间"] == "2026-11-18 10:00:01"
+    assert svc.numbering_snapshot()["next_cut_no"] == 2
+    # 同一帧再读到：不重复计刀
+    svc.ingest(_frame(A, "2026-11-18 10:00:06", ["2026-11-18 09:59:58"] * 4))
+    assert svc.take_new_events() == []
+
+
+def test_snapshot_mixed_source_times_still_need_two_frames(tmp_path):
+    """源时间不一致（可能是写到一半的混合帧）：仍按两帧去抖。"""
+    _, svc = _snapshot_service(tmp_path)
+    mixed = ["2026-11-18 10:00:00"] * 2 + ["2026-11-18 09:59:30"] * 2
+    svc.ingest(_frame(A, "2026-11-18 10:00:01", mixed))
+    assert svc.take_new_events() == []
+    svc.ingest(_frame(A, "2026-11-18 10:00:06", mixed))
+    assert [e["相对刀数"] for e in svc.take_new_events()] == [1]
 
 
 def test_snapshot_skips_frames_with_too_few_valid_supports(tmp_path):
@@ -343,7 +368,7 @@ def test_mock_replay_to_snapshot_recognizer_counts_every_cut_exactly_once(tmp_pa
     svc = loop.make_recognizer(cfg, True, None, None)
 
     async def scenario():
-        task = asyncio.create_task(serve(cfg, port, data=str(history), hold_seconds=0.8))
+        task = asyncio.create_task(serve(cfg, port, data=str(history), start_cut=1, hold_seconds=0.8))
         events = []
         try:
             await _wait_server(port)

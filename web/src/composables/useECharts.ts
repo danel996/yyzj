@@ -13,10 +13,21 @@ export function useECharts<T extends HTMLElement>(elRef: Ref<T | undefined>) {
   let chart: EChartsType | null = null;
   let observer: ResizeObserver | null = null;
   let pending: ChartOption | null = null;
+  const legendHandlers: ((selected: Record<string, boolean>) => void)[] = [];
 
   function ensure() {
-    if (!chart && elRef.value) chart = echarts.init(elRef.value);
+    if (!chart && elRef.value) {
+      chart = echarts.init(elRef.value);
+      chart.on('legendselectchanged', (params: any) => {
+        legendHandlers.forEach((handler) => handler(params?.selected ?? {}));
+      });
+    }
     return chart;
+  }
+
+  /** 订阅图例点击；实例延迟创建，所以先登记，init 时统一挂上 */
+  function onLegendSelectChanged(handler: (selected: Record<string, boolean>) => void) {
+    legendHandlers.push(handler);
   }
 
   function setOption(option: ChartOption, notMerge = true) {
@@ -52,5 +63,5 @@ export function useECharts<T extends HTMLElement>(elRef: Ref<T | undefined>) {
     chart = null;
   });
 
-  return { setOption, clear, resize, getInstance: () => chart };
+  return { setOption, clear, resize, onLegendSelectChanged, getInstance: () => chart };
 }

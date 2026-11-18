@@ -38,6 +38,31 @@ def nanarr(values):
     return np.asarray([np.nan if v is None else v for v in values], dtype=float)
 
 
+def rebase_state(st: dict, start_cut, base_distance_m, advance) -> None:
+    """就地把 state 改到新起点：清空候选刀，下一刀 = 起始刀号/起始距离 + 一刀。
+
+    只用于历史导入前（库里还没有刀）：此时的候选刀从未入库，按旧起点编号会和历史撞号。
+    """
+    st['events'] = []
+    st['start_cut'] = int(start_cut)
+    st['base_distance_m'] = float(base_distance_m)
+    st['next_cut_no'] = int(start_cut)
+    st['next_distance_m'] = round(float(base_distance_m) + float(advance), 4)
+
+
+def rebase_state_file(path, start_cut, base_distance_m) -> bool:
+    """识别器未加载时直接改 state 文件；没有文件返回 False。"""
+    path = Path(path)
+    if not path.is_file():
+        return False
+    st = json.loads(path.read_text(encoding='utf-8'))
+    rebase_state(st, start_cut, base_distance_m, float(st.get('advance') or 0.0))
+    temp = path.with_suffix(path.suffix + '.tmp')
+    temp.write_text(json.dumps(st, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+    os.replace(temp, path)
+    return True
+
+
 def time_fmt(s):
     return pd.Timestamp(s).strftime('%Y-%m-%d %H:%M:%S')
 
@@ -157,35 +182,20 @@ class CutTracker:
         }
 
     def set_anchor(self, next_cut_no, next_distance_m) -> dict:
-        """操作员锚点：只改“下一刀”，历史事件不动。"""
+        """操作员刀号标定：只改“下一刀”，历史事件不动。"""
         nxt = max(1, int(next_cut_no))
         self.st["next_cut_no"] = nxt
         self.st["next_distance_m"] = round(float(next_distance_m), 4)
         self.save()
         return self.numbering_snapshot()
 
-    def renumber_window(self, from_cut_no, delta) -> int:
-        """burn-in 回溯：把 >= from_cut_no 的事件整体平移；返回改动条数。"""
-        from_cut_no, delta = int(from_cut_no), int(delta)
-        if delta == 0:
-            return 0
-        changed = 0
-        for ev in self.st.get("events") or []:
-            try:
-                n = int(ev.get("相对刀数"))
-            except (TypeError, ValueError):
-                continue
-            if n < from_cut_no:
-                continue
-            ev["相对刀数"] = n + delta
-            dist = ev.get("推进距离_m")
-            if dist is not None:
-                ev["推进距离_m"] = round(float(dist) + delta * self.advance, 4)
-            changed += 1
-        if changed:
-            self._sync_next_counters(force=True)
-            self.save()
-        return changed
+    def rebase(self, start_cut, base_distance_m) -> None:
+        """历史导入前改起始刀号/距离：丢弃已有候选刀（它们从未入库），按新起点重排编号。"""
+        self.start_cut = int(start_cut)
+        self.base_distance = float(base_distance_m)
+        rebase_state(self.st, self.start_cut, self.base_distance, self.advance)
+        self._delivered = 0
+        self.save()
 
     def drop_event(self, cut_no) -> bool:
         """误检删除：把该候选从 state 的 events 里移除，后续编号接着排。"""

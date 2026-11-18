@@ -221,10 +221,7 @@ def _compare(confirmed: list[datetime], predicted: list[datetime],
 
 
 def _confirmed_times(db, face_id: str, start: datetime, end: datetime) -> list[datetime]:
-    state = db.get_numbering(face_id)
-    until = (None if state.get("numbering_confirmed")
-             else int(state.get("confirmed_until_cut") or 0))
-    cuts = db.list_cuts(face_id, to_cut=until, limit=10 ** 9)
+    cuts = db.list_cuts(face_id, limit=10 ** 9)
     out = []
     for cut in cuts:
         try:

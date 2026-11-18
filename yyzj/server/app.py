@@ -31,8 +31,7 @@ from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
                                   primary_algorithm)
 from yyzj.maintenance import next_maintenance_start
-from yyzj.server import numbering as numbering_service
-from yyzj.server import profiles as profile_service
+from yyzj.server import heatmap, profiles as profile_service
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
 from yyzj.server.jobs import JobManager
@@ -209,18 +208,12 @@ class FaceConfigReq(BaseModel):
 
 
 class AnchorReq(BaseModel):
-    """操作员刀号锚点：anchor_cut = 已完成（已入库）的最后一刀。
+    """操作员刀号标定：anchor_cut = 当前刀号 K（已完成的最后一刀），必须大于库内末刀。
 
-    mode=forward 只影响下一刀；mode=retro 仅在 burn-in（confirmed_until_cut=0）
-    且回溯不超过 50 刀时允许，会把 <= 末刀的已有刀整体重编号。
+    只影响下一刀：历史刀号不动，跳过的刀记为缺口。operator/note 可空，界面不再填写。
     """
     anchor_cut: int
     operator: str | None = None
-    note: str | None = None
-    mode: str = "forward"
-
-
-class ConfirmNumberingReq(BaseModel):
     note: str | None = None
 
 
@@ -458,6 +451,38 @@ def create_app(cfg: Config, source=None, background: bool = True,
         except Exception as exc:
             return {"ok": False, "connected": False, "error": str(exc),
                     "warnings": [], "samples": [], "namespaces": []}
+
+    @api.post("/opc/demo/start")
+    async def opc_demo_start(face_id: str = Depends(face_dep)):
+        """演示面进入大屏时给 mock 发开始指令：从面的下一刀开始、按演示出刀间隔回放。
+
+        mock 与系统相互独立：这里只写 mock 的 demo/start_cut、demo/hold_seconds 两个节点。
+        mock 已在回放/已放完时会忽略指令（幂等，重复进入大屏无副作用）；
+        连不上 mock 时返回 502，不自动补发，由操作员启动 mock 后重新进入大屏。
+        """
+        from yyzj.ingest import demo_pace
+        from yyzj.ingest.opcua.client import send_demo_start
+
+        rt = registry.get(face_id)
+        source = rt.cfg.source
+        if not demo_pace.is_demo(source):
+            raise HTTPException(409, "该工作面不是演示面（需要 mock 数据源并设置演示出刀间隔）")
+        numbering = await run(rt.db.get_numbering, face_id)
+        max_cut = int(await run(rt.db.max_cut, face_id))
+        if max_cut <= 0:
+            raise HTTPException(409, "还没有导入历史数据，无法确定从哪一刀开始")
+        # 编号状态只在导入/标定时写，正常出刀期间落后于库内末刀；取两者较大值，
+        # 否则重启 mock 后会从导入时的起点重放，与库里已有刀撞号。
+        anchored = numbering.get("next_cut_no")
+        next_cut = max(max_cut + 1, int(anchored)) if anchored is not None else max_cut + 1
+        hold = demo_pace.demo_cut_seconds(source)
+        try:
+            state = await send_demo_start(source, int(next_cut), hold)
+        except ConnectionError as exc:
+            raise HTTPException(502, f"mock 未连接，请先启动 opcua_mock_server.bat：{exc}") from exc
+        return {"face": face_id, "start_cut": int(next_cut), "hold_seconds": hold,
+                "mock_state": state,
+                "mock_state_label": demo_pace.STATE_LABELS.get(state or "", state)}
 
     # ---------- 工作面配置 ----------
     def _profile_error(exc: profile_service.ProfileError) -> HTTPException:
@@ -715,6 +740,23 @@ def create_app(cfg: Config, source=None, background: bool = True,
                         {"from": old_id, "to": new_profile.recognizer.id,
                          "state_backup": moved}, _client(request))
 
+        # 历史导入前（库里没刀）改起始刀号/距离：state 里可能已有导入前的候选刀（从未入库），
+        # 按新起点重排，否则运行中的识别器和下次启动都会因“已有候选刀”拒绝新起点。
+        elif max_cut == 0 and new_profile.recognizer is not None and (
+                set(impact["hot"]) | set(impact["restart_required"])) & HOT_HISTORY_FIELDS:
+            new_rec = new_profile.recognizer
+            live = getattr(rt, "recognizer", None) if rt is not None else None
+            try:
+                if live is not None and hasattr(live, "rebase"):
+                    async with rt.ingest_lock:
+                        await run(live.rebase, new_rec.start_cut, new_rec.base_distance_m)
+                else:
+                    from yyzj.ingest.recognizer.tracker import rebase_state_file
+                    await run(rebase_state_file, cfg.path(new_rec.state),
+                              new_rec.start_cut, new_rec.base_distance_m)
+            except Exception:
+                log.exception("face=%s 按新起点重排识别 state 失败", face_id)
+
         if rt is None:
             return {
                 "saved": True, "file": f"{face_id}.toml", "backup": None,
@@ -841,108 +883,70 @@ def create_app(cfg: Config, source=None, background: bool = True,
         result = await opc_tasks.reconnect(face_id)
         return {"face": face_id, **result}
 
-    # ---------- 刀号锚点 / 编号确认 / 原始分钟证据 ----------
+    # ---------- 刀号标定 / 原始分钟证据 ----------
     async def _anchor_payload(rt) -> dict:
-        numbering = await run(rt.svc.numbering_info)
-        anchors = await run(rt.db.list_anchors, rt.face_id, 20)
+        max_cut = int(await run(rt.db.max_cut, rt.face_id))
         latest = await run(rt.db.recent_cuts, rt.face_id, 1)
         last = latest[0] if latest else None
-        rec = rt.cfg.recognizer
-        start_h = int(getattr(rec, "maintenance_start_hour", 8)) if rec else 8
-        end_h = int(getattr(rec, "maintenance_end_hour", 16)) if rec else 16
-        est = numbering_service.estimate_missed(
-            numbering_service.parse_time(last["cut_time"]) if last else None,
-            datetime.now(), start_hour=start_h, end_hour=end_h,
-            nominal_minutes=float(getattr(rt.cfg.face, "nominal_cut_minutes", 90) or 90))
+        numbering = await run(rt.db.get_numbering, rt.face_id)
         live = getattr(rt, "recognizer", None)
         rec_state = await run(live.numbering_snapshot) if live is not None else None
-        max_cut = int(numbering.get("max_cut") or 0)
+        next_cut = int((rec_state or {}).get("next_cut_no")
+                       or numbering.get("next_cut_no") or max_cut + 1)
         return {
             "face": rt.face_id,
             "last_cut": None if last is None else {
-                "cut_no": int(last["cut_no"]), "distance_m": last["distance_m"],
-                "cut_time": last["cut_time"], "source": last["source"],
-                "status": last["status"]},
-            "numbering": numbering,
-            "recognizer": rec_state,
-            "next_cut_no": int((rec_state or {}).get("next_cut_no")
-                               or numbering.get("next_cut_no") or max_cut + 1),
-            "estimate": est,
-            "suggested_cut": max_cut + int(est.get("missed") or 0),
-            "anchors": anchors,
+                "cut_no": int(last["cut_no"]), "cut_time": last["cut_time"]},
+            "max_cut": max_cut,
+            # 当前刀 K（标定过就是标定值）与预测刀 K+1
+            "current_cut": max(next_cut - 1, max_cut),
+            "next_cut_no": max(next_cut, max_cut + 1),
+            # 标定值必须大于库内末刀
+            "min_anchor_cut": max_cut + 1,
             "applied_live": rec_state is not None,
         }
 
-    async def _apply_anchor(rt, anchor: int, mode: str, operator, note) -> dict:
+    async def _apply_anchor(rt, anchor: int, operator, note) -> dict:
         face, db = rt.face_id, rt.db
         step = float(rt.cfg.face.step_m)
-        numbering = await run(db.get_numbering, face)
         max_cut = int(await run(db.max_cut, face))
+        if anchor <= max_cut:
+            raise HTTPException(422, f"刀号必须大于库内末刀第 {max_cut} 刀")
         latest = await run(db.recent_cuts, face, 1)
         last = latest[0] if latest else None
-        last_cut = int(last["cut_no"]) if last else 0
         last_dist = float(last["distance_m"] or 0.0) if last else None
-        confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
-        frozen = bool(numbering.get("numbering_confirmed"))
         rec = rt.cfg.recognizer
         base = float(getattr(rec, "base_distance_m", 0.0)) if rec else 0.0
         start_cut = int(getattr(rec, "start_cut", 1)) if rec else 1
-        changed = {"cuts": 0, "predictions": 0, "versions": 0, "gaps": 0}
 
-        if mode == "retro":
-            if frozen:
-                raise HTTPException(409, "编号已确认，历史已冻结；只能使用 forward 锚点")
-            delta = int(anchor) - last_cut
-            if abs(delta) > 50:
-                raise HTTPException(422, "burn-in 回溯一次最多 50 刀，请改用 forward 锚点")
-            from_cut = max(confirmed_until, 0) + 1
-            if delta and max_cut >= from_cut:
-                # 回溯不可逆：先做整库快照，失败就中止
-                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                await run(db.backup, db.path.parent / f"renumber-{stamp}.db")
-                changed = await run(db.renumber_apply, face, from_cut, delta, step)
-                if getattr(rt, "recognizer", None) is not None:
-                    rt.recognizer.renumber_window(from_cut, delta)
-            last_after = None if last_dist is None else last_dist + delta * step
-            next_dist = (base + (anchor - start_cut + 2) * step) if last_after is None \
-                else last_after + step
-        else:
-            if anchor < max_cut:
-                raise HTTPException(422, f"库内已到第 {max_cut} 刀；更小的刀号请用驳回候选刀处理")
-            missed = max(0, int(anchor) - max_cut)
-            next_dist = (base + (anchor - start_cut + 2) * step) if last_dist is None \
-                else last_dist + (missed + 1) * step
-            if missed:
-                await run(db.add_anchor_gap, face,
-                          last["cut_time"] if last else datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                          max_cut, int(anchor), missed, note)
+        # 第 M+1…N 刀都没入库，记为缺口（至少 1 刀）；新刀到来前重新标定时，
+        # add_anchor_gap 会替换上一次标定写的缺口
+        missed = int(anchor) - max_cut
+        next_dist = (base + (anchor - start_cut + 2) * step) if last_dist is None             else last_dist + (missed + 1) * step
+        if last is not None:
+            await run(db.add_anchor_gap, face, last["cut_time"], max_cut, int(anchor), missed, note)
 
         next_cut = int(anchor) + 1
         next_dist = round(float(next_dist), 4)
         await run(db.set_numbering, face, next_cut_no=next_cut, next_distance_m=next_dist)
-        await run(db.add_anchor, face, int(anchor), next_dist, mode=mode,
+        await run(db.add_anchor, face, int(anchor), next_dist, mode="forward",
                   operator=operator, note=note)
         if getattr(rt, "recognizer", None) is not None:
             rt.recognizer.set_anchor(next_cut, next_dist)
         rt.svc.latest_prediction = None
         prediction_msgs = await run(rt.svc.refresh_prediction)
         # 立即用新刀号重推一次 live：不等 OPC 周期，实测/预测面板标题马上变成新刀号。
-        # values 沿用最近一次 live 的读数，只改刀号/距离/编号状态（当前刀 K = anchor）。
+        # values 沿用最近一次 live 的读数，只改刀号/距离（当前刀 K = anchor）。
         live_msgs: list = []
         last_live = rt.opc_snapshot().get("live")
         if isinstance(last_live, dict) and last_live.get("values"):
-            confirmed_until = int(numbering.get("confirmed_until_cut") or 0)
-            inferred = (not bool(numbering.get("numbering_confirmed"))
-                        and int(anchor) > confirmed_until)
             fresh_live = {**last_live, "cut_no": int(anchor),
-                          "distance_m": round(next_dist - step, 4),
-                          "numbering": "inferred" if inferred else "confirmed"}
+                          "distance_m": round(next_dist - step, 4)}
             rt.opc_update(live=fresh_live)
             live_msgs = [("live", fresh_live)]
         publish(prediction_msgs + live_msgs, origin="anchor", face_id=face)
-        return {"face": face, "mode": mode, "anchor_cut": int(anchor),
+        return {"face": face, "anchor_cut": int(anchor),
                 "next_cut_no": next_cut, "next_distance_m": next_dist,
-                "changed": changed, "numbering": await run(rt.svc.numbering_info),
                 "applied_live": getattr(rt, "recognizer", None) is not None}
 
     @api.get("/faces/{face_id}/anchor")
@@ -955,34 +959,10 @@ def create_app(cfg: Config, source=None, background: bool = True,
     async def set_face_anchor(face_id: str, req: AnchorReq):
         if face_id not in registry.face_ids:
             raise HTTPException(409, "该工作面尚未加载，请先重启 serve")
-        mode = (req.mode or "forward").strip().lower()
-        if mode not in ("forward", "retro"):
-            raise HTTPException(422, "mode 只能是 forward / retro")
-        if int(req.anchor_cut) < 1:
-            raise HTTPException(422, "anchor_cut 必须 >= 1")
         rt = registry.get(face_id)
         async with rt.numbering_lock:
             async with rt.ingest_lock:
-                return await _apply_anchor(rt, int(req.anchor_cut), mode,
-                                           req.operator, req.note)
-
-    @api.post("/faces/{face_id}/numbering/confirm")
-    async def confirm_face_numbering(face_id: str, req: ConfirmNumberingReq):
-        if face_id not in registry.face_ids:
-            raise HTTPException(409, "该工作面尚未加载，请先重启 serve")
-        rt = registry.get(face_id)
-        async with rt.numbering_lock:
-            async with rt.ingest_lock:
-                max_cut = int(await run(rt.db.max_cut, face_id))
-                if max_cut <= 0:
-                    raise HTTPException(422, "还没有任何刀，无法确认编号")
-                state = await run(rt.db.confirm_numbering, face_id, max_cut)
-                await run(rt.db.add_anchor, face_id, max_cut, None, mode="confirm",
-                          operator=None, note=req.note)
-                # 确认后预测的编号角标应立即变成“已确认”：重推预测，不等下一刀/事件轮询
-                publish(await run(rt.svc.refresh_prediction), origin="confirm", face_id=face_id)
-        return {"face": face_id, "confirmed_until_cut": state["confirmed_until_cut"],
-                "numbering": await run(rt.svc.numbering_info)}
+                return await _apply_anchor(rt, int(req.anchor_cut), req.operator, req.note)
 
     @api.get("/opc/minutes")
     async def opc_minutes(start: str | None = None, end: str | None = None,
@@ -991,46 +971,38 @@ def create_app(cfg: Config, source=None, background: bool = True,
         return {"face": rt.cfg.face.id,
                 "items": await run(rt.db.list_minutes, rt.cfg.face.id, start, end, limit)}
 
-    @api.get("/opc/trend")
-    async def opc_trend(minutes: int = Query(180, ge=10, le=1440),
-                        cuts: int = Query(12, ge=3, le=60), rt=Depends(rt_dep)):
-        """OPC 快速趋势：最近 N 分钟的分钟级均值/峰值，以及最近几刀的均值/峰值。
+    @api.get("/opc/heatmap")
+    async def opc_heatmap(hours: int = Query(heatmap.DEFAULT_HOURS, ge=1, le=heatmap.MAX_HOURS),
+                          start: str | None = None, end: str | None = None,
+                          side: Literal["left", "right"] = "left", rt=Depends(rt_dep)):
+        """刀号标定辅助热力图：时间 × 支架号，格子取时间片内最小压力，叠加每刀与标定跳号。
 
-        大屏顶栏的 OPC 弹层用它画“最近数据”小图；原始 172 路分钟证据仍由
-        /opc/minutes 提供，这里在服务端先聚合，避免弹层一次传回几十万个数。
+        给了 start/end 就用起止时间（最长 7 天）；否则以最近一条分钟证据为终点往前取 hours 小时
+        （演示面的业务时间不等于墙钟，不能用 now）。
         """
-        def summarize(values):
-            valid = []
-            for raw in values or []:
-                try:
-                    value = float(raw)
-                except (TypeError, ValueError):
-                    continue
-                if 0 < value <= 100:
-                    valid.append(value)
-            if not valid:
-                return None, None
-            return round(sum(valid) / len(valid), 2), round(max(valid), 2)
-
-        start = (datetime.now() - timedelta(minutes=int(minutes))).strftime("%Y-%m-%d %H:%M:%S")
-        rows = await run(rt.db.list_minutes, rt.cfg.face.id, start, None, 20000)
-        minute_items = []
-        for row in rows:
-            avg, peak = summarize(row.get("left"))
-            if avg is None:
-                continue
-            minute_items.append({"minute": row["minute"], "avg": avg, "max": peak})
-
-        recent = await run(rt.db.recent_cuts, rt.cfg.face.id, int(cuts))
-        cut_items = []
-        for cut in reversed(recent):
-            avg, peak = summarize(cut.get("values"))
-            if avg is None:
-                continue
-            cut_items.append({"cut_no": int(cut["cut_no"]), "distance_m": cut["distance_m"],
-                              "cut_time": cut["cut_time"], "avg": avg, "max": peak})
-        return {"face": rt.cfg.face.id, "window_minutes": int(minutes),
-                "minutes": minute_items, "cuts": cut_items}
+        face = rt.cfg.face.id
+        t_end = heatmap.parse_time(end) if end else None
+        t_start = heatmap.parse_time(start) if start else None
+        if (end and t_end is None) or (start and t_start is None):
+            raise HTTPException(422, "起止时间格式应为 YYYY-MM-DD HH:MM:SS")
+        if t_end is None:
+            latest = await run(rt.db.latest_minute, face)
+            t_end = heatmap.parse_time(latest) if latest else datetime.now().replace(microsecond=0)
+        if t_start is None:
+            t_start = t_end - timedelta(hours=int(hours))
+        if t_start >= t_end:
+            raise HTTPException(422, "开始时间必须早于结束时间")
+        if (t_end - t_start) > timedelta(hours=heatmap.MAX_HOURS):
+            raise HTTPException(422, "时间范围最长 7 天")
+        s_text, e_text = t_start.strftime(heatmap.FMT), t_end.strftime(heatmap.FMT)
+        limit = int((t_end - t_start).total_seconds() // 60) + 10
+        rows = await run(rt.db.list_minutes, face, s_text, e_text, limit)
+        cuts = await run(rt.db.cuts_between, face, s_text, e_text)
+        anchors = await run(rt.db.anchor_jumps_between, face, s_text, e_text)
+        data = await run(lambda: heatmap.build_heatmap(
+            rows, start=t_start, end=t_end, n_supports=int(rt.cfg.face.n_supports),
+            side=side, cuts=cuts, anchors=anchors))
+        return {"face": face, **data}
 
     @api.get("/opc/decisions")
     async def opc_decisions(limit: int = Query(500, ge=1, le=5000), rt=Depends(rt_dep)):
@@ -1066,6 +1038,18 @@ def create_app(cfg: Config, source=None, background: bool = True,
                                 face_id, store=store, numbering=numbering, log=log.info)
         except profile_service.ProfileError as exc:
             raise _profile_error(exc) from None
+        # 导入后默认以数据文件最后一刀作为当前刀：库里编号状态已推到“末刀+1”，
+        # 这里把已运行的识别器同步过去，并清掉旧预测。
+        try:
+            fresh = await run(rt.db.get_numbering, face_id)
+            if (getattr(rt, "recognizer", None) is not None
+                    and fresh.get("next_cut_no") is not None
+                    and fresh.get("next_distance_m") is not None):
+                rt.recognizer.set_anchor(int(fresh["next_cut_no"]),
+                                         float(fresh["next_distance_m"]))
+            rt.svc.latest_prediction = None
+        except Exception:
+            log.exception("face=%s 导入后同步当前刀号失败", face_id)
         try:
             store.set_onboarding(face_id, "history_ready", "")
         except KeyError:
@@ -1685,14 +1669,8 @@ def create_app(cfg: Config, source=None, background: bool = True,
             t0 = time.perf_counter()
             snap = await run(rt.svc.status)
             latest = await run(rt.db.recent_cuts, rt.cfg.face.id, 1)
-            number_state = snap.get("numbering") or {}
-            number_until = int(number_state.get("confirmed_until_cut") or 0)
-            number_text = ("confirmed"
-                           if number_state.get("numbering_confirmed")
-                           or (latest and int(latest[0]["cut_no"]) <= number_until)
-                           else "inferred")
-            snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"],
-                                     "numbering": number_text} if latest else None),
+            snap.update({"reading": ({**_cut_summary(latest[0]), "values": latest[0]["values"]}
+                                     if latest else None),
                          "prediction": rt.svc.latest_prediction, "alerts": list(rt.svc.alerts)[:20],
                          # 当前采集周期内的实时轮廓：刷新页面/重连后实测曲线不必等到下一刀
                          "live": rt.opc_snapshot().get("live"),

@@ -23,12 +23,11 @@ def _client(tmp_path):
     return TestClient(create_app(cfg, background=False, store=cfg.store))
 
 
-def _seed(rt, n=5, *, until=5, confirmed=1, predictions=False):
+def _seed(rt, n=5, *, predictions=False):
     for i in range(1, n + 1):
         rt.db.insert_cut("40109", i, round(i * 0.865, 3), f"2026-11-18 10:{i:02d}:00",
                          [30.0 + i, 40.0 + i], "real", "approved", {})
-    rt.db.set_numbering("40109", confirmed_until_cut=until, numbering_confirmed=confirmed,
-                        next_cut_no=n + 1, next_distance_m=round((n + 1) * 0.865, 4))
+    rt.db.set_numbering("40109", next_cut_no=n + 1, next_distance_m=round((n + 1) * 0.865, 4))
     if predictions:
         rt.db.save_prediction("40109", 6, 5, "v0001", [31.0, 41.0], algorithm="RF_LSTM")
 
@@ -58,15 +57,15 @@ def test_anchor_repushes_live_and_prediction(tmp_path):
     """保存标定后：预测 target/base/gap 正确，live 立即换成新刀号，均不等 OPC 周期。"""
     with _client(tmp_path) as client:
         rt = client.app.state.registry.get("40109")
-        _seed(rt, confirmed=0)          # 未确认编号：标定跳号后当前刀应带“推断”角标
+        _seed(rt)
         _inject_model(rt)
         # 模拟此前一次 live 推送（OPC 在线时的最近一次采集）
         rt.opc_update(live={"values": [30.5, 40.5], "at": "2026-11-18 11:00:00",
-                            "cut_no": 5, "distance_m": 4.325, "numbering": "confirmed"})
+                            "cut_no": 5, "distance_m": 4.325})
         captured = _capture_publish(client.app)
 
         res = client.post("/api/v1/faces/40109/anchor",
-                          json={"anchor_cut": 420, "mode": "forward", "operator": "张三"})
+                          json={"anchor_cut": 420})
         assert res.status_code == 200, res.text
         assert res.json()["next_cut_no"] == 421
 
@@ -79,14 +78,14 @@ def test_anchor_repushes_live_and_prediction(tmp_path):
         pred_msgs = [(t, d) for _, t, d in captured if t == "prediction"]
         assert pred_msgs and pred_msgs[-1][1] is pred
 
-        # live 立即改刀号：当前刀 K=420，距离 = 下一刀距离 − 一步；推断角标如实
+        # live 立即改刀号：当前刀 K=420，距离 = 下一刀距离 − 一步
         live_msgs = [d for _, t, d in captured if t == "live"]
         assert live_msgs, "标定后应立即推送一次 live"
         live = live_msgs[-1]
         assert live["cut_no"] == 420
         assert live["distance_m"] == round(res.json()["next_distance_m"] - 0.865, 4)
         assert live["values"] == [30.5, 40.5]
-        assert live["numbering"] == "inferred"    # 420 > 已确认水位 5 且未整体确认
+        assert "numbering" not in live and "numbering" not in pred
         assert rt.opc_snapshot()["live"]["cut_no"] == 420
 
         # 接口：当初对第 K 刀做的预测可按刀号取（输出面板同一刀对比）
@@ -94,23 +93,6 @@ def test_anchor_repushes_live_and_prediction(tmp_path):
         assert r.status_code == 200
         assert r.json()["algorithms"]["RF_LSTM"]["values"] == pred["series"][0]["values"]
         assert client.get("/api/v1/predictions/5").json()["algorithms"] == {}  # 该刀无预测
-
-
-def test_confirm_numbering_republishes_prediction(tmp_path):
-    """确认编号后立即重推预测：numbering 角标随之变成 confirmed。"""
-    with _client(tmp_path) as client:
-        rt = client.app.state.registry.get("40109")
-        _seed(rt, confirmed=0)
-        _inject_model(rt)
-        captured = _capture_publish(client.app)
-
-        res = client.post("/api/v1/faces/40109/numbering/confirm", json={"note": "核对无误"})
-        assert res.status_code == 200, res.text
-        assert res.json()["confirmed_until_cut"] == 5
-        pred = rt.svc.latest_prediction
-        assert pred["target_cut"] == 6 and pred["numbering"] == "confirmed"
-        pred_msgs = [(t, d) for _, t, d in captured if t == "prediction"]
-        assert pred_msgs and pred_msgs[-1][1]["numbering"] == "confirmed"
 
 
 def test_surface_forecast_follows_numbering_and_matches_latest_prediction(tmp_path):

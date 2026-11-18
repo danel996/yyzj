@@ -61,7 +61,7 @@ import { ElMessage } from 'element-plus';
 import * as api from '@/api';
 import type { FaceConfigResponse, FaceConfigSection } from '@/api/types';
 
-const SECTIONS = ['train', 'lightgbm', 'pinn', 'pb_hgb', 'clean'] as const;
+const SECTIONS = ['train', 'lightgbm', 'pb_hgb', 'pinn', 'clean'] as const;
 const LABELS: Record<string, string> = {
   train: '通用训练',
   lightgbm: 'LightGBM',

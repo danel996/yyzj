@@ -7,7 +7,10 @@
 判刀规则：
 - 一帧里有效支架不足一半，整帧忽略（读数不完整，不能拿来比较）；
 - 与“上一刀快照”在共同有效的支架上逐点比较，任意一架不同即视为变化；
-- 变化的新帧必须**连续两帧一致**才确认新刀（去抖：避免读到 mock/服务器写到一半的混合帧）；
+- 整帧所有支架的“源时间”（OPC SourceTimestamp，秒级）都相同时，说明这一帧是一次性写完的完整帧，
+  **当轮直接确认新刀**，刀号与实测曲线同步变化（mock 每帧所有点位用同一个时间戳写入，
+  两帧至少相隔 5 秒，秒级精度足以区分新旧帧）；
+- 否则（源时间缺失或不一致，可能读到写到一半的混合帧）变化的新帧必须**连续两帧一致**才确认新刀；
 - 新刀时间取该稳定帧第一次出现的时刻；
 - 重启后第一帧与上一刀相同则不重复计刀（上一刀快照存在 state 里；state 丢失时
   由 `seed()` 用库里最后一刀的压力补上）。
@@ -38,6 +41,16 @@ def _same(a, b) -> bool:
         if abs(float(x) - float(y)) > EPS:
             return False
     return shared > 0
+
+
+def _atomic_frame(df) -> bool:
+    """整帧每个支架都有源时间且全部相同：一次性写完的完整帧。"""
+    if "源时间" not in df.columns or df.empty:
+        return False
+    stamps = df["源时间"].tolist()
+    if any(pd.isna(x) or not str(x).strip() for x in stamps):
+        return False
+    return len({str(x).strip() for x in stamps}) == 1
 
 
 class SnapshotService(CutTracker):
@@ -87,6 +100,11 @@ class SnapshotService(CutTracker):
             if cand is not None:
                 self.st["snapshot_cand"] = None
                 self.save()
+            return
+        if _atomic_frame(df):
+            # 完整帧：不必等下一轮，当轮确认，避免刀号比曲线晚一个采集周期
+            self._commit({"t": rec["t"], "l": left, "r": rec["r"],
+                          "source_time": rec.get("source_time")})
             return
         if cand is None or not _same(left, cand["l"]):
             # 与上一刀不同，但还没连续两帧一致：先记为候选

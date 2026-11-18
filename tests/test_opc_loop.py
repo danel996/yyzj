@@ -131,21 +131,14 @@ def test_live_payload_maps_supports_and_skips_invalid(tmp_path):
         def numbering_snapshot(self):
             return {"next_cut_no": 12, "next_distance_m": 9.93}
 
-    payload = opc_loop._live_payload(cfg, _Rec(), rows, {"confirmed_until_cut": 10,
-                                                          "numbering_confirmed": 0})
+    payload = opc_loop._live_payload(cfg, _Rec(), rows)
     assert payload == {
         "values": [31.2, None, None],
         "at": "2026-11-13 09:00:00",
         "cut_no": 11,                                  # 当前刀 = next_cut_no − 1
         "distance_m": round(9.93 - cfg.face.step_m, 6),
-        "numbering": "inferred",                       # 11 > 已确认水位 10 且未确认
     }
     assert opc_loop._live_payload(cfg, _Rec(), []) is None
-
-    # 已确认编号（confirmed 到位）时当前刀角标为 confirmed
-    payload = opc_loop._live_payload(cfg, _Rec(), rows, {"confirmed_until_cut": 11,
-                                                         "numbering_confirmed": 1})
-    assert payload["numbering"] == "confirmed"
 
 
 def test_opc_loop_reconnects_on_event(tmp_path, monkeypatch):

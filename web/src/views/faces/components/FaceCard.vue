@@ -163,6 +163,7 @@ import {
   FACE_NEXT_LABELS,
   resolveFaceSetup,
   resolveFaceState,
+  trainingActionLabel,
   type FaceNextAction
 } from '@/utils/faceState';
 
@@ -207,7 +208,7 @@ const primaryText = computed(() => {
   const t = training.value;
   if (t?.state === 'running' && t.ready < t.total) return `训练中 ${t.ready}/${t.total} · 查看 →`;
   if (t?.retryable) {
-    return t.state === 'partial' ? '重试未就绪算法 →' : '重新训练 →';
+    return `${trainingActionLabel(t.state)} →`;
   }
   if (setup.value.next === 'restart') return '重启 serve 加载';
   return `${nextLabel.value} →`;
@@ -218,7 +219,7 @@ const trainingWarning = computed(() => {
   if (!props.face.loaded || props.face.restart_required) return '';
   switch (t.state) {
     case 'not_started':
-      return '历史已保存，训练尚未提交；请点击“重新训练”';
+      return '历史已保存，训练尚未开始；请点击“开始训练”';
     case 'failed':
       return t.message ? `训练未完成：${t.message}` : '训练失败或已中断；请点击“重新训练”';
     case 'cancelled':

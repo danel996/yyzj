@@ -3,6 +3,7 @@ import type { HydraulicCut, LiveReading, Prediction } from '@/api/types';
 import {
   actualPanelSub,
   actualPanelTitle,
+  currentCutDistance,
   currentCutNo,
   outputPanelSub,
   predictionPanelSub,
@@ -19,7 +20,6 @@ function reading(overrides: Partial<HydraulicCut> = {}): HydraulicCut {
     distance_m: 350.3,
     cut_time: '2026-11-18 10:00:00',
     values: [30.0, 31.0],
-    numbering: 'confirmed',
     ...overrides
   };
 }
@@ -56,31 +56,30 @@ describe('currentCutNo（当前刀 K）', () => {
 });
 
 describe('实测面板标题与副标题', () => {
-  it('有 live：标题「第 K 刀」，副标题「实时 · hh:mm:ss」', () => {
-    expect(actualPanelTitle(420, true)).toBe('第 420 刀');
-    expect(actualPanelSub(live(), reading(), 420, true, 'confirmed')).toBe('实时 · 15:04:05');
+  it('有 live：标题「第 K 刀 · 推进 X m」，副标题「实时 · hh:mm:ss」', () => {
+    const l = live({ distance_m: 363.3 });
+    expect(actualPanelTitle(420, true, currentCutDistance(l, reading(), 420)))
+      .toBe('第 420 刀 · 推进 363.3 m');
+    expect(actualPanelSub(live(), reading(), 420, true)).toBe('实时 · 15:04:05');
   });
 
   it('没有 live：标题「第 K 刀」，副标题画第 K 刀落库那一帧', () => {
     const r = reading({ cut_no: 420, distance_m: 363.3, cut_time: '2026-11-18 14:00:00' });
-    expect(actualPanelTitle(420, true)).toBe('第 420 刀');
-    expect(actualPanelSub(null, r, 420, true, 'confirmed')).toBe('落库 · 363.3 m · 14:00:00');
+    expect(actualPanelTitle(420, true, currentCutDistance(null, r, 420))).toBe('第 420 刀 · 推进 363.3 m');
+    expect(actualPanelSub(null, r, 420, true)).toBe('落库 · 14:00:00');
   });
 
   it('跳号且没有数据（K > 库内末刀且没有 live）：标题带「暂无数据」，副标题注明显示的是第 M 刀', () => {
-    expect(actualPanelTitle(420, false)).toBe('第 420 刀 · 暂无数据');
-    expect(actualPanelSub(null, reading(), 420, false, 'inferred'))
-      .toBe('显示的是第 405 刀 · 刀号推断中');
+    expect(actualPanelTitle(420, false, currentCutDistance(null, reading(), 420))).toBe('第 420 刀 · 暂无数据');
+    expect(currentCutDistance(null, reading(), 420)).toBeNull();   // 第 405 刀的距离不冒充第 420 刀
+    expect(actualPanelTitle(420, true)).toBe('第 420 刀');           // 距离未知时只显示刀号
+    expect(actualPanelSub(null, reading(), 420, false))
+      .toBe('显示的是第 405 刀');
   });
 
   it('副标题不再出现「采集中」的提法', () => {
-    const text = actualPanelSub(live(), reading(), 420, true, 'confirmed');
+    const text = actualPanelSub(live(), reading(), 420, true);
     expect(text).not.toContain('采集中');
-  });
-
-  it('编号推断时带角标，已确认时不带', () => {
-    expect(actualPanelSub(live(), reading(), 420, true, 'inferred')).toContain('刀号推断中');
-    expect(actualPanelSub(live(), reading(), 420, true, 'confirmed')).not.toContain('刀号推断中');
   });
 });
 
@@ -91,10 +90,15 @@ describe('预测面板标题与副标题', () => {
     expect(predictionPanelSub(p)).toBe('基准第 405 刀实测');
   });
 
+  it('有目标刀推进距离时标题带距离', () => {
+    const p = prediction({ target_cut: 406, target_distance_m: 351.19 });
+    expect(predictionPanelTitle(p)).toBe('第 406 刀 · 推进 351.2 m');
+  });
+
   it('gap_cuts > 0 时副标题加“跨缺口 N 刀，仅供参考”', () => {
-    const p = prediction({ target_cut: 421, base_cut: 405, gap_cuts: 15, numbering: 'inferred' });
+    const p = prediction({ target_cut: 421, base_cut: 405, gap_cuts: 15 });
     expect(predictionPanelSub(p))
-      .toBe('基准第 405 刀实测 · 跨缺口 15 刀，仅供参考 · 刀号推断中');
+      .toBe('基准第 405 刀实测 · 跨缺口 15 刀，仅供参考');
   });
 
   it('没有预测时给出等待文案', () => {
@@ -105,10 +109,6 @@ describe('预测面板标题与副标题', () => {
 
 describe('输出面板表头（同一刀对比）', () => {
   it('表头为「#K 实测 vs #K 预测（基准 #K−1）」', () => {
-    expect(outputPanelSub(420, 'confirmed')).toBe('#420 实测 vs #420 预测（基准 #419）');
-  });
-
-  it('编号推断时带角标', () => {
-    expect(outputPanelSub(420, 'inferred')).toContain('刀号推断中');
+    expect(outputPanelSub(420)).toBe('#420 实测 vs #420 预测（基准 #419）');
   });
 });

@@ -1,13 +1,9 @@
-"""刀号锚点：向前/回溯、缺口、确认门禁、预测/版本迁移与分钟证据。"""
-from datetime import datetime
-
+"""刀号标定：只影响下一刀、必须大于库内末刀、缺口记录与替换、分钟证据。"""
 from fastapi.testclient import TestClient
 
 from tests._util import load_test_config
 from yyzj.server.app import create_app
-from yyzj.server.numbering import estimate_missed, production_hours
 from yyzj.storage.db import Db
-from yyzj.trainer.core import _confirmed_cuts
 
 
 def _client(tmp_path):
@@ -15,114 +11,74 @@ def _client(tmp_path):
     return TestClient(create_app(cfg, background=False, store=cfg.store))
 
 
-def _seed(rt, n=5, *, until=5, confirmed=1, predictions=False):
+def _seed(rt, n=5):
     for i in range(1, n + 1):
         rt.db.insert_cut("40109", i, round(i * 0.865, 3), f"2026-11-18 10:{i:02d}:00",
                          [30.0 + i, 40.0 + i], "real", "approved", {})
-    rt.db.set_numbering("40109", confirmed_until_cut=until, numbering_confirmed=confirmed,
-                        next_cut_no=n + 1, next_distance_m=round((n + 1) * 0.865, 4))
-    if predictions:
-        rt.db.save_prediction("40109", 6, 5, "v1", [31.0, 41.0])
-        rt.db.add_version("v0001", "40109", "active", "full", 1, 5, False, {}, algorithm="RF_LSTM")
+    rt.db.set_numbering("40109", next_cut_no=n + 1, next_distance_m=round((n + 1) * 0.865, 4))
 
 
-def test_anchor_forward_records_gap_and_distance(tmp_path):
+def test_anchor_records_gap_and_distance(tmp_path):
     with _client(tmp_path) as client:
         rt = client.app.state.registry.get("40109")
         _seed(rt)
         info = client.get("/api/v1/faces/40109/anchor").json()
         assert info["last_cut"]["cut_no"] == 5
-        assert info["next_cut_no"] == 6
-        assert info["numbering"]["numbering"] == "confirmed"
+        assert info["current_cut"] == 5 and info["next_cut_no"] == 6
+        assert info["min_anchor_cut"] == 6
 
-        res = client.post("/api/v1/faces/40109/anchor", json={
-            "anchor_cut": 8, "operator": "张三", "note": "班报 8 刀", "mode": "forward"})
+        res = client.post("/api/v1/faces/40109/anchor", json={"anchor_cut": 8})
         assert res.status_code == 200, res.text
         body = res.json()
         assert body["next_cut_no"] == 9
-        # 距上一刀 5 -> 锚点 8：补 3 刀 + 下一刀 1 刀
+        # 末刀 5 -> 标定 8：6、7、8 三刀未入库 + 下一刀 9，共 4 步
         assert body["next_distance_m"] == round(5 * 0.865 + 4 * 0.865, 4)
         assert body["applied_live"] is False
-        state = rt.db.get_numbering("40109")
-        assert state["next_cut_no"] == 9
+        assert rt.db.get_numbering("40109")["next_cut_no"] == 9
         gaps = rt.db.list_gaps("40109")
-        assert gaps[0]["confirmed_missing"] == 3
+        assert len(gaps) == 1 and gaps[0]["confirmed_missing"] == 3
         assert rt.db.list_anchors("40109")[0]["anchor_cut"] == 8
 
-        # 再次查询应反映最新下一刀
         info = client.get("/api/v1/faces/40109/anchor").json()
-        assert info["next_cut_no"] == 9
+        assert info["current_cut"] == 8 and info["next_cut_no"] == 9
+        assert info["min_anchor_cut"] == 6     # 基准仍是库内末刀，不是上一次标定值
 
 
-def test_anchor_forward_rejects_smaller_number(tmp_path):
+def test_anchor_must_exceed_last_cut(tmp_path):
     with _client(tmp_path) as client:
         rt = client.app.state.registry.get("40109")
         _seed(rt)
-        res = client.post("/api/v1/faces/40109/anchor",
-                          json={"anchor_cut": 4, "mode": "forward"})
-        assert res.status_code == 422
-        assert "驳回" in res.json()["detail"]
+        for cut in (4, 5):
+            res = client.post("/api/v1/faces/40109/anchor", json={"anchor_cut": cut})
+            assert res.status_code == 422
+            assert res.json()["detail"] == "刀号必须大于库内末刀第 5 刀"
+        assert rt.db.list_anchors("40109") == []
 
 
-def test_anchor_retro_then_confirm_freezes(tmp_path):
+def test_reanchor_before_new_cut_replaces_gap(tmp_path):
+    """新刀到来前重新标定（纠正手误）：旧标定的缺口作废，只留最后一次的。"""
     with _client(tmp_path) as client:
         rt = client.app.state.registry.get("40109")
-        # burn-in：没有历史确认水位
-        _seed(rt, until=0, confirmed=0, predictions=True)
-        res = client.post("/api/v1/faces/40109/anchor",
-                          json={"anchor_cut": 7, "mode": "retro", "operator": "李四"})
-        assert res.status_code == 200, res.text
-        body = res.json()
-        assert body["next_cut_no"] == 8
-        assert body["changed"]["cuts"] == 5
-        cuts = rt.db.list_cuts("40109", limit=10)
-        assert [c["cut_no"] for c in cuts] == [3, 4, 5, 6, 7]
-        assert cuts[-1]["distance_m"] == round(7 * 0.865, 3)
-        # 预测与版本区间一起平移
-        assert rt.db.get_predictions("40109", 8), "prediction 6 -> 8"
-        assert rt.db.active_version("40109")["train_to_cut"] == 7
-        assert list(rt.db.path.parent.glob("renumber-*.db")), "回溯前应有整库快照"
-
-        confirm = client.post("/api/v1/faces/40109/numbering/confirm", json={})
-        assert confirm.status_code == 200, confirm.text
-        assert confirm.json()["confirmed_until_cut"] == 7
-        assert rt.db.get_numbering("40109")["numbering_confirmed"] == 1
-
-        frozen = client.post("/api/v1/faces/40109/anchor",
-                             json={"anchor_cut": 8, "mode": "retro"})
-        assert frozen.status_code == 409
+        _seed(rt)
+        assert client.post("/api/v1/faces/40109/anchor", json={"anchor_cut": 4200}).status_code == 200
+        assert client.post("/api/v1/faces/40109/anchor", json={"anchor_cut": 9}).status_code == 200
+        gaps = rt.db.list_gaps("40109")
+        assert len(gaps) == 1 and gaps[0]["cuts_after"] == 9 and gaps[0]["confirmed_missing"] == 4
+        assert rt.db.get_numbering("40109")["next_cut_no"] == 10
+        # 改成最小合法值“末刀 + 1”：缺口只剩第 6 刀
+        assert client.post("/api/v1/faces/40109/anchor", json={"anchor_cut": 6}).status_code == 200
+        gaps = rt.db.list_gaps("40109")
+        assert len(gaps) == 1 and gaps[0]["confirmed_missing"] == 1
+        assert rt.db.get_numbering("40109")["next_cut_no"] == 7
 
 
-def test_confirm_requires_data(tmp_path):
-    with _client(tmp_path) as client:
-        res = client.post("/api/v1/faces/40109/numbering/confirm", json={})
-        assert res.status_code == 422
-
-
-def test_renumber_apply_avoids_primary_key_collision(tmp_path):
-    db = Db(tmp_path / "var" / "yyzj.db")
-    for i in (1, 2, 3, 4):
-        db.insert_cut("f", i, i * 0.865, "2026-11-18 10:00:00", [1.0], "real", "approved", {})
-    db.save_prediction("f", 3, 2, "v1", [1.0])
-    db.add_version("v0001", "f", "active", "full", 1, 4, False, {}, algorithm="RF_LSTM")
-    out = db.renumber_apply("f", 3, 1, 0.865)
-    assert out["cuts"] == 2
-    rows = db.list_cuts("f", limit=10)
-    assert [c["cut_no"] for c in rows] == [1, 2, 4, 5]
-    assert rows[-1]["distance_m"] == round(5 * 0.865, 3)
-    assert db.get_predictions("f", 4) and not db.get_predictions("f", 3)
-    assert db.active_version("f")["train_from_cut"] == 1
-    assert db.active_version("f")["train_to_cut"] == 5
-
-
-def test_training_gate_only_uses_confirmed_cuts(tmp_path):
+def test_count_confirmed_cuts_ignores_legacy_gate(tmp_path):
+    """编号门禁已取消：老库里遗留的 confirmed_until_cut 不再限制识别训练的刀数。"""
     db = Db(tmp_path / "var" / "yyzj.db")
     for i in (1, 2, 3):
         db.insert_cut("f", i, i * 0.865, "2026-11-18 10:00:00", [1.0], "real", "approved", {})
     db.set_numbering("f", confirmed_until_cut=2, numbering_confirmed=0)
-    assert [c["cut_no"] for c in _confirmed_cuts(db, "f", db.all_cuts("f"))] == [1, 2]
-    db.confirm_numbering("f", 3)
-    assert [c["cut_no"] for c in _confirmed_cuts(db, "f", db.all_cuts("f"))] == [1, 2, 3]
+    assert db.count_confirmed_cuts("f") == 3
 
 
 def test_minutes_evidence_upsert_and_prune(tmp_path):
@@ -137,21 +93,32 @@ def test_minutes_evidence_upsert_and_prune(tmp_path):
     assert len(db.list_minutes("f")) == 1
 
 
-def test_production_hours_excludes_maintenance():
-    start = datetime(2026, 11, 18, 6, 0, 0)
-    end = datetime(2026, 11, 18, 18, 0, 0)
-    assert production_hours(start, end, 8, 16) == 4.0
-    # 关闭检修 = 全部生产
-    assert production_hours(start, end, 0, 0) == 12.0
-    # 跨零点 22-6
-    s2 = datetime(2026, 11, 18, 20, 0, 0)
-    e2 = datetime(2026, 11, 19, 10, 0, 0)
-    assert production_hours(s2, e2, 22, 6) == 6.0
+def test_demo_start_endpoint_sends_next_cut_to_mock(tmp_path, monkeypatch):
+    """演示面进入大屏：把“面的下一刀 + 演示出刀间隔”发给 mock；非演示面拒绝；连不上返回 502。"""
+    from yyzj.ingest.opcua import client as opc_client
 
+    sent = []
 
-def test_estimate_missed_returns_range():
-    now = datetime(2026, 11, 18, 12, 0, 0)
-    last = datetime(2026, 11, 18, 8, 0, 0)   # 全在检修窗内
-    est = estimate_missed(last, now, start_hour=8, end_hour=16, nominal_minutes=90)
-    assert est["production_hours"] == 0.0
-    assert est["missed"] == 0
+    async def fake_send(source, start_cut, hold_seconds):
+        sent.append((start_cut, hold_seconds))
+        return "running"
+
+    with _client(tmp_path) as client:
+        rt = client.app.state.registry.get("40109")
+        _seed(rt)
+        url = "/api/v1/opc/demo/start?face=40109"
+        monkeypatch.setattr(opc_client, "send_demo_start", fake_send)
+        assert client.post(url).status_code == 409          # 现场面不是演示面
+        rt.cfg.source.tag = "mock"
+        rt.cfg.source.demo_cut_seconds = 30
+        res = client.post(url)
+        assert res.status_code == 200, res.text
+        assert res.json()["start_cut"] == 6 and res.json()["mock_state_label"] == "回放中"
+        assert sent == [(6, 30.0)]
+
+        async def unreachable(source, start_cut, hold_seconds):
+            raise ConnectionError("refused")
+
+        monkeypatch.setattr(opc_client, "send_demo_start", unreachable)
+        res = client.post(url)
+        assert res.status_code == 502 and "opcua_mock_server.bat" in res.json()["detail"]

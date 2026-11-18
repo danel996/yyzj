@@ -91,8 +91,6 @@ def test_mutations_do_not_require_login(client):
 def test_ingest_ws_and_review(client):
     svc = client.app.state.svc
     face_id = client.app.state.registry.default_face
-    # burn-in 门禁：操作员确认编号后，新刀才参与预测评分（evaluation）
-    client.app.state.registry.get(face_id).db.confirm_numbering(face_id, 434)
     with client.websocket_connect("/ws/realtime") as ws:
         snap = json.loads(ws.receive_text())
         assert snap["type"] == "snapshot" and snap["data"]["n_supports"] == 172

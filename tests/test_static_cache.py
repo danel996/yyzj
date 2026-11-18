@@ -36,3 +36,16 @@ def test_api_responses_are_not_marked_cacheable(tmp_path):
         r = client.get("/api/v1/healthz")
         assert r.status_code == 200
         assert "cache-control" not in r.headers
+
+
+def test_spa_fallback_blocks_path_traversal(tmp_path):
+    """兜底路由不能读到 web/dist 之外的文件（如配置库里的 OPC 密码）。"""
+    client_ctx = _client(tmp_path)               # 先建 web/dist，再放 dist 之外的文件
+    (tmp_path / "web" / "secret.txt").write_text("TOP-SECRET", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("TOP-SECRET", encoding="utf-8")
+    with client_ctx as client:
+        for url in ("/..%2Fsecret.txt", "/..%2F..%2Fsecret.txt", "/%2e%2e%2f%2e%2e%2fsecret.txt",
+                    "/assets/..%2F..%2Fsecret.txt"):
+            r = client.get(url)
+            assert "TOP-SECRET" not in r.text, url
+            assert r.status_code == 200 and "<html>" in r.text      # 退回入口页，不泄露文件

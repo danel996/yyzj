@@ -1,6 +1,6 @@
 @echo off
 rem OPC UA mock: replay REAL 40109 data cut by cut (no noise, no random walk, no fake data).
-rem Data: datas\40109mock_401-422cut.xlsx (cuts 401-422 of the original 40109 table);
+rem Data: datas\40109mock_401-422*.xlsx (cuts 401-422 of the original 40109 table);
 rem cuts 1-400 are imported as history data when the face is created.
 rem
 rem Standalone: the mock does NOT read config\yyzj.db and needs no face. It waits (all points -1,

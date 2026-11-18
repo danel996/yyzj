@@ -1744,8 +1744,9 @@ def create_app(cfg: Config, source=None, background: bool = True,
         async def spa_fallback(path: str):
             if path.startswith(("api/", "ws/", "docs", "openapi.json", "redoc")):
                 raise HTTPException(404)
-            target = dist / path
-            if path and target.is_file():
+            # 解析后必须仍在 dist 内：否则 /..%2F..%2Fconfig/yyzj.db 能读到站点目录之外的文件（含 OPC 密码）
+            target = (dist / path).resolve()
+            if path and target.is_file() and target.is_relative_to(dist.resolve()):
                 return FileResponse(target)
             return FileResponse(dist / "index.html")
 

@@ -10,7 +10,7 @@
 开发/应急命令：
 
     python run.py trainer ... # 训练器 CLI；现场请用页面“系统运维”
-    python run.py sim ...     # OPC mock：逐刀回放 40109 真实数据（--face auto 按演示面配置出刀）
+    python run.py sim ...     # OPC mock：逐刀回放 40109 真实数据（等 serve 的开始指令，--start-cut 可跳过等待）
     python run.py reset ...   # 删除运行数据；现场请用页面的清空/删除操作
 
 所有命令都支持 `--config-db <path>`（默认 `config/yyzj.db`）；不再读取 TOML。

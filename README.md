@@ -359,9 +359,8 @@ package-deploy.bat
 
 ```text
 config/yyzj.db              # 中心配置库：全局配置、工作面、任务、进程、审计
-var/faces/<face_id>/        # 每个面独立的业务库、模型版本、识别状态
+var/faces/<face_id>/        # 每个面独立的业务库、模型版本、识别状态、history.xlsx
 var/logs/                   # serve/trainer/任务日志，行内带 face=<id>
-datas/uploads/<face_id>/    # 上传的历史 xlsx
 ```
 
 - 配置库路径可用 `--config-db` 或 `YYZJ_CONFIG_DB` 指定，默认 `config/yyzj.db`；
@@ -1006,7 +1005,7 @@ var/                       运行期数据（不入库）
 | `POST /faces`                                    | 新建工作面；保存后需重启 `serve` |
 | `PUT /faces/{id}`                                | 修改工作面；按字段矩阵热应用或返回 `restart_required`；`revision` 冲突返回 409 |
 | `DELETE /faces/{id}?confirm=&delete_data=`       | 删除工作面；可同时删除 `var/faces/<id>/` |
-| `POST /faces/{id}/history?filename=`             | 原始字节上传 xlsx，解析到 `datas/uploads/<id>/` |
+| `POST /faces/{id}/history?filename=`             | 原始字节上传 xlsx，保存为该面工作区的 `history.xlsx`（不再在 `datas/uploads` 留副本） |
 | `POST /faces/{id}/bootstrap`                     | 提交 bootstrap 任务（算法列表、force） |
 | `POST /faces/{id}/reset`                         | 清空该面运行数据，保留配置 |
 | `GET /jobs` / `GET /jobs/{id}`                   | 任务列表/详情（进度、消息、日志尾部） |

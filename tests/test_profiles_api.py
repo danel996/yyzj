@@ -49,7 +49,7 @@ def test_face_list_overview_fields(tmp_path):
         assert row["history_imported"] is True
         health = client.get("/api/v1/healthz").json()
         assert isinstance(health["pid"], int)
-        assert health["data_dir"] == "datas/uploads"
+        assert health["data_dir"] == "var/faces"
         assert health["data_writable"] is True
 
 

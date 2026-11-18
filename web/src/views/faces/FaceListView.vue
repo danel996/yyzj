@@ -244,7 +244,7 @@ const checks = computed<CheckItem[]>(() => {
             ? '不可写'
             : '—'
         : '读取中',
-      meta: `${health.value?.data_dir || 'datas/uploads'} · 剩余 ${health.value?.data_free_gb ?? '—'} GB`
+      meta: `${health.value?.data_dir || 'var/faces'} · 剩余 ${health.value?.data_free_gb ?? '—'} GB`
     }
   ];
 });

@@ -7,7 +7,6 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
 from string import Formatter
 
@@ -600,10 +599,10 @@ def parse_xlsx(cfg: Config, raw: bytes, filename: str, target: str = "new",
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}|new", target or "new"):
         raise ProfileError([{"field": "target", "message": "target 非法"}], status=400)
     target = target or "new"
-    out_dir = cfg.path("datas/uploads") / target
+    # 不再在 datas/uploads 留备份：上传文件就是该面的工作输入，放在面工作区里。
+    out_dir = cfg.workspaces_dir / target
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = out_dir / f"{stamp}-{safe}"
+    path = out_dir / "history.xlsx"
     path.write_bytes(raw)
     try:
         sheets = pd.read_excel(path, sheet_name=None, header=None)
@@ -630,7 +629,10 @@ def parse_xlsx(cfg: Config, raw: bytes, filename: str, target: str = "new",
         )
         if len(table) == 0:
             raise ProfileError([{"field": "file", "message": "历史表没有数据行"}])
-        rel = path.relative_to(cfg.base_dir).as_posix()
+        try:
+            rel = path.relative_to(cfg.base_dir).as_posix()
+        except ValueError:
+            rel = str(path)
         last_cut = int(table.cut_no[-1])
         last_dist = round(float(table.distance_m[-1]), 3) if np.isfinite(table.distance_m[-1]) else 0.0
         start_cut = max(int(db_max_cut), last_cut) + 1

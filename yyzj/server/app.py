@@ -394,7 +394,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
     @api.get("/healthz")
     async def healthz():
         loaded = app.state.svc is not None and app.state.svc.model is not None
-        data_dir = cfg.path("datas/uploads")
+        data_dir = cfg.workspaces_dir
         writable = False
         free_gb = None
         with contextlib.suppress(OSError):
@@ -404,7 +404,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
         return {"ok": True, "model_loaded": loaded,
                 "faces": registry.face_ids, "boot_id": app.state.boot_id,
                 "restart_required": store.global_digest() != app.state.boot_digest,
-                "pid": os.getpid(), "data_dir": "datas/uploads",
+                "pid": os.getpid(), "data_dir": "var/faces",
                 "data_writable": writable, "data_free_gb": free_gb}
 
     def _client(request: Request) -> str:
@@ -753,9 +753,6 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 with contextlib.suppress(OSError):
                     log_path.unlink()
         if delete_data:
-            uploads = cfg.path("datas/uploads") / face_id
-            if uploads.exists():
-                shutil.rmtree(uploads)
             target = cfg.workspaces_dir / face_id
             if target.exists():
                 shutil.rmtree(target)

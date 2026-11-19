@@ -272,3 +272,93 @@ def test_history_import_holds_ingest_lock(tmp_path, monkeypatch):
         assert seen["locked_during_import"] is True
         assert not rt.ingest_lock.locked()                               # 导入完成后释放
         assert rt.db.max_cut("40109") > 0
+
+
+# ---------- P2-1 识别 state 路径要能整目录拷贝 ----------
+
+def test_portable_path_and_state_normalization(tmp_path):
+    from pathlib import Path
+    from yyzj.config import normalize_state_path, portable_path
+    base = tmp_path / "proj"
+    ws = base / "var" / "faces"
+    (ws / "f1").mkdir(parents=True)
+
+    assert portable_path(ws / "f1" / "s.json", base) == "var/faces/f1/s.json"      # 项目内：相对路径、正斜杠
+    outside = tmp_path / "elsewhere" / "s.json"
+    assert portable_path(outside, base) == str(outside)                              # 项目外：保持绝对
+    assert portable_path("var/faces/f1/s.json", base) == "var/faces/f1/s.json"
+
+    # 旧库里的绝对路径指向拷贝前的位置：文件名和工作面目录对得上 → 改用当前工作区下的默认位置
+    stale = tmp_path / "old_machine" / "proj" / "var" / "faces" / "f1" / "recognizer_state.json"
+    assert normalize_state_path(str(stale), "f1", ws, base) == "var/faces/f1/recognizer_state.json"
+    # 已在当前工作区内的绝对路径：只是改成相对写法，指向不变
+    inside = ws / "f1" / "recognizer_state.json"
+    assert normalize_state_path(str(inside), "f1", ws, base) == "var/faces/f1/recognizer_state.json"
+    # 用户明确配置的其他路径不动
+    custom = tmp_path / "custom" / "my_state.json"
+    assert normalize_state_path(str(custom), "f1", ws, base) == str(custom)
+    assert normalize_state_path("", "f1", ws, base) == ""
+
+
+def test_load_config_rebases_stale_absolute_state(tmp_path):
+    from yyzj.config import load_config
+    from yyzj.config_store import ConfigStore
+    store = ConfigStore(tmp_path / "config" / "yyzj.db")
+    payload = face_payload(tmp_path, fid="40109")
+    payload["recognizer"] = dict(payload["recognizer"])
+    payload["recognizer"]["state"] = str(tmp_path / "old_machine" / "var" / "faces" / "40109" / "recognizer_state.json")
+    store.create_face(payload)
+    cfg = load_config(store=store, overrides={"base_dir": tmp_path,
+                                              "paths": {"workspaces_dir": str(tmp_path / "var" / "faces")}})
+    state = cfg.faces["40109"].recognizer.state
+    assert state == "var/faces/40109/recognizer_state.json"
+    assert cfg.path(state) == tmp_path / "var" / "faces" / "40109" / "recognizer_state.json"
+    # 库里的原值没有被改写（只在读取时规范化）
+    from yyzj.server.profiles import diff_profiles, profile_from_payload, with_normalized_state
+    raw = profile_from_payload(store.get_face("40109"))
+    assert raw.recognizer.state != state
+    # 详情/更新两侧都规范化后，旧库工作面保存时不会把 state 的两种写法当成“被修改”
+    impact = diff_profiles(with_normalized_state(raw, cfg), cfg.faces["40109"])
+    changed = impact["blocked"] + impact["restart_required"] + impact["hot"] + impact["display"]
+    assert "recognizer.state" not in changed
+
+
+def test_create_face_stores_relative_state(tmp_path):
+    from fastapi.testclient import TestClient
+    from yyzj.server.app import create_app
+    cfg = load_test_config(tmp_path, fid="40109", overrides={"base_dir": tmp_path})
+    with TestClient(create_app(cfg, background=False, store=cfg.store)) as client:
+        payload = dict(client.get("/api/v1/faces/40109").json()["profile"])
+        payload["id"] = "newface"
+        payload["name"] = "new face"
+        payload["recognizer"] = dict(payload["recognizer"])
+        payload["recognizer"]["state"] = ""                                   # 让服务端生成默认位置
+        payload["source"] = dict(payload["source"])
+        res = client.post("/api/v1/faces", json=payload)
+        assert res.status_code == 200, res.text
+        stored = cfg.store.get_face("newface")["recognizer"]["state"]
+        assert stored == "var/faces/newface/recognizer_state.json"              # 不再是 D:\...\ 的绝对路径
+
+
+def test_legacy_absolute_state_face_can_still_be_saved(tmp_path):
+    """旧库里存着绝对路径的工作面：详情返回规范化后的路径，原样保存不会被当成修改 state。"""
+    from fastapi.testclient import TestClient
+    from yyzj.config_store import ConfigStore
+    from yyzj.config import load_config
+    from yyzj.server.app import create_app
+    store = ConfigStore(tmp_path / "config" / "yyzj.db")
+    payload = face_payload(tmp_path, fid="40109")
+    payload["recognizer"] = dict(payload["recognizer"])
+    payload["recognizer"]["state"] = str(tmp_path / "old_machine" / "var" / "faces" / "40109" / "recognizer_state.json")
+    store.create_face(payload)
+    cfg = load_config(store=store, overrides={"base_dir": tmp_path,
+                                              "paths": {"workspaces_dir": str(tmp_path / "var" / "faces"),
+                                                        "var_dir": str(tmp_path / "var" / "faces" / "40109")}})
+    with TestClient(create_app(cfg, background=False, store=store)) as client:
+        detail = client.get("/api/v1/faces/40109").json()
+        assert detail["profile"]["recognizer"]["state"] == "var/faces/40109/recognizer_state.json"
+        body = dict(detail["profile"])
+        body["name"] = "renamed"
+        body["revision"] = detail["revision"]
+        res = client.put("/api/v1/faces/40109", json=body)
+        assert res.status_code == 200, res.text

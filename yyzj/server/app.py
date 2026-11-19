@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.gzip import GZipMiddleware
 
 from yyzj.config import (Config, FACE_REVIEW_KEYS, FaceProfile, REMOVED_GLOBAL_KEYS,
-                         SourceCfg, default_global_sections, load_config)
+                         SourceCfg, default_global_sections, load_config, portable_path)
 from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, smoke_check,
@@ -648,7 +648,9 @@ def create_app(cfg: Config, source=None, background: bool = True,
             rec["id"] = _plugins.DEFAULT_ID
         state = str(rec.get("state") or "")
         if not state or "pending" in state:
-            rec["state"] = str(cfg.workspaces_dir / payload["id"] / "recognizer_state.json")
+            # 存相对路径：整目录拷贝部署后仍然有效（绝对路径会指向旧位置，识别状态丢失）
+            rec["state"] = portable_path(cfg.workspaces_dir / payload["id"] / "recognizer_state.json",
+                                         cfg.base_dir)
         payload["recognizer"] = rec
         res = await run(profile_service.validate_payload, cfg, payload, None, registry, store)
         if not res["ok"]:
@@ -713,9 +715,11 @@ def create_app(cfg: Config, source=None, background: bool = True,
 
         old_profile = _runtime_profile(registry.get(face_id) if face_id in registry.face_ids else None)
         if old_profile is None:
-            old_profile = profile_service.profile_from_payload(row)
+            old_profile = profile_service.with_normalized_state(
+                profile_service.profile_from_payload(row), cfg)
             old_profile.revision = int(row["revision"])
-        new_profile = await run(profile_service.profile_from_payload, payload)
+        new_profile = profile_service.with_normalized_state(
+            await run(profile_service.profile_from_payload, payload), cfg)
         new_profile.revision = int(row["revision"]) + 1
         new_profile.onboarding = str(payload.get("onboarding") or row.get("onboarding") or "draft")
         new_profile.onboarding_reason = str(row.get("onboarding_reason") or "")

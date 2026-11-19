@@ -1,66 +1,10 @@
-"""6 个月无人值守的收尾：每面库结构版本、旧训练任务与日志清理、子进程日志轮转。"""
+"""旧训练任务与日志清理、子进程日志轮转。"""
 import logging
-import sqlite3
 from datetime import datetime, timedelta
-
-import pytest
 
 from tests._util import load_test_config
 from yyzj import job_logs, logs
 from yyzj.server.processes import rotate_log
-from yyzj.storage import db as dbmod
-from yyzj.storage.db import Db
-
-
-# ---------- 每面库结构版本 ----------
-
-def test_new_db_gets_current_version_and_is_not_migrated_again(tmp_path, monkeypatch):
-    path = tmp_path / "f.db"
-    Db(path)
-    with sqlite3.connect(path) as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == dbmod.DB_SCHEMA_VERSION
-
-    def boom(*args, **kwargs):
-        raise AssertionError("已是最新版本，不应再执行迁移")
-
-    monkeypatch.setitem(dbmod.MIGRATIONS, 1, boom)
-    Db(path)                                    # trainer 每 5 秒都会构造 Db：必须走快速路径
-
-
-def test_legacy_db_is_upgraded_once_and_stamped(tmp_path):
-    """版本号出现之前的旧库（predictions 没有 algorithm 列）升级后保留数据并打上版本号。"""
-    path = tmp_path / "old.db"
-    with sqlite3.connect(path) as c:
-        c.executescript("""
-            CREATE TABLE predictions (face_id TEXT, target_cut INTEGER, base_cut INTEGER, model_version TEXT,
-                vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL, PRIMARY KEY (face_id, target_cut));
-            INSERT INTO predictions (face_id, target_cut, base_cut, model_version, vals)
-                VALUES ('f', 5, 4, 'v0001', '[1.0]');
-        """)
-    Db(path)
-    with sqlite3.connect(path) as c:
-        assert c.execute("PRAGMA user_version").fetchone()[0] == dbmod.DB_SCHEMA_VERSION
-        cols = {r[1] for r in c.execute("PRAGMA table_info(predictions)").fetchall()}
-        assert "algorithm" in cols
-        assert c.execute("SELECT target_cut FROM predictions").fetchall() == [(5,)]
-
-
-def test_db_from_newer_program_is_refused(tmp_path):
-    path = tmp_path / "new.db"
-    Db(path)
-    with sqlite3.connect(path) as c:
-        c.execute(f"PRAGMA user_version={dbmod.DB_SCHEMA_VERSION + 1}")
-    with pytest.raises(RuntimeError, match="高于程序支持"):
-        Db(path)
-
-
-def test_add_column_tolerates_concurrent_upgrade(tmp_path):
-    with sqlite3.connect(tmp_path / "x.db") as c:
-        c.execute("CREATE TABLE t (a INTEGER)")
-        dbmod._add_column(c, "t", "b TEXT")
-        dbmod._add_column(c, "t", "b TEXT")      # 另一个进程刚加过：不报错
-        with pytest.raises(sqlite3.OperationalError):
-            dbmod._add_column(c, "missing_table", "b TEXT")
 
 
 # ---------- 训练任务与日志清理 ----------

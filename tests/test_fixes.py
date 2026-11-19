@@ -1,78 +1,9 @@
-"""迁移与训练触发的回归测试：旧库迁移中断恢复、created_at 两种时间格式。"""
-import sqlite3
+"""训练触发的回归测试：created_at 两种时间格式。"""
 from datetime import datetime, timedelta
-from pathlib import Path
 
 from tests._util import load_test_config
 from yyzj.storage.db import Db
 from yyzj.trainer import core
-
-
-# ---------- 迁移 ----------
-def _old_db(path: Path, rows: int = 10) -> None:
-    c = sqlite3.connect(path)
-    c.executescript("""
-    CREATE TABLE predictions (face_id TEXT, target_cut INTEGER, base_cut INTEGER, model_version TEXT,
-        vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL, PRIMARY KEY (face_id, target_cut));
-    CREATE TABLE model_versions (version TEXT PRIMARY KEY, face_id TEXT, status TEXT, mode TEXT, created_at TEXT,
-        activated_at TEXT, train_from_cut INTEGER, train_to_cut INTEGER, includes_sim INTEGER, metrics TEXT, note TEXT);
-    """)
-    for i in range(1, rows + 1):
-        c.execute("INSERT INTO predictions VALUES (?,?,?,?,?,?,?,?)",
-                  ("40109", i, i - 1, "v0001", "[30.0]", "2026-01-01 00:00:00", None, None))
-    c.commit()
-    c.close()
-
-
-def test_migration_survives_interruption(tmp_path):
-    path = tmp_path / "old.db"
-    _old_db(path)
-    # 模拟上次迁移在 DROP 之后、COMMIT 之前中断
-    c = sqlite3.connect(path)
-    c.isolation_level = None
-    c.execute("BEGIN IMMEDIATE")
-    c.execute("CREATE TABLE predictions_v2 (face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL"
-              " DEFAULT 'RF_LSTM', base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT,"
-              " mae REAL, baseline_mae REAL, PRIMARY KEY (face_id, target_cut, algorithm))")
-    c.execute("INSERT INTO predictions_v2 SELECT face_id, target_cut, 'RF_LSTM', base_cut, model_version,"
-              " vals, created_at, mae, baseline_mae FROM predictions")
-    c.execute("DROP TABLE predictions")
-    c.execute("ROLLBACK")
-    c.close()
-
-    db = Db(path)
-    with db.conn() as c:
-        cols = [r[1] for r in c.execute("PRAGMA table_info(predictions)")]
-        total = c.execute("SELECT COUNT(*) FROM predictions").fetchone()[0]
-        rf = c.execute("SELECT COUNT(*) FROM predictions WHERE algorithm='RF_LSTM'").fetchone()[0]
-        leftovers = c.execute("SELECT name FROM sqlite_master WHERE name='predictions_v2'").fetchall()
-    assert "algorithm" in cols and total == 10 and rf == 10
-    assert not leftovers
-    assert list(tmp_path.glob("old.db.bak-*")), "迁移前应有备份"
-
-
-def test_legacy_algorithm_is_renamed_to_RF_LSTM(tmp_path):
-    """旧库里的 rf_lstm 记录在打开数据库时原地改名为 RF_LSTM。"""
-    path = tmp_path / "legacy.db"
-    c = sqlite3.connect(path)
-    c.executescript("""
-    CREATE TABLE model_versions (version TEXT PRIMARY KEY, face_id TEXT, status TEXT, mode TEXT, created_at TEXT,
-        activated_at TEXT, train_from_cut INTEGER, train_to_cut INTEGER, includes_sim INTEGER, metrics TEXT,
-        note TEXT, algorithm TEXT NOT NULL DEFAULT 'rf_lstm');
-    CREATE TABLE predictions (face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'rf_lstm',
-        base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL,
-        PRIMARY KEY (face_id, target_cut, algorithm));
-    INSERT INTO model_versions (version, face_id, status, algorithm) VALUES ('v0001', '40109', 'active', 'rf_lstm');
-    INSERT INTO predictions (face_id, target_cut, algorithm) VALUES ('40109', 1, 'rf_lstm');
-    """)
-    c.commit()
-    c.close()
-
-    db = Db(path)
-    with db.conn() as c:
-        for table in ("model_versions", "predictions"):
-            assert [r[0] for r in c.execute(f"SELECT algorithm FROM {table}")] == ["RF_LSTM"]
-    assert db.active_version("40109")["version"] == "v0001"
 
 
 # ---------- 训练触发 / 时间格式 ----------

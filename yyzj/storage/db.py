@@ -72,114 +72,37 @@ CREATE TABLE IF NOT EXISTS opc_minutes (
 CREATE INDEX IF NOT EXISTS ix_opc_minutes_face ON opc_minutes(face_id, minute DESC);
 """
 
-# 老库升级：已有刀的面默认全部视为“已确认”，避免新增门禁把历史数据挡在训练之外。
-# （门禁已取消，这两列只为兼容老库保留。）
-SEED_NUMBERING = """
-INSERT OR IGNORE INTO numbering_state(face_id, confirmed_until_cut, numbering_confirmed, updated_at)
-SELECT face_id, COALESCE(MAX(cut_no), 0), 1, datetime('now', 'localtime')
-FROM cuts GROUP BY face_id
-"""
-
-# 旧库（algorithm 维度上线前）的 predictions 主键是 (face_id, target_cut)，
-# 只加列会让两个算法预测同一刀撞主键；SQLite 不能 ALTER PRIMARY KEY，只能重建。
-# 迁移必须在单个事务里完成：executescript 会逐条自动提交，中途中断会丢 4300+ 条记录。
-CREATE_PREDICTIONS_V2 = """
-CREATE TABLE predictions_v2 (
-    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'RF_LSTM',
-    base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT,
-    mae REAL, baseline_mae REAL,
-    PRIMARY KEY (face_id, target_cut, algorithm)
-)
-"""
-COPY_PREDICTIONS_V2 = """
-INSERT INTO predictions_v2 (face_id, target_cut, algorithm, base_cut, model_version,
-                            vals, created_at, mae, baseline_mae)
-    SELECT face_id, target_cut, 'RF_LSTM', base_cut, model_version,
-           vals, created_at, mae, baseline_mae FROM predictions
-"""
-PREDICTIONS_INDEX = ("CREATE INDEX IF NOT EXISTS ix_predictions_alg"
-                     " ON predictions(face_id, algorithm, target_cut DESC)")
+# 打开库时只比对关键表的列名。结构对不上说明程序与库不是同一次部署的，
+# 直接报错让人删掉工作面重新部署，不做任何自动修复。
+REQUIRED_COLUMNS = {
+    "cuts": {"face_id", "cut_no", "distance_m", "cut_time", "vals", "source", "status",
+             "qc", "excluded", "reviewer", "reviewed_at", "reason", "ingested_at", "time_source"},
+    "opc_gaps": {"id", "face_id", "started_at", "ended_at", "seconds", "in_maintenance",
+                 "cuts_before", "cuts_after", "confirmed_missing", "note", "created_at"},
+    "model_versions": {"version", "face_id", "status", "mode", "created_at", "activated_at",
+                       "train_from_cut", "train_to_cut", "includes_sim", "metrics", "note",
+                       "algorithm"},
+    "predictions": {"face_id", "target_cut", "algorithm", "base_cut", "model_version", "vals",
+                    "created_at", "mae", "baseline_mae"},
+    "settings": {"key", "value"},
+    "counters": {"name", "value"},
+    "events": {"id", "ts", "type", "data"},
+    "cut_anchors": {"id", "face_id", "anchor_cut", "anchor_distance_m", "mode", "operator",
+                    "note", "created_at"},
+    "numbering_state": {"face_id", "confirmed_until_cut", "numbering_confirmed",
+                        "next_cut_no", "next_distance_m", "updated_at"},
+    "opc_minutes": {"face_id", "minute", "left", "right", "created_at"},
+}
 
 
-def _columns(c, table: str) -> set[str]:
-    return {r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()}
-
-
-def _add_column(c, table: str, ddl: str) -> None:
-    """ALTER TABLE ... ADD COLUMN；并发升级时另一个进程可能刚加完，视为成功。"""
-    try:
-        c.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
-    except sqlite3.OperationalError as exc:
-        if "duplicate column" not in str(exc).lower():
-            raise
-
-
-def _backup_predictions(c, db_path: Path) -> Path | None:
-    """迁移前备份整个库（VACUUM INTO）；失败时退化为表级备份，保证可人工恢复。"""
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    target = Path(f"{db_path}.bak-{stamp}")
-    try:
-        c.execute("VACUUM INTO ?", (str(target),))
-        return target
-    except sqlite3.Error:
-        c.execute("CREATE TABLE IF NOT EXISTS predictions_backup AS SELECT * FROM predictions")
-        return None
-
-
-def _migrate(c, db_path: Path) -> None:
-    """把旧库补到算法维度；新库（表还不存在）直接跳过。"""
-    cols = _columns(c, "predictions")
-    if cols and "algorithm" not in cols:
-        _backup_predictions(c, db_path)
-        c.commit()
-        prev_level = c.isolation_level
-        c.isolation_level = None          # 手动控制事务，避免隐式提交
-        try:
-            c.execute("BEGIN IMMEDIATE")  # 写锁同时挡住 serve / trainer 并发迁移
-            c.execute("DROP TABLE IF EXISTS predictions_v2")
-            c.execute(CREATE_PREDICTIONS_V2)
-            c.execute(COPY_PREDICTIONS_V2)
-            c.execute("DROP TABLE predictions")
-            c.execute("ALTER TABLE predictions_v2 RENAME TO predictions")
-            c.execute(PREDICTIONS_INDEX)
-            c.execute("COMMIT")
-        except Exception:
-            try:
-                c.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            raise
-        finally:
-            c.isolation_level = prev_level
-    for table in ("model_versions",):
-        cols = _columns(c, table)
-        if cols and "algorithm" not in cols:
-            _add_column(c, table, "algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'")
-    # 采集时间来源（opc/local/mock）：旧库补列，默认 NULL 不改变既有行为
-    cols = _columns(c, "cuts")
-    if cols and "time_source" not in cols:
-        _add_column(c, "cuts", "time_source TEXT")
-    # 算法标识由 rf_lstm 更名为 RF_LSTM：旧库记录原地改名，避免已有模型/预测失联
-    for table in ("model_versions", "predictions"):
-        if _columns(c, table):
-            c.execute(f"UPDATE {table} SET algorithm='RF_LSTM' WHERE algorithm='rf_lstm'")
-    # 编号状态：新增“是否已冻结历史”列；旧库视为已确认（历史不回改）
-    cols = _columns(c, "numbering_state")
-    if cols and "numbering_confirmed" not in cols:
-        _add_column(c, "numbering_state", "numbering_confirmed INTEGER NOT NULL DEFAULT 1")
-
-
-def _migrate_to_v1(c, db_path: Path, schema: str) -> None:
-    """v1 = 版本号出现之前的全部历史结构变化（幂等）：旧库补齐，新库直接建表。"""
-    _migrate(c, db_path)
-    c.executescript(schema)
-    c.executescript(SEED_NUMBERING)
-
-
-# 每面业务库的结构版本（PRAGMA user_version）。以后改表结构：新增一个 _migrate_to_vN，
-# 登记到 MIGRATIONS，并把 DB_SCHEMA_VERSION 加 1；打开库时只会跑尚未执行的步骤。
-DB_SCHEMA_VERSION = 1
-MIGRATIONS = {1: _migrate_to_v1}
+def _check_schema(c, path: Path) -> None:
+    for table, required in REQUIRED_COLUMNS.items():
+        cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})").fetchall()}
+        missing = required - cols
+        if missing:
+            raise RuntimeError(
+                f"业务库结构与程序不一致（{table} 缺少列：{', '.join(sorted(missing))}）；"
+                f"请删除 var/faces/<id>/ 后重新部署该工作面（当前库：{path}）")
 
 
 def now() -> str:
@@ -209,21 +132,11 @@ class Db:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
             c.execute("PRAGMA journal_mode=WAL")
-            version = int(c.execute("PRAGMA user_version").fetchone()[0])
-            if version > DB_SCHEMA_VERSION:
-                # 整目录拷贝部署时可能把新版本程序的库带到旧程序上：旧程序按旧结构读写会写坏数据
-                raise RuntimeError(
-                    f"业务库 {self.path} 的结构版本 {version} 高于程序支持的 {DB_SCHEMA_VERSION}，"
-                    "请使用与该库匹配（或更新）的程序版本")
-            # 已是最新版本：不再执行任何迁移/建表语句（trainer 每 5 秒、每个 worker 都会构造 Db，
-            # 以前每次都会白白执行写语句去抢写锁）
-            for target in range(version + 1, DB_SCHEMA_VERSION + 1):
-                if target == 1:
-                    MIGRATIONS[target](c, self.path, SCHEMA)
-                else:
-                    MIGRATIONS[target](c, self.path)
-                c.execute(f"PRAGMA user_version={target}")
-                c.commit()
+            tables = {r[0] for r in c.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if tables - {"sqlite_sequence"}:
+                _check_schema(c, self.path)
+            c.executescript(SCHEMA)
 
     @contextmanager
     def conn(self):

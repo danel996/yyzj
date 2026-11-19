@@ -636,8 +636,14 @@ class Db:
     # ---------- predictions ----------
     def save_prediction(self, face_id, target_cut, base_cut, version, values, algorithm="RF_LSTM"):
         with self.conn() as c:
-            c.execute("INSERT OR REPLACE INTO predictions (face_id, target_cut, algorithm, base_cut,"
-                      " model_version, vals, created_at) VALUES (?,?,?,?,?,?,?)",
+            # 已评分的预测是“当初对该刀做的预测”，属于历史记录，不能再被覆盖：
+            # 热加载与新刀接入并发时，晚到的一次重新预测会用 INSERT OR REPLACE 清掉已写入的 mae
+            c.execute("INSERT INTO predictions (face_id, target_cut, algorithm, base_cut,"
+                      " model_version, vals, created_at) VALUES (?,?,?,?,?,?,?)"
+                      " ON CONFLICT(face_id, target_cut, algorithm) DO UPDATE SET"
+                      " base_cut=excluded.base_cut, model_version=excluded.model_version,"
+                      " vals=excluded.vals, created_at=excluded.created_at"
+                      " WHERE predictions.mae IS NULL",
                       (face_id, int(target_cut), algorithm, int(base_cut), version,
                        _dumps(to_json_values(values)), now()))
 

@@ -149,6 +149,9 @@ def time_fmt(s):
 
 
 class CutTracker:
+    # 识别靠“有效判断周期窗口”的插件（需要预热）把它设为 True；逐刀快照这类不需要预热
+    uses_warmup = False
+
     def __init__(self, state_file, supports=221, advance=0.865,
                  warmup=WARMUP_BINS, seed_direction=0, *, start_cut=1, base_distance=0.0,
                  decision_minutes=5, maintenance_start_hour=8, maintenance_end_hour=16,
@@ -252,6 +255,20 @@ class CutTracker:
             nxt, dist = self.start_cut, self.base_distance + self.advance
         self.st["next_cut_no"] = int(nxt)
         self.st["next_distance_m"] = round(float(dist), 4)
+
+    def warmup_status(self) -> dict | None:
+        """预热进度：不需要预热的识别器返回 None。
+
+        断线/停机超过窗口长度后有效判断周期清零，要重新攒够 warmup 个才恢复判刀，
+        期间不会出刀；返回 need_minutes 供告警估算“还要多久”。
+        """
+        if not self.uses_warmup:
+            return None
+        effective = sum(1 for b in (self.st.get('bins') or [])
+                        if any(v is not None for v in (b.get('l') or [])))
+        return {"effective": effective, "warmup": int(self.warmup),
+                "ready": effective >= self.warmup,
+                "need_minutes": max(0, self.warmup - effective) * self.decision_minutes}
 
     def numbering_snapshot(self) -> dict:
         """给接口/日志用的编号概况；不包含压力数组。"""

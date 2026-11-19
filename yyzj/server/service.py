@@ -80,6 +80,10 @@ class Service:
         self.model_meta: dict | None = None
         self.model_lock = threading.Lock()
         self.ingest_lock = threading.Lock()
+        # 接入（入库+评分+重新预测）与热加载后的重新预测互斥：否则热加载那一路可能带着旧的末刀
+        # 读到“目标 = K”，而此时第 K 刀刚入库并评分完，它晚一步写入就把已评分的预测清掉、
+        # 并让 latest_prediction 退回已过时的目标刀。RLock：ingest_cut 内部会调用 refresh_prediction
+        self._predict_lock = threading.RLock()
         # 告警重启后仍可在快照里看到：只恢复已持久化的 level>=1 记录。
         try:
             recent_alerts = db.recent_alerts(50)
@@ -304,6 +308,10 @@ class Service:
         return max(int(base_cut) + 1, int(nxt)) if nxt is not None else int(base_cut) + 1
 
     def refresh_prediction(self) -> list:
+        with self._predict_lock:
+            return self._refresh_prediction()
+
+    def _refresh_prediction(self) -> list:
         """对每个已加载算法各预测一次下一刀，缓存并返回推送消息。
 
         顶层 model_version / values 取主算法那一条（不是 series[0]，避免遍历顺序变化时静默改口径）。
@@ -432,6 +440,10 @@ class Service:
 
     def ingest_cut(self, cut: dict, source_tag: str) -> list:
         """处理新到的一刀，返回推送消息。重复刀号忽略。"""
+        with self._predict_lock:
+            return self._ingest_cut(cut, source_tag)
+
+    def _ingest_cut(self, cut: dict, source_tag: str) -> list:
         t_all = time.perf_counter()
         cut_no = cut["cut_no"]
         t0 = time.perf_counter()

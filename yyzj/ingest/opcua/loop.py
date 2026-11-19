@@ -72,12 +72,16 @@ async def _maybe_reload_recognizer(rt, cfg: Config, recognizer, run, rows, publi
             fresh = await run(make_recognizer, cfg, True, numbering,
                               getattr(rt, "db", None))
         except Exception as exc:
-            rt.opc_update(last_error=f"识别模型热加载失败：{exc}", last_error_at=_now())
+            err = {"msg": f"识别模型热加载失败，继续使用旧模型：{exc}", "at": _now()}
+            # reload_error 一直保留到下一次热加载成功；采集循环每轮清 last_error 时据此还原，
+            # 否则提示一分钟后就消失，现场不知道新模型其实没生效
+            rt.opc_update(last_error=err["msg"], last_error_at=err["at"], reload_error=err)
             log.exception("face=%s 识别模型热加载失败，继续使用旧模型", rt.face_id)
             if publish is not None:
                 _loop_alert(rt, publish, f"【识别器】识别模型热加载失败，继续使用旧模型：{exc}")
             return recognizer
         rt.recognizer = fresh
+    rt.opc_update(reload_error=None)
     log.info("face=%s 识别模型已热加载，刀号从 %s 继续",
              rt.face_id, numbering.get("next_cut_no"))
     return fresh
@@ -551,6 +555,48 @@ def _take_jump(clock) -> dict | None:
     return fn() if callable(fn) else None
 
 
+def _settle_error(rt) -> None:
+    """一轮采集成功后清理 last_error；识别模型热加载失败的提示保留，直到下一次热加载成功。"""
+    snapshot = rt.opc_snapshot() if hasattr(rt, "opc_snapshot") else {}
+    err = snapshot.get("reload_error") if isinstance(snapshot, dict) else None
+    if err:
+        rt.opc_update(last_error=err["msg"], last_error_at=err["at"])
+    else:
+        rt.opc_update(last_error=None, last_error_at=None)
+
+
+def _warmup_alert(rt, publish, recognizer, state: dict) -> None:
+    """识别窗口预热状态变化时提示：进入预热（断线/停机后）与预热完成。
+
+    state: {"ready": None|bool}；第一次评估只记录基线（启动时已就绪不提示）。
+    """
+    status_fn = getattr(recognizer, "warmup_status", None)
+    status = status_fn() if callable(status_fn) else None
+    if not status:
+        return
+    ready = bool(status["ready"])
+    previous = state.get("ready")
+    state["ready"] = ready
+    if previous is None or previous == ready:
+        return
+    svc = getattr(rt, "svc", None)
+    if svc is None or not hasattr(svc, "_alert"):
+        return
+    if ready:
+        msg = "【识别器】识别窗口预热完成，已恢复判刀"
+        level = 0
+    else:
+        hours = status["need_minutes"] / 60.0
+        msg = (f"【识别器】识别窗口需要重新预热（有效 {status['effective']}/{status['warmup']} 个判断周期），"
+               f"约 {hours:.1f} 小时后恢复判刀；期间到来的刀不会被识别，请留意漏刀并用刀号标定补记")
+        level = 1
+    try:
+        publish(svc._alert(level, "recognizer", msg), origin="opcua", face_id=rt.face_id)
+    except Exception:
+        log.exception("face=%s 推送预热提示失败", rt.face_id)
+    log.warning("face=%s %s", rt.face_id, msg) if level else log.info("face=%s %s", rt.face_id, msg)
+
+
 def _behind_recognizer(recognizer, rows) -> bool:
     """本轮采集分钟早于识别器已处理的分钟（服务器时间回拨）：不再覆盖已有的分钟证据。
 
@@ -712,6 +758,7 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
     # 界面上的报错一闪而过。sticky_error 一直保留到一个完整采集周期成功为止。
     sticky_error: dict | None = None
     consecutive_errors = 0
+    warm_state: dict = {"ready": None}
     try:
         while True:
             try:
@@ -758,7 +805,7 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                     elif rows:
                         rt.opc_update(last_read_at=_now())
                         if sticky_error is None:
-                            rt.opc_update(last_error=None, last_error_at=None)
+                            _settle_error(rt)
                         recognizer = await _maybe_reload_recognizer(
                             rt, cfg, recognizer, run, rows, publish)
                         if not _behind_recognizer(recognizer, rows):
@@ -770,9 +817,10 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                         recognizer.external_gate = paused      # 含手动“恢复计刀”，识别器不再自行判断
                         added = await _ingest_cycle(rt, cfg, run, recognizer, publish, frame,
                                                     mock_cut=mock_cut)
+                        _warmup_alert(rt, publish, recognizer, warm_state)
                         if sticky_error is not None or consecutive_errors:
                             sticky_error, consecutive_errors = None, 0
-                            rt.opc_update(last_error=None, last_error_at=None)
+                            _settle_error(rt)
                         live = _live_payload(cfg, recognizer, rows)
                         if live is not None:
                             # 每个采集周期推送一次当前支架压力轮廓：大屏实测曲线据此实时刷新

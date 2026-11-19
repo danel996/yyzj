@@ -21,6 +21,8 @@ log = logging.getLogger("yyzj.recognizer.40180")
 
 
 class PressureActivityService(CutTracker):
+    uses_warmup = True
+
     def __init__(self, model_file, state_file, *, threshold=None, min_gap_bins=None,
                  valid_ratio_min=None, recognizer_id="40180-20261108", **kwargs):
         self.model = load(model_file)

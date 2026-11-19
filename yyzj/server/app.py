@@ -7,6 +7,7 @@ import copy
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
@@ -28,16 +29,13 @@ from yyzj.config import (Config, FACE_REVIEW_KEYS, FaceProfile, REMOVED_GLOBAL_K
                          SourceCfg, default_global_sections, load_config, portable_path)
 from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
-from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, smoke_check,
-                                  primary_algorithm)
+from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, primary_algorithm
 from yyzj.maintenance import next_maintenance_start
 from yyzj.server import heatmap, profiles as profile_service
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
 from yyzj.server.jobs import JobManager
 from yyzj.server.opc_tasks import OpcTasks
-from yyzj.job_logs import remove_job_artifacts
-from yyzj.server.opc_tasks import OpcBusy
 from yyzj.server.processes import ProcessSupervisor
 from yyzj.storage.db import to_json_values
 
@@ -50,7 +48,6 @@ HOT_HISTORY_FIELDS = {"recognizer.start_cut", "recognizer.base_distance_m"}
 log = logging.getLogger("yyzj")
 PING_SECONDS = 30
 EVENTS_SECONDS = 2
-TRAINER_WATCH_SECONDS = 15  # trainer 崩溃巡检周期
 
 # 卡顿排查阈值：后台任务/HTTP 请求超过该毫秒数就留一条 WARNING；
 # 事件循环延迟超过该秒数说明有同步代码（或 GIL 被推理长期占用）堵住了推送。
@@ -95,7 +92,6 @@ class BatchRejectReq(BaseModel):
 
 class SettingsReq(BaseModel):
     review_mode: Literal["hybrid", "manual"] | None = None
-    auto_promote: bool | None = None
     train_every_n_cuts: int | None = Field(None, ge=1, le=1000)
     warn_mpa: float | None = Field(None, gt=0, lt=100)
     danger_mpa: float | None = Field(None, gt=0, lt=100)
@@ -157,16 +153,32 @@ class RecognizerReq(BaseModel):
     valid_ratio_min: float | None = None
 
 
+_JOB_ARTIFACT = re.compile(r"^(\d+)(?:-[^./]+)?(?:\.(?:log|json))?$")
+
+
+def _remove_job_artifacts(log_dir: Path, job_id: int) -> None:
+    """删除某个任务的全部产物：<id>.log、<id>-<算法>.log/json 与 <id>/ 目录。"""
+    log_dir = Path(log_dir)
+    if not log_dir.is_dir():
+        return
+    for entry in log_dir.iterdir():
+        m = _JOB_ARTIFACT.match(entry.name)
+        if not m or int(m.group(1)) != int(job_id):
+            continue
+        with contextlib.suppress(OSError):
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+
+
 def _reset_recognizer_state(path) -> str | None:
     """更换识别器时把旧识别 state 改名备份（不删除），返回备份路径；没有 state 返回 None。"""
     path = Path(path)
     if not path.is_file():
         return None
-    from yyzj.ingest.recognizer.tracker import backup_path
     backup = path.with_name(f"{path.stem}.{datetime.now():%Y%m%d%H%M%S}.bak")
     path.replace(backup)
-    # 写盘时的滚动备份（<state>.bak）同样属于旧识别器；留着会被当作“主文件缺失”回退加载
-    backup_path(path).unlink(missing_ok=True)
     return str(backup)
 
 
@@ -296,25 +308,6 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 log.warning("事件循环被阻塞 %.0f ms：期间 WebSocket 推送与 HTTP 响应都会延迟，"
                             "请对照同一时刻的推理/拉取日志", lag * 1000)
 
-    async def trainer_watchdog():
-        """trainer 崩溃巡检：supervisor.watch 记录退出、中断任务并按退避拉起；异常时推送告警。"""
-        while True:
-            await asyncio.sleep(TRAINER_WATCH_SECONDS)
-            try:
-                event = await run(supervisor.watch)
-            except Exception:
-                log.exception("训练器巡检失败")
-                continue
-            if not event or event.get("event") == "respawned":
-                continue
-            if event["event"] == "exited":
-                msg = (f"【训练器】意外退出（退出码 {event.get('exit_code')}），运行中的训练已中断，"
-                       f"{event['retry_in']:.0f} 秒后自动拉起")
-            else:
-                msg = f"【训练器】自动拉起失败：{event.get('error')}，{event['retry_in']:.0f} 秒后重试"
-            hub.publish_all("alert", {"time": datetime.now().strftime("%H:%M:%S"),
-                                      "level": 2, "source": "trainer", "msg": msg})
-
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         t_start = time.perf_counter()
@@ -345,8 +338,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
         log.info("服务初始化完成，用时 %.0f ms", (time.perf_counter() - t_start) * 1000)
         tasks = []
         if background:
-            tasks = [asyncio.create_task(pinger()), asyncio.create_task(monitor_loop()),
-                     asyncio.create_task(trainer_watchdog())]
+            tasks = [asyncio.create_task(pinger()), asyncio.create_task(monitor_loop())]
             if not no_ingest:
                 for rt in registry.all():
                     tasks.append(asyncio.create_task(loop(rt.svc.poll_events, EVENTS_SECONDS, rt.face_id)))
@@ -365,8 +357,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
                     try:
                         supervisor.ensure_trainer()
                     except Exception:
-                        log.exception("训练器启动失败；巡检会按退避自动重试")
-                        supervisor.trainer_wanted = True
+                        log.exception("训练器启动失败；请在界面手动启动")
         yield
         await opc_tasks.stop_all()
         for t in tasks:
@@ -715,11 +706,9 @@ def create_app(cfg: Config, source=None, background: bool = True,
 
         old_profile = _runtime_profile(registry.get(face_id) if face_id in registry.face_ids else None)
         if old_profile is None:
-            old_profile = profile_service.with_normalized_state(
-                profile_service.profile_from_payload(row), cfg)
+            old_profile = profile_service.profile_from_payload(row)
             old_profile.revision = int(row["revision"])
-        new_profile = profile_service.with_normalized_state(
-            await run(profile_service.profile_from_payload, payload), cfg)
+        new_profile = await run(profile_service.profile_from_payload, payload)
         new_profile.revision = int(row["revision"]) + 1
         new_profile.onboarding = str(payload.get("onboarding") or row.get("onboarding") or "draft")
         new_profile.onboarding_reason = str(row.get("onboarding_reason") or "")
@@ -857,25 +846,6 @@ def create_app(cfg: Config, source=None, background: bool = True,
             "restart_required": [], "warnings": res["warnings"],
         }
 
-    async def _stop_opc_strict(face_id: str) -> None:
-        try:
-            await opc_tasks.stop(face_id, strict=True)
-        except OpcBusy:
-            raise HTTPException(409, "该工作面的采集任务正在处理数据，请稍后几秒重试") from None
-
-    async def _rmtree(target: Path) -> None:
-        """在线程里删目录（不阻塞事件循环）；Windows 上文件偶尔被占用，重试几次。"""
-        for attempt in range(3):
-            try:
-                await run(shutil.rmtree, target)
-                return
-            except FileNotFoundError:
-                return
-            except OSError:
-                if attempt == 2:
-                    raise
-                await asyncio.sleep(0.5)
-
     @api.delete("/faces/{face_id}")
     async def delete_face(face_id: str, request: Request, confirm: str = Query(...),
                           delete_data: bool = Query(False)):
@@ -888,18 +858,14 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if active is not None:
             raise HTTPException(409, detail={"message": "该工作面还有排队/运行中的任务",
                                              "job_id": active["id"]})
-        await _stop_opc_strict(face_id)
-        # 先删数据目录：失败时（文件被占用）面和任务记录都原样保留，可以重试；
-        # 不会出现面已从配置里删掉、数据却留了一半的状态
+        await opc_tasks.stop(face_id)
         if delete_data:
             target = cfg.workspaces_dir / face_id
-            try:
-                if target.exists():
-                    await _rmtree(target)
-            except OSError as exc:
-                if face_id in registry.face_ids:
-                    await opc_tasks.start(face_id)
-                raise HTTPException(409, f"删除数据目录失败，文件可能被占用：{exc}") from exc
+            if target.exists():
+                try:
+                    await run(shutil.rmtree, target)
+                except OSError as exc:
+                    raise HTTPException(409, f"删除数据目录失败：{exc}") from exc
         # 任务记录与日志始终随工作面删除，避免留下指向不存在工作面的孤儿任务。
         for job in store.delete_jobs_for_face(face_id):
             log_path = Path(str(job.get("log_path") or ""))
@@ -907,7 +873,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 with contextlib.suppress(OSError):
                     log_path.unlink()
             # <id>-<算法>.log 与 <id>/ 结果目录也一并清掉
-            remove_job_artifacts(cfg.var_dir / "logs" / "jobs", job["id"])
+            _remove_job_artifacts(cfg.var_dir / "logs" / "jobs", job["id"])
         registry.remove(face_id)
         store.delete_face(face_id)
         store.audit("face.delete", face_id, {"delete_data": delete_data}, _client(request))
@@ -1149,15 +1115,13 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if active is not None:
             raise HTTPException(409, detail={"message": "请先取消或等待训练任务",
                                              "job_id": active["id"]})
-        await _stop_opc_strict(face_id)
+        await opc_tasks.stop(face_id)
         target = cfg.workspaces_dir / face_id
-        try:
-            if target.exists():
-                await _rmtree(target)
-        except OSError as exc:
-            if face_id in registry.face_ids:
-                await opc_tasks.start(face_id)
-            raise HTTPException(409, f"删除失败，文件可能被占用：{exc}") from exc
+        if target.exists():
+            try:
+                await run(shutil.rmtree, target)
+            except OSError as exc:
+                raise HTTPException(409, f"删除失败：{exc}") from exc
         # 运行态也移除，避免列表/状态接口重新创建空业务库；重启后重新装配。
         registry.remove(face_id)
         store.audit("face.reset", face_id, {}, _client(request))
@@ -1489,20 +1453,12 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if not bundle.available(rt.cfg.models_dir, version):
             raise HTTPException(404, f"版本 {version} 的模型文件已清理，不能上线")
         alg = bundle.algorithm_of(rt.cfg.models_dir, version)
-        # 先冒烟再切换：版本包损坏/特征不匹配时直接拒绝，旧版本继续服务
-        try:
-            await run(smoke_check, rt.cfg, rt.db, alg, version)
-        except RuntimeError as exc:
-            raise HTTPException(422, f"版本 {version} 冒烟失败，未上线：{exc}") from None
-        previous = await run(rt.db.active_version, rt.cfg.face.id, alg)
         if not await run(rt.db.activate_version, rt.cfg.face.id, version):
             raise HTTPException(404, "版本不存在或不可上线")
         await run(lambda: rt.svc.reload_model(force=True))
-        if alg in rt.svc.unavailable and previous is not None and previous["version"] != version:
-            # 冒烟通过但服务内加载仍失败（环境差异等）：回到切换前的版本
-            await run(rt.db.activate_version, rt.cfg.face.id, previous["version"])
-            await run(lambda: rt.svc.reload_model(force=True))
-            raise HTTPException(409, f"版本 {version} 在服务内加载失败，已回到 {previous['version']}")
+        if alg in rt.svc.unavailable:
+            raise HTTPException(409, f"版本 {version} 已切换，但服务内加载失败：{rt.svc.unavailable[alg]}；"
+                                     "请检查后重新选择版本")
         hub.publish(rt.face_id, "model_updated", rt.svc.model_info())
         hub.publish(rt.face_id, "algorithms_updated", rt.svc.algorithms_info())
         publish(await run(rt.svc.refresh_prediction), face_id=rt.face_id)
@@ -1697,18 +1653,15 @@ def create_app(cfg: Config, source=None, background: bool = True,
     async def system_reset(req: ResetReq, request: Request):
         if req.confirm != "RESET-ALL":
             raise HTTPException(422, "confirm 必须是 RESET-ALL")
-        try:
-            await opc_tasks.stop_all(strict=True)
-        except OpcBusy:
-            raise HTTPException(409, "有工作面的采集任务正在处理数据，请稍后几秒重试") from None
+        await opc_tasks.stop_all()
         trainer_was_running = supervisor.trainer_running()
         await run(supervisor.stop_trainer)
         target = cfg.workspaces_dir
-        try:
-            if target.exists():
-                await _rmtree(target)
-        except OSError as exc:
-            raise HTTPException(409, f"删除失败，文件可能被占用：{exc}") from exc
+        if target.exists():
+            try:
+                await run(shutil.rmtree, target)
+            except OSError as exc:
+                raise HTTPException(409, f"删除失败：{exc}") from exc
         for face_id in list(registry.face_ids):
             registry.remove(face_id)
         if trainer_was_running:

@@ -6,7 +6,6 @@
 检修暂停、state 文件读写都在这里，与判刀方式无关；替换识别器时不会弄乱编号。
 """
 import json
-import logging
 import os
 from pathlib import Path
 import numpy as np
@@ -18,8 +17,6 @@ from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
 BAD = {'异常','是','true','1','断网','未采集','网络中断','离线','缺采','通信中断'}
 COLUMNS = ['采集时间','轮次','支架编号','左前立柱压力','右前立柱压力','异常']
 
-log = logging.getLogger("yyzj.recognizer")
-
 # 预热属于算法参数，不是工作面数据：默认 36 个判断周期点；
 # 特征最多回看 24 个点，因此技术下限为 25。只保留 --warmup 作为调试覆盖。
 WARMUP_BINS = RECOGNIZER_WARMUP_BINS
@@ -30,58 +27,32 @@ BINS_WINDOW = RECOGNIZER_BINS_WINDOW
 # 而 state 每个采集周期都整份重写。未交付的候选刀（重放要用）永远保留。
 KEEP_DELIVERED_EVENTS = 50
 KEEP_DECISIONS = 2000          # 5 分钟一个判断周期时约 7 天
+MAX_BLANK_MINUTES = 7 * 24 * 60  # 判断周期间隔超过该值视为时钟跳变/长时间中断，报错而不是补空 bin
 
 
 def write_state(path, st: dict) -> None:
-    """原子写 state：写临时文件并刷盘，旧文件转为 .bak，再把临时文件换上。
-
-    断电时最多丢最后一次写入；主文件损坏时 load_state 会回退到 .bak。
-    """
+    """原子写 state：写临时文件后用 os.replace 换上。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(path.suffix + '.tmp')
     data = json.dumps(st, ensure_ascii=False, allow_nan=False).encode('utf-8')
-    with open(temp, 'wb') as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    if path.exists():
-        os.replace(path, backup_path(path))
+    temp.write_bytes(data)
     os.replace(temp, path)
 
 
-def backup_path(path) -> Path:
+def load_state(path) -> dict | None:
+    """读 state；文件不存在返回 None，损坏时抛错（不静默当作新 state，否则刀号会从头编起）。"""
     path = Path(path)
-    return path.with_suffix(path.suffix + '.bak')
-
-
-def load_state(path) -> tuple[dict | None, str | None]:
-    """读 state：返回 (state, 来源)。来源为 None/“main”/“backup”。
-
-    主文件缺失（换文件的瞬间断电）或损坏时回退到 .bak；两者都不可用时抛 ValueError，
-    不静默当作新 state，否则刀号会从头编起。
-    """
-    path = Path(path)
-    bak = backup_path(path)
-    errors = []
-    for candidate, source in ((path, 'main'), (bak, 'backup')):
-        if not candidate.is_file():
-            continue
-        try:
-            st = json.loads(candidate.read_text(encoding='utf-8'))
-            if not isinstance(st, dict):
-                raise ValueError('内容不是 JSON 对象')
-        except (ValueError, UnicodeDecodeError) as exc:
-            errors.append(f'{candidate.name}：{exc}')
-            log.error('识别 state 文件损坏：%s（%s）', candidate, exc)
-            continue
-        if source == 'backup':
-            log.warning('识别 state 主文件%s，已回退到备份 %s（最多丢失最后一次写入）',
-                        '损坏' if path.exists() else '缺失', bak)
-        return st, source
-    if errors:
-        raise ValueError('识别 state 文件与备份都无法读取：' + '；'.join(errors))
-    return None, None
+    if not path.is_file():
+        return None
+    try:
+        st = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(st, dict):
+            raise ValueError('内容不是 JSON 对象')
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError(
+            f'识别 state 损坏，请在工作面页面重置识别 state：{path}（{exc}）') from exc
+    return st
 
 
 def compact_state(st: dict, delivered_upto: int) -> int:
@@ -136,7 +107,7 @@ def rebase_state_file(path, start_cut, base_distance_m) -> bool:
     path = Path(path)
     if not path.is_file():
         return False
-    st, _ = load_state(path)
+    st = load_state(path)
     if st is None:
         return False
     rebase_state(st, start_cut, base_distance_m, float(st.get('advance') or 0.0))
@@ -178,7 +149,7 @@ class CutTracker:
         self.pressure_min = float(pressure_min)
         self.pressure_max = float(pressure_max)
         self.fill_value = float(fill_value)
-        loaded, self.state_source = load_state(self.state_file)
+        loaded = load_state(self.state_file)
         if loaded is not None:
             self.st = loaded
             # 兼容旧版 state：旧版没有这些键，补齐后再做一致性检查
@@ -332,22 +303,6 @@ class CutTracker:
         out = events[self._delivered:]
         self._delivered = len(events)
         return list(out)
-
-    def requeue_from(self, cut_no) -> bool:
-        """把该刀及之后的候选刀退回“未取走”：写库失败后下个周期按原顺序重新交付。
-
-        不这样做的话，失败的刀已被 take_new_events 取走，要等下次重启才会被补入，
-        期间后面的刀照常入库，库里出现跳号。
-        """
-        for i, ev in enumerate(self.st.get("events") or []):
-            try:
-                same = int(ev.get("相对刀数")) == int(cut_no)
-            except (TypeError, ValueError):
-                continue
-            if same:
-                self._delivered = min(self._delivered, i)
-                return True
-        return False
 
     def replayable_events(self, existing_cut_nos: set[int]) -> list[dict]:
         """返回“已写入 state、但数据库里还没有”的候选刀。
@@ -547,10 +502,12 @@ class CutTracker:
                 self.st['maintenance_gap'] = False
             elif bins:
                 last=pd.Timestamp(bins[-1]['t'])
-                # 时间向前大跳变时空 bin 数可能极大；窗口只留最后 bins_window 个，更早的补了也会被截掉
-                first_blank = max(last + pd.Timedelta(minutes=step),
-                                  stamp - pd.Timedelta(minutes=step * (self.bins_window + 1)))
-                for missing_t in pd.date_range(first_blank,
+                gap_minutes = (stamp - last).total_seconds() / 60.0
+                if gap_minutes > MAX_BLANK_MINUTES:
+                    raise ValueError(
+                        f"识别时间从 {time_fmt(last)} 跳到 {rec['t']}（间隔 {gap_minutes:.0f} 分钟），"
+                        "疑似时钟跳变或长时间中断；请核对采集时间，或在工作面页面重置识别 state")
+                for missing_t in pd.date_range(last + pd.Timedelta(minutes=step),
                                                stamp - pd.Timedelta(minutes=step),
                                                freq=f'{step}min'):
                     blank=dict(t=time_fmt(missing_t),l=[None]*self.n,r=[None]*self.n,

@@ -96,19 +96,6 @@ def profile_from_payload(payload: dict) -> FaceProfile:
     return profile
 
 
-def with_normalized_state(profile: FaceProfile, cfg: Config) -> FaceProfile:
-    """把 recognizer.state 规范化成与运行时一致的写法（旧库里的绝对路径改相对/当前位置）。
-
-    详情接口、校验和更新时的“现有配置/新配置”都必须用同一种写法，否则旧库的工作面
-    保存时会把路径的两种写法当成“修改了 state”而被拒绝。
-    """
-    if profile.recognizer is not None:
-        from yyzj.config import normalize_state_path
-        profile.recognizer.state = normalize_state_path(
-            profile.recognizer.state, profile.face.id, cfg.workspaces_dir, cfg.base_dir)
-    return profile
-
-
 def _dotted(dct: dict, prefix: str = "") -> dict:
     out = {}
     for key, value in dct.items():
@@ -125,12 +112,6 @@ def diff_profiles(current: FaceProfile, new: FaceProfile) -> dict:
     now = _dotted(payload_of(new))
     old.pop("revision", None)
     now.pop("revision", None)
-    # state 的绝对/相对两种写法指向同一个文件时不算变更（旧库存绝对路径，新建的存相对路径）
-    a, b = old.get("recognizer.state"), now.get("recognizer.state")
-    if isinstance(a, str) and isinstance(b, str) and a != b:
-        base = Path(__file__).resolve().parent.parent
-        if (base / a).resolve() == (base / b).resolve():
-            now["recognizer.state"] = a
     # 启用算法是集合语义：客户端传的顺序可以和运行时不同，不能因此每次保存都要求重启
     for side in (old, now):
         if isinstance(side.get("algorithms"), list):
@@ -166,7 +147,7 @@ def _state_errors(cfg: Config, profile: FaceProfile, *, has_cuts: bool = True) -
         return errors
     try:
         from yyzj.ingest.recognizer.tracker import load_state
-        st, _ = load_state(path)
+        st = load_state(path)
         if st is None:
             return errors
     except Exception as exc:
@@ -239,7 +220,7 @@ def validate_payload(cfg: Config, payload: dict, face_id: str | None = None,
     current_row = store.get_face(face_id) if (store is not None and face_id) else None
     if current_row is not None:
         try:
-            current = with_normalized_state(profile_from_payload(current_row), cfg)
+            current = profile_from_payload(current_row)
             current.revision = int(current_row.get("revision") or 0)
         except Exception as exc:
             _add(errors, "profile", f"现有配置无法解析：{exc}")
@@ -611,7 +592,7 @@ def detail(cfg: Config, store, registry, opc_tasks, face_id: str) -> dict:
     if row is None:
         raise ProfileError([{"field": "profile", "message": "工作面不存在"}], status=404)
     try:
-        profile = with_normalized_state(profile_from_payload(row), cfg)
+        profile = profile_from_payload(row)
     except Exception as exc:
         raise ProfileError([{"field": "profile", "message": str(exc)}]) from exc
     profile.revision = int(row.get("revision") or 0)
@@ -651,11 +632,10 @@ def detail(cfg: Config, store, registry, opc_tasks, face_id: str) -> dict:
         if state_path and state_path.is_file():
             try:
                 from yyzj.ingest.recognizer.tracker import load_state
-                st, source = load_state(state_path)
+                st = load_state(state_path)
                 st = st or {}
                 state.update({"events": len(st.get("events") or []) + int(st.get("events_trimmed") or 0),
-                              "last_minute": st.get("last_minute"),
-                              "from_backup": source == "backup"})
+                              "last_minute": st.get("last_minute")})
             except Exception:
                 state["error"] = "state 无法读取"
         runtime = {"face_id": face_id, "db_max_cut": db_max, "state": state}

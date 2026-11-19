@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import json
-import logging
 import os
 import re
 import sys
@@ -20,9 +19,6 @@ from pathlib import Path
 from yyzj.config_store import ConfigStore, default_config_db
 
 ROOT = Path(__file__).resolve().parent.parent
-
-_log = logging.getLogger("yyzj.config")
-_STATE_REBASED: set[str] = set()      # 已提示过“状态路径已改用当前目录”的工作面（load_config 会被周期性调用）
 
 
 def _norm(p: Path) -> str:
@@ -43,25 +39,6 @@ def portable_path(path: str | os.PathLike, base_dir: Path) -> str:
     return str(path) if p.is_absolute() else p.as_posix()
 
 
-def normalize_state_path(state: str, face_id: str, workspaces_dir: Path, base_dir: Path) -> str:
-    """识别 state 路径规范化。
-
-    以前创建工作面时把 state 存成绝对路径（D:\\...\\var\\faces\\<id>\\recognizer_state.json）。
-    整目录拷贝到新位置后，库里仍指向旧位置：识别状态读不到（刀号/预热窗口丢失）或写进旧目录。
-    这里把“指向别处、但文件名与工作面目录都对得上默认位置”的旧绝对路径改用当前工作区下的默认位置；
-    用户明确配置的其它绝对路径保持不变。结果能相对 base_dir 表示就用相对路径。
-    """
-    if not state:
-        return state
-    p = Path(state)
-    if p.is_absolute() and not _is_inside(p, workspaces_dir) \
-            and p.parts[-2:] == (face_id, "recognizer_state.json"):
-        if face_id not in _STATE_REBASED:
-            _STATE_REBASED.add(face_id)
-            _log.warning("工作面 %s 的识别 state 路径 %s 不在当前工作区内（项目目录可能被整体拷贝），"
-                         "已改用 %s", face_id, state, workspaces_dir / face_id / "recognizer_state.json")
-        p = workspaces_dir / face_id / "recognizer_state.json"
-    return portable_path(p, base_dir)
 FACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -675,9 +652,6 @@ def load_config(config_db: str | os.PathLike | None = None,
                   file=sys.stderr, flush=True)
             continue
         unknown += more_unknown
-        if profile.recognizer is not None:
-            profile.recognizer.state = normalize_state_path(
-                profile.recognizer.state, profile.face.id, cfg.workspaces_dir, cfg.base_dir)
         profile.revision = int(row.get("revision") or 0)
         profile.onboarding = str(row.get("onboarding") or "draft")
         profile.onboarding_reason = str(row.get("onboarding_reason") or "")

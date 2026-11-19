@@ -7,7 +7,7 @@ from pathlib import Path
 
 from yyzj.config import Config
 from yyzj.core import bundle, data, evaluate
-from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, smoke_check, title
+from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.algorithm_spec import spec_of
 from yyzj.core.cancel import Cancelled
 from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
@@ -32,7 +32,6 @@ class WaitingForData(RuntimeError):
 def settings_defaults(cfg: Config) -> dict:
     return {
         "review_mode": cfg.review.default_mode,
-        "auto_promote": cfg.train.auto_promote,
         "train_every_n_cuts": cfg.train.train_every_n_cuts,
         "warn_mpa": cfg.alerts.warn_mpa,
         "danger_mpa": cfg.alerts.danger_mpa,
@@ -137,27 +136,14 @@ def _promote_key(algorithm: str) -> str:
     return f"promote_state:{algorithm}"
 
 
-def _legacy_promote_state(db: Db, algorithm: str) -> dict:
-    """读取旧版单个 promote_state 字典；并发训练后不再写回这个 key。"""
-    state = db.get_settings({"promote_state": {}}).get("promote_state") or {}
-    if "version" in state:          # 旧格式（只有 RF_LSTM）
-        state = {"RF_LSTM": state}
-    elif "rf_lstm" in state:        # 旧算法标识，归一化到 RF_LSTM
-        state = {("RF_LSTM" if k == "rf_lstm" else k): v for k, v in state.items()}
-    return state.get(algorithm) or {}
-
-
 def _promote_state(cfg, db, algorithm) -> dict:
     key = _promote_key(algorithm)
     raw = db.get_settings({key: None}).get(key)
-    if raw is not None:
-        return raw or {}
-    return _legacy_promote_state(db, algorithm)
+    return raw or {}
 
 
 def _put_promote_state(cfg, db, algorithm, value: dict | None):
     # 每个算法独立 key，避免四个训练进程同时读改写同一个 JSON 时丢更新。
-    # 用空字典表示“已清零”，不要删除 key，否则会回退到旧版 promote_state。
     key = _promote_key(algorithm)
     db.put_settings({key: value or {}})
 
@@ -257,7 +243,7 @@ def train_initial(cfg: Config, db: Db, algorithm: str = DEFAULT_MAIN, *,
                "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": T - split}
     _save(cfg, db, algorithm, model, version, "candidate", "full", ctx.get("cuts", cuts),
           metrics, f"{cfg.face.id} 历史数据初始模型", cdf)
-    smoke_check(cfg, db, algorithm, version)       # 通过才上线；失败时版本停在 candidate，旧版本不受影响
+    # 首次部署 bootstrap 是唯一自动上线：大屏门禁要求四个算法都有 active 版本。
     db.activate_version(face, version)
     db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
     log(f"模型 {version} 已上线")
@@ -277,7 +263,7 @@ def bootstrap(cfg: Config, db: Db, log=print, force: bool = False, algorithm: st
                          cancel=cancel, log=log)
 
 
-def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: str = DEFAULT_MAIN,
+def train_once(cfg: Config, db: Db, mode: str, algorithm: str = DEFAULT_MAIN,
                log=print, cancel=None) -> dict:
     """训练一个挑战者并与同一算法的当前版本比较。mode: finetune | full。
 
@@ -287,7 +273,7 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     通过条件（两条同时满足）：
       challenger_mae <= champion_mae × (1 + promote_tolerance)
       challenger_mae <= persistence_mae × (1 - baseline_margin)
-    上线条件：同一挑战者连续 promote_min_rounds 轮通过。
+    连续 promote_min_rounds 轮通过只记为推荐；上线一律由人在大屏确认。
     """
     face, tc = cfg.face.id, cfg.train
     active = db.active_version(face, algorithm)
@@ -358,26 +344,14 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
     _put_promote_state(cfg, db, algorithm, {"version": key, "streak": streak})
 
     status = "candidate"
-    if streak >= tc.promote_min_rounds and auto_promote:
-        try:
-            smoke_check(cfg, db, algorithm, version)
-        except RuntimeError as exc:
-            # 冒烟没过：不自动上线，旧版本继续服务；版本停在 candidate，大屏可看到原因
-            metrics["smoke_error"] = str(exc)
-            log(f"模型 {version}（{title(algorithm)}）通过评估但冒烟失败，未上线：{exc}")
-            db.add_event("alert", {"time": now()[11:], "level": 1, "source": "model",
-                                   "msg": f"【模型未上线】{title(algorithm)} {version} 冒烟失败：{exc}"})
-            return {"version": version, "status": status, "metrics": metrics, "streak": streak,
-                    "algorithm": algorithm}
-        db.activate_version(face, version)
-        status = "active"
-        _put_promote_state(cfg, db, algorithm, None)
-        db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
-        log(f"模型 {version}（{title(algorithm)}）连续第 {streak} 轮通过，已自动上线")
+    recommended = streak >= tc.promote_min_rounds
+    if recommended:
+        log(f"模型 {version}（{title(algorithm)}）连续第 {streak} 轮通过，已推荐上线；"
+            "请在模型版本中人工确认")
     else:
-        log(f"模型 {version} 第 {streak}/{tc.promote_min_rounds} 轮通过，"
-            f"{'等待下一轮确认' if streak < tc.promote_min_rounds else '待大屏确认上线'}")
+        log(f"模型 {version} 第 {streak}/{tc.promote_min_rounds} 轮通过，等待下一轮确认")
     metrics["promote_streak"] = streak
+    metrics["promote_recommended"] = recommended
     return {"version": version, "status": status, "metrics": metrics, "streak": streak,
             "algorithm": algorithm}
 
@@ -404,24 +378,6 @@ def prune_versions(cfg: Config, db: Db, log=print, algorithm: str | None = None)
     return gone
 
 
-RETRY_BACKOFF_CAP_SECONDS = 24 * 3600.0
-
-
-def retry_wait_seconds(cfg: Config, consecutive: int) -> float:
-    """连续驳回/失败 consecutive 次后，距上一次尝试至少要等的秒数（0 表示不等）。"""
-    if consecutive <= 0:
-        return 0.0
-    base = max(0.0, float(getattr(cfg.train, "retry_backoff_minutes", 30.0))) * 60.0
-    return min(RETRY_BACKOFF_CAP_SECONDS, base * 2 ** (consecutive - 1))
-
-
-def _age_seconds(stamp) -> float | None:
-    try:
-        return (datetime.now() - datetime.fromisoformat(str(stamp))).total_seconds()
-    except (TypeError, ValueError):
-        return None
-
-
 def due_mode(cfg: Config, db: Db, settings: dict, algorithm: str = DEFAULT_MAIN) -> str | None:
     """自动触发判断：新增审核通过刀数达到阈值 → finetune；距上次全量超过 full_retrain_hours → full。"""
     if not spec_of(algorithm).auto_train:
@@ -438,19 +394,16 @@ def due_mode(cfg: Config, db: Db, settings: dict, algorithm: str = DEFAULT_MAIN)
     n_new = db.count_status(face, APPROVED, after_cut=last_try)
     if n_new < max(1, int(settings["train_every_n_cuts"])):
         return None
-    # 驳回退避：驳回不消耗数据（见上），但同一批数据立刻重训多半还是驳回，会每个轮询周期空转一次。
-    # 最近连续 k 个版本都被驳回时，要求驳回之后至少有 1 刀新数据，且距最近一次驳回满退避时长。
-    rejected_run = []
+    # 驳回不消耗数据（见上）；但同一批数据立刻重训多半还是驳回，会每个轮询周期空转一次。
+    # 最近一个版本被驳回时，要求驳回之后至少有 1 刀新数据才再训。
+    rejections = []
     for v in versions:                       # 按版本号倒序
         if v["status"] != "rejected":
             break
-        rejected_run.append(v)
-    if rejected_run:
-        latest = rejected_run[0]
+        rejections.append(v)
+    if rejections:
+        latest = rejections[0]
         if db.count_status(face, APPROVED, after_cut=latest["train_to_cut"]) < 1:
-            return None
-        age = _age_seconds(latest["created_at"])
-        if age is not None and age < retry_wait_seconds(cfg, len(rejected_run)):
             return None
     fulls = [v["created_at"] for v in versions if v["mode"] == "full" and v["status"] != "rejected"]
     if fulls:

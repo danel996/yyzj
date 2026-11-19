@@ -165,29 +165,33 @@ def test_hybrid_auto_excludes_without_blocking(client):
     assert np.isnan(V[0, 0])
 
 
-def test_trainer_requires_two_consecutive_passes(client, cfg, bootstrapped):
-    """同一挑战者连续两轮通过才上线；第一轮停在 candidate，大屏可手动上线/回滚。"""
+def test_trainer_recommends_but_never_auto_activates(client, cfg, bootstrapped):
+    """连续两轮通过只标记推荐，不自动上线；上线一律由人在大屏确认。"""
     db = bootstrapped
     s = core.load_settings(cfg, db)
     n_new = db.count_status(cfg.face.id, ("approved", "auto_approved"), after_cut=422)
     assert n_new >= s["train_every_n_cuts"], "接入的仿真刀应有足够多的审核通过数据"
     assert core.due_mode(cfg, db, s) == "finetune"
-    r1 = core.train_once(cfg, db, "finetune", auto_promote=True, log=lambda *_: None)
+    r1 = core.train_once(cfg, db, "finetune", log=lambda *_: None)
     if r1["status"] == "rejected":
         pytest.skip("小模型挑战者未跑赢当前版本，上线流程由 activate 接口覆盖")
     assert r1["status"] == "candidate" and r1["streak"] == 1
     assert db.active_version(cfg.face.id)["version"] == "v0001"
 
-    # 大屏手动上线第一轮候选 → 服务热加载 → 回滚（回滚也重置连续通过计数）
+    # 大屏手动上线第一轮候选 → 服务热加载 → 回滚
     assert client.post(f"/api/v1/models/{r1['version']}/activate").json()["version"] == r1["version"]
     assert client.get("/api/v1/predict/latest").json()["model_version"] == r1["version"]
     client.post("/api/v1/models/v0001/activate")
     assert client.get("/api/v1/status").json()["model"]["version"] == "v0001"
 
-    # 数据未变，第二轮的挑战者应同样通过 → 连续第 2 轮，自动上线
-    r2 = core.train_once(cfg, db, "finetune", auto_promote=True, log=lambda *_: None)
-    assert r2["status"] == "active" and r2["streak"] == 2
-    assert db.active_version(cfg.face.id)["version"] == r2["version"]
+    # 数据未变，第二轮同样通过：只推荐，不会自动 activate
+    r2 = core.train_once(cfg, db, "finetune", log=lambda *_: None)
+    assert r2["status"] == "candidate" and r2["streak"] == 2
+    assert r2["metrics"]["promote_recommended"] is True
+    assert db.active_version(cfg.face.id)["version"] == "v0001"
+
+    # 人工确认后上线
+    assert client.post(f"/api/v1/models/{r2['version']}/activate").json()["version"] == r2["version"]
     client.app.state.svc.poll_events()
     assert client.get("/api/v1/predict/latest").json()["model_version"] == r2["version"]
 

@@ -196,7 +196,6 @@ export interface LiveMae {
 
 export interface Settings {
   review_mode: ReviewMode;
-  auto_promote: boolean;
   train_every_n_cuts: number;
   warn_mpa: number;
   danger_mpa: number;

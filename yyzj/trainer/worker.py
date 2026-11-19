@@ -130,13 +130,10 @@ def _run(args) -> dict:
             if version is None:
                 active = db.active_version(fc.face.id, algorithm)
                 result["version"] = active["version"] if active else None
-                if active is not None:
-                    core.smoke_check(fc, db, algorithm, active["version"])
             result["message"] = (f"{title(algorithm)} 已完成"
                                  if version else f"{title(algorithm)} 已有模型，跳过")
         else:
-            settings = core.load_settings(fc, db)
-            r = core.train_once(fc, db, args.mode, bool(settings["auto_promote"]),
+            r = core.train_once(fc, db, args.mode,
                                 algorithm=algorithm, log=log.info, cancel=cancel)
             core.prune_versions(fc, db, log=log.info, algorithm=algorithm)
             metrics = r.get("metrics") or {}

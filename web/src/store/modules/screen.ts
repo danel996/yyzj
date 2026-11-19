@@ -22,7 +22,6 @@ import { SURFACE_WINDOW_CUTS, algorithmText, sortAlgorithms } from '@/constants/
 /** 服务端尚未推送设置时的兜底值（与系统默认配置一致，审核默认 hybrid） */
 const DEFAULT_SETTINGS: Settings = {
   review_mode: 'hybrid',
-  auto_promote: true,
   train_every_n_cuts: 30,
   warn_mpa: 35,
   danger_mpa: 38,

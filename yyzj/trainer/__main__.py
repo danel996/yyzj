@@ -20,19 +20,16 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
 
 from yyzj.config import load_config
 from yyzj.config_store import ConfigStore, JobConflict, now_text
 from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
 from yyzj.core.cancel import Cancelled
-from yyzj.job_logs import prune_job_artifacts
 from yyzj.logs import setup_logging
 from yyzj.storage.db import Db
 from yyzj.trainer import core, runner
 
 HEARTBEAT_SECONDS = 60
-PRUNE_SECONDS = 6 * 3600       # 旧训练任务日志清理周期
 _HISTORY_LOCK = threading.Lock()
 
 
@@ -297,30 +294,6 @@ def run_job(store: ConfigStore, cfg, job: dict, boot_id: str,
             store.set_onboarding(face_id, "failed", str(exc) or "训练失败")
 
 
-def _auto_failure_backoff(store: ConfigStore, fc, face_id: str) -> bool:
-    """最近的自动训练任务连续失败时，按退避时长暂停该面的自动入队；返回 True 表示还在退避中。
-
-    失败的任务不产生模型版本，due_mode 每个轮询周期都会再判一次“该训练了”，
-    不退避就会无限重试同一个失败（例如内存不足）。手动训练不受影响。
-    """
-    failures = 0
-    last_finished = None
-    for job in store.list_jobs(face_id=face_id, kind="train", limit=20):
-        if not (job.get("params") or {}).get("auto"):
-            continue
-        if job["status"] != "failed":
-            break
-        failures += 1
-        last_finished = last_finished or job.get("finished_at")
-    if not failures:
-        return False
-    try:
-        age = (datetime.now() - datetime.fromisoformat(str(last_finished))).total_seconds()
-    except (TypeError, ValueError):
-        return False
-    return age < core.retry_wait_seconds(fc, failures)
-
-
 def _auto_enqueue(store: ConfigStore, cfg, log=log) -> None:
     """为没有活动任务的工作面创建一批自动训练任务（所有 due 算法同一 job）。"""
     for face_id in list(cfg.face_ids):
@@ -330,8 +303,6 @@ def _auto_enqueue(store: ConfigStore, cfg, log=log) -> None:
             continue
         try:
             fc = cfg.for_face(face_id)
-            if _auto_failure_backoff(store, fc, face_id):
-                continue
             db = Db(fc.db_path)
             settings = core.load_settings(fc, db)
             tasks = []
@@ -380,18 +351,10 @@ def daemon(store: ConfigStore, cfg, boot_id: str) -> None:
     executor = ThreadPoolExecutor(max_workers=max_jobs_cap, thread_name_prefix="trainer-job")
     futures: set = set()
     last_heartbeat = 0.0
-    last_prune = 0.0
     try:
         while not stop_event.is_set():
             # 页面上的工作面增删/配置修改以配置库为准；每轮重新读取。
             cfg = load_config(store=store)
-            if time.time() - last_prune >= PRUNE_SECONDS:
-                last_prune = time.time()
-                try:
-                    prune_job_artifacts(store, cfg.var_dir / "logs" / "jobs",
-                                        keep_days=float(cfg.train.job_keep_days))
-                except Exception:
-                    traceback.print_exc()
             store.upsert_process("trainer", "", pid=os.getpid(), status="running",
                                  message=f"消费任务队列 · 并发 {limiter.active}/{limiter.limit}",
                                  heartbeat_at=now_text())

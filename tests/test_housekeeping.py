@@ -1,70 +1,9 @@
-"""旧训练任务与日志清理、子进程日志轮转。"""
+"""子进程日志轮转与控制台输出开关。"""
 import logging
-from datetime import datetime, timedelta
 
-from tests._util import load_test_config
-from yyzj import job_logs, logs
+from yyzj import logs
 from yyzj.server.processes import rotate_log
 
-
-# ---------- 训练任务与日志清理 ----------
-
-def _finished_job(store, face, when, status="succeeded"):
-    job = store.create_job("train", face, algorithm="RF_LSTM", mode="full")
-    store.update_job(job["id"], status=status, finished_at=when)
-    return job["id"]
-
-
-def _touch_artifacts(log_dir, job_id):
-    (log_dir / f"{job_id}.log").write_text("x", encoding="utf-8")
-    (log_dir / f"{job_id}-RF_LSTM.log").write_text("x", encoding="utf-8")
-    (log_dir / str(job_id)).mkdir()
-    (log_dir / str(job_id) / f"{job_id}-RF_LSTM.json").write_text("{}", encoding="utf-8")
-
-
-def test_remove_artifacts_matches_exact_job_id(tmp_path):
-    for job_id in (1, 10):
-        _touch_artifacts(tmp_path, job_id)
-    assert job_logs.remove_job_artifacts(tmp_path, 1) == 3
-    assert not (tmp_path / "1.log").exists() and not (tmp_path / "1").exists()
-    assert (tmp_path / "10.log").exists() and (tmp_path / "10-RF_LSTM.log").exists()   # 10 号不能被 1 号误删
-
-
-def test_prune_old_jobs_keeps_recent_and_active(tmp_path):
-    cfg = load_test_config(tmp_path)
-    store, face = cfg.store, cfg.face.id
-    log_dir = tmp_path / "jobs"
-    log_dir.mkdir()
-    old = (datetime.now() - timedelta(days=60)).strftime("%Y-%m-%d %H:%M:%S")
-    recent = (datetime.now() - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
-    old_ids = [_finished_job(store, face, old), _finished_job(store, face, old, "failed")]
-    recent_id = _finished_job(store, face, recent)
-    running = store.create_job("train", face, algorithm="RF_LSTM", mode="full")   # 活动任务永不清理
-    for jid in (*old_ids, recent_id, running["id"]):
-        _touch_artifacts(log_dir, jid)
-    (log_dir / "999.log").write_text("孤儿", encoding="utf-8")                      # 库里没有的任务
-    import os, time
-    os.utime(log_dir / "999.log", (time.time() - 90 * 86400,) * 2)
-
-    stats = job_logs.prune_job_artifacts(store, log_dir, keep_days=30, keep_latest=2)
-    # keep_latest=2 保护最近两个任务（运行中的和 recent），其余过期任务被清理
-    assert stats["jobs"] == 2 and stats["orphans"] == 1
-    assert store.job_ids() == {recent_id, running["id"]}
-    for jid in old_ids:
-        assert not (log_dir / f"{jid}.log").exists() and not (log_dir / str(jid)).exists()
-    assert (log_dir / f"{recent_id}.log").exists() and (log_dir / f"{running['id']}.log").exists()
-    assert not (log_dir / "999.log").exists()
-
-
-def test_prune_disabled_when_keep_days_is_zero(tmp_path):
-    cfg = load_test_config(tmp_path)
-    old = (datetime.now() - timedelta(days=500)).strftime("%Y-%m-%d %H:%M:%S")
-    _finished_job(cfg.store, cfg.face.id, old)
-    assert job_logs.prune_job_artifacts(cfg.store, tmp_path, keep_days=0, keep_latest=0) == {"jobs": 0, "orphans": 0}
-    assert len(cfg.store.job_ids()) == 1
-
-
-# ---------- 日志轮转 ----------
 
 def test_rotate_log_shifts_backups_only_when_large(tmp_path):
     path = tmp_path / "trainer-child.log"

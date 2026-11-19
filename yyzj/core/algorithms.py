@@ -16,13 +16,12 @@ from typing import Protocol
 import numpy as np
 
 from yyzj.config import Config
-from yyzj.core import bundle
 from yyzj.core.algorithm_spec import ALGORITHM_SPECS, ALGORITHMS, DEFAULT_MAIN, spec_of, title
 from yyzj.storage.db import Db
 
 __all__ = [
     "ALGORITHMS", "ALGORITHM_SPECS", "DEFAULT_MAIN", "Predictor", "enabled_algorithms",
-    "load_predictor", "primary_algorithm", "smoke_check", "spec_of", "title",
+    "load_predictor", "primary_algorithm", "spec_of", "title",
 ]
 
 
@@ -65,25 +64,3 @@ def primary_algorithm(cfg: Config) -> str:
     if configured in enabled:
         return configured
     return enabled[0] if enabled else DEFAULT_MAIN
-
-
-def smoke_check(cfg: Config, db: Db, algorithm: str, version: str) -> None:
-    """版本上线前的冒烟：版本包校验 + 加载 + 对库内最后一刀做一次预测。失败抛 RuntimeError。
-
-    必须在 activate_version 之前调用：先验证再切换，失败时旧版本继续服务，不需要回滚。
-    """
-    ok, reason = bundle.validate(cfg.models_dir, version, cfg, algorithm)
-    if not ok:
-        raise RuntimeError(f"版本包校验失败：{reason}")
-    plugin = spec_of(algorithm).load_plugin()
-    try:
-        model, _ = plugin.load(cfg.models_dir, version)
-        predictor = plugin.make_predictor(cfg, db, model, version)
-        values = predictor.predict_for_cut(db.max_cut(cfg.face.id))[0]
-    except Exception as exc:
-        raise RuntimeError(f"冒烟预测失败：{exc}") from exc
-    if len(values) != int(cfg.face.n_supports):
-        raise RuntimeError(f"冒烟预测返回 {len(values)} 个支架，与配置 {cfg.face.n_supports} 不一致")
-    bad = [v for v in values if v is None or v != v]
-    if len(bad) == len(values):
-        raise RuntimeError("冒烟预测全部为空值")

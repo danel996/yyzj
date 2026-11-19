@@ -372,12 +372,6 @@ class TrainCfg:
     train_window_cuts: int = 0
     # 距上次非 rejected 的全量训练超过该小时数，且新增数据达到阈值时，触发全量重训
     full_retrain_hours: float = 24.0
-    # 自动训练被驳回/失败后的重试退避（分钟）：第 k 次连续驳回或失败后等 base × 2^(k-1)，最长 24 小时
-    retry_backoff_minutes: float = 30.0
-    # 已结束的训练任务记录与日志保留天数（另外始终保留最近 50 个）；0 表示不清理
-    job_keep_days: float = 30.0
-    # 挑战者连续通过后是否自动上线；False 时停留在 candidate，需在大屏手动上线
-    auto_promote: bool = True
     # 挑战者 MAE 允许比当前冠军差的比例（0.02 = 2%）
     promote_tolerance: float = 0.02
     # 同一冠军 + 同一训练方式需连续通过的轮数

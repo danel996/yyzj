@@ -6,18 +6,12 @@ import os
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 from yyzj.config_store import ConfigStore, now_text
 from yyzj.trainer.runner import kill_tree
 
 log = logging.getLogger("yyzj.processes")
-
-# trainer 意外退出后的自动拉起退避：10 s 起翻倍，最长 5 分钟；连续运行满 10 分钟视为恢复正常。
-RESPAWN_BASE_SECONDS = 10.0
-RESPAWN_MAX_SECONDS = 300.0
-RESPAWN_STABLE_SECONDS = 600.0
 
 
 CHILD_LOG_MAX_BYTES = 8 * 1024 * 1024
@@ -54,11 +48,6 @@ class ProcessSupervisor:
         self._children: dict[tuple[str, str], subprocess.Popen] = {}
         self._logs: dict[tuple[str, str], object] = {}
         self.allow_start = True
-        # 期望 trainer 在运行：ensure_trainer 置位，stop_trainer 清除；watch() 据此决定是否拉起
-        self.trainer_wanted = False
-        self._respawn_failures = 0
-        self._respawn_at = 0.0
-        self._trainer_started = 0.0
         self._job = None
         if os.name == "nt":
             try:
@@ -155,12 +144,10 @@ class ProcessSupervisor:
     def ensure_trainer(self) -> dict:
         if not self.allow_start:
             return {}
-        self.trainer_wanted = True
         if self.trainer_running():
             row = self.store.get_process("trainer", "")
             return row or {}
         self.status()          # 先把已退出的旧子进程记为 failed、中断它的任务
-        self._trainer_started = time.monotonic()
         return self._spawn(
             "trainer", "",
             [sys.executable, "-m", "yyzj.trainer", "daemon", "--config-db", str(self.store.path)],
@@ -168,45 +155,7 @@ class ProcessSupervisor:
         )
 
     def stop_trainer(self) -> None:
-        self.trainer_wanted = False
         self._stop(("trainer", ""))
-
-    def watch(self, now: float | None = None) -> dict | None:
-        """巡检 trainer：意外退出时记录并按退避拉起。返回本次发生的事件（没有事件返回 None）。
-
-        由 serve 后台任务周期调用；手动停止（stop_trainer）后不拉起。
-        """
-        now = time.monotonic() if now is None else now
-        child = self._children.get(("trainer", ""))
-        exit_code = child.poll() if child is not None else None
-        if child is not None and exit_code is None:
-            if self._respawn_failures and now - self._trainer_started >= RESPAWN_STABLE_SECONDS:
-                self._respawn_failures = 0
-            return None
-        if not (self.allow_start and self.trainer_wanted):
-            return None
-        if child is not None:
-            # 刚发现退出：记为 failed 并中断任务，安排下一次拉起
-            self.status()
-            delay = min(RESPAWN_MAX_SECONDS, RESPAWN_BASE_SECONDS * 2 ** self._respawn_failures)
-            self._respawn_failures += 1
-            self._respawn_at = now + delay
-            log.warning("训练器意外退出（退出码 %s），%.0f s 后自动拉起（第 %d 次）",
-                        exit_code, delay, self._respawn_failures)
-            return {"event": "exited", "exit_code": exit_code, "retry_in": delay,
-                    "attempt": self._respawn_failures}
-        if now < self._respawn_at:
-            return None
-        try:
-            self.ensure_trainer()
-        except Exception as exc:
-            delay = min(RESPAWN_MAX_SECONDS, RESPAWN_BASE_SECONDS * 2 ** self._respawn_failures)
-            self._respawn_failures += 1
-            self._respawn_at = now + delay
-            log.exception("训练器自动拉起失败，%.0f s 后重试", delay)
-            return {"event": "respawn_failed", "error": str(exc), "retry_in": delay}
-        log.info("训练器已自动拉起")
-        return {"event": "respawned", "attempt": self._respawn_failures}
 
     def status(self) -> list[dict]:
         rows = {r["kind"] + ":" + r["face_id"]: r for r in self.store.list_processes()}

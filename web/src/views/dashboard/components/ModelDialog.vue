@@ -34,8 +34,6 @@
       </div>
 
       <div class="dialog-row">
-        <span>新模型通过对比后自动上线</span>
-        <el-switch v-model="form.auto_promote" @change="handleAutoPromoteChange" />
         <span>每</span>
         <el-input-number
           v-model="form.train_every_n_cuts"
@@ -290,7 +288,6 @@ async function act(fn: () => Promise<unknown>, okText: string) {
 function fillSettings() {
   const s = store.settings;
   form.review_mode = s.review_mode;
-  form.auto_promote = s.auto_promote;
   form.train_every_n_cuts = s.train_every_n_cuts;
   form.warn_mpa = s.warn_mpa;
   form.danger_mpa = s.danger_mpa;
@@ -307,12 +304,6 @@ async function loadModels() {
   } catch (error) {
     notifyError(error);
   }
-}
-
-async function handleAutoPromoteChange(value: boolean | string | number) {
-  await act(async () => {
-    await store.saveSettings({ auto_promote: Boolean(value) });
-  }, '设置已保存');
 }
 
 /** 审核模式是全局设置，由设置对话框保存；审核抽屉只读展示 */

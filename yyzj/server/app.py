@@ -28,7 +28,7 @@ from yyzj.config import (Config, FACE_REVIEW_KEYS, FaceProfile, REMOVED_GLOBAL_K
                          SourceCfg, default_global_sections, load_config)
 from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
-from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms,
+from yyzj.core.algorithms import (ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, smoke_check,
                                   primary_algorithm)
 from yyzj.maintenance import next_maintenance_start
 from yyzj.server import heatmap, profiles as profile_service
@@ -1445,9 +1445,21 @@ def create_app(cfg: Config, source=None, background: bool = True,
         # 清理策略只删权重、保留 meta.json，所以这里要校验模型文件是否齐全
         if not bundle.available(rt.cfg.models_dir, version):
             raise HTTPException(404, f"版本 {version} 的模型文件已清理，不能上线")
+        alg = bundle.algorithm_of(rt.cfg.models_dir, version)
+        # 先冒烟再切换：版本包损坏/特征不匹配时直接拒绝，旧版本继续服务
+        try:
+            await run(smoke_check, rt.cfg, rt.db, alg, version)
+        except RuntimeError as exc:
+            raise HTTPException(422, f"版本 {version} 冒烟失败，未上线：{exc}") from None
+        previous = await run(rt.db.active_version, rt.cfg.face.id, alg)
         if not await run(rt.db.activate_version, rt.cfg.face.id, version):
             raise HTTPException(404, "版本不存在或不可上线")
         await run(lambda: rt.svc.reload_model(force=True))
+        if alg in rt.svc.unavailable and previous is not None and previous["version"] != version:
+            # 冒烟通过但服务内加载仍失败（环境差异等）：回到切换前的版本
+            await run(rt.db.activate_version, rt.cfg.face.id, previous["version"])
+            await run(lambda: rt.svc.reload_model(force=True))
+            raise HTTPException(409, f"版本 {version} 在服务内加载失败，已回到 {previous['version']}")
         hub.publish(rt.face_id, "model_updated", rt.svc.model_info())
         hub.publish(rt.face_id, "algorithms_updated", rt.svc.algorithms_info())
         publish(await run(rt.svc.refresh_prediction), face_id=rt.face_id)

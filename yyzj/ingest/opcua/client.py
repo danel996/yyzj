@@ -197,9 +197,17 @@ class OpcUaReader:
                 raise ConnectionError(f"OPC UA 连接已断开：{exc}") from exc
             return None
 
-    def _next_stamp(self) -> str | None:
-        """模拟时钟（演示节奏或旧的 time_step_seconds）；真实时钟返回 None。"""
+    def _next_stamp(self, frozen: bool = False) -> str | None:
+        """模拟时钟（演示节奏或旧的 time_step_seconds）；真实时钟返回 None。
+
+        frozen=True（mock 还在等开始指令）时演示时钟不前进、也不记录：等待多久，
+        开始后第一刀与历史末刀的间隔都仍是正常的刀间隔，不会被等待时间拉长。
+        """
         if self._demo_step > 0:
+            if frozen:
+                self._clock = None
+                return (self._demo_start or datetime.now().replace(microsecond=0)
+                        ).strftime("%Y-%m-%d %H:%M:%S")
             if self._clock is None:
                 self._clock = self._demo_start or datetime.now().replace(microsecond=0)
             else:
@@ -309,7 +317,7 @@ class OpcUaReader:
         after = await self._read_demo_cut_index()
         self.last_demo_cut_index = after if after == before else None
         self.last_demo_state = await self._read_demo_state()
-        stamp = self._next_stamp()
+        stamp = self._next_stamp(frozen=bool(self._demo_node) and self.last_demo_state == "waiting")
         if stamp is not None:
             self.last_time_source = "mock"
         else:

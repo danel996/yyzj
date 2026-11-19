@@ -80,25 +80,6 @@ def _write_result(path: Path, payload: dict) -> None:
         log.exception("写入训练结果失败：%s", path)
 
 
-def _smoke(cfg, db, algorithm: str) -> None:
-    """版本包校验 + 一次冒烟预测；在 worker 内做，避免父进程加载多套模型。"""
-    from yyzj.core import bundle
-    from yyzj.core.algorithm_spec import spec_of
-
-    active = db.active_version(cfg.face.id, algorithm)
-    if active is None:
-        raise RuntimeError("训练完成后没有 active 版本")
-    ok, reason = bundle.validate(cfg.models_dir, active["version"], cfg, algorithm)
-    if not ok:
-        raise RuntimeError(reason)
-    plugin = spec_of(algorithm).load_plugin()
-    model, _ = plugin.load(cfg.models_dir, active["version"])
-    predictor = plugin.make_predictor(cfg, db, model, active["version"])
-    values = predictor.predict_for_cut(db.max_cut(cfg.face.id))[0]
-    if len(values) != int(cfg.face.n_supports):
-        raise RuntimeError(f"冒烟预测返回 {len(values)} 个支架，与配置 {cfg.face.n_supports} 不一致")
-
-
 def _progress_callback(store, job_id: int, algorithm: str):
     def _progress(stage, member, total_members, extra, **_):
         payload = {"stage": stage, "algorithm": algorithm, "member": member,
@@ -145,11 +126,12 @@ def _run(args) -> dict:
                 fc, db, algorithm, force=bool(args.force), progress=progress,
                 cancel=cancel, log=log.info,
             )
-            _smoke(fc, db, algorithm)
             result.update({"version": version, "status": "skipped" if version is None else "active"})
             if version is None:
                 active = db.active_version(fc.face.id, algorithm)
                 result["version"] = active["version"] if active else None
+                if active is not None:
+                    core.smoke_check(fc, db, algorithm, active["version"])
             result["message"] = (f"{title(algorithm)} 已完成"
                                  if version else f"{title(algorithm)} 已有模型，跳过")
         else:

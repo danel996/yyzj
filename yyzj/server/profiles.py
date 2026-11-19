@@ -92,6 +92,10 @@ def diff_profiles(current: FaceProfile, new: FaceProfile) -> dict:
     now = _dotted(payload_of(new))
     old.pop("revision", None)
     now.pop("revision", None)
+    # 启用算法是集合语义：客户端传的顺序可以和运行时不同，不能因此每次保存都要求重启
+    for side in (old, now):
+        if isinstance(side.get("algorithms"), list):
+            side["algorithms"] = sorted(side["algorithms"])
     changed = {key for key in set(old) | set(now) if old.get(key) != now.get(key)}
     blocked = sorted(changed & BLOCKED_FIELDS)
     restart = sorted(changed & RESTART_FIELDS)

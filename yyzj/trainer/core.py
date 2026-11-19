@@ -7,7 +7,7 @@ from pathlib import Path
 
 from yyzj.config import Config
 from yyzj.core import bundle, data, evaluate
-from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, title
+from yyzj.core.algorithms import DEFAULT_MAIN, enabled_algorithms, smoke_check, title
 from yyzj.core.algorithm_spec import spec_of
 from yyzj.core.cancel import Cancelled
 from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
@@ -257,6 +257,7 @@ def train_initial(cfg: Config, db: Db, algorithm: str = DEFAULT_MAIN, *,
                "holdout_p20": m["p20"], "baseline_mae": b["mae"], "holdout_cuts": T - split}
     _save(cfg, db, algorithm, model, version, "candidate", "full", ctx.get("cuts", cuts),
           metrics, f"{cfg.face.id} 历史数据初始模型", cdf)
+    smoke_check(cfg, db, algorithm, version)       # 通过才上线；失败时版本停在 candidate，旧版本不受影响
     db.activate_version(face, version)
     db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
     log(f"模型 {version} 已上线")
@@ -358,6 +359,16 @@ def train_once(cfg: Config, db: Db, mode: str, auto_promote: bool, algorithm: st
 
     status = "candidate"
     if streak >= tc.promote_min_rounds and auto_promote:
+        try:
+            smoke_check(cfg, db, algorithm, version)
+        except RuntimeError as exc:
+            # 冒烟没过：不自动上线，旧版本继续服务；版本停在 candidate，大屏可看到原因
+            metrics["smoke_error"] = str(exc)
+            log(f"模型 {version}（{title(algorithm)}）通过评估但冒烟失败，未上线：{exc}")
+            db.add_event("alert", {"time": now()[11:], "level": 1, "source": "model",
+                                   "msg": f"【模型未上线】{title(algorithm)} {version} 冒烟失败：{exc}"})
+            return {"version": version, "status": status, "metrics": metrics, "streak": streak,
+                    "algorithm": algorithm}
         db.activate_version(face, version)
         status = "active"
         _put_promote_state(cfg, db, algorithm, None)

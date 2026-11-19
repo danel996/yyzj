@@ -99,9 +99,6 @@ class Service:
         self.unavailable: dict[str, str] = {}
         # 加载失败的 (算法 → (版本, 原因))：同一版本不重复读权重、不重复告警
         self.failed: dict[str, tuple[str, str]] = {}
-        # 文件缺失/校验失败的已告警状态：同一 (版本, 原因) 只告警、重新预测一次；
-        # 单独记录，文件补回后下一轮就能正常加载，不被“同版本加载失败只试一次”挡住
-        self._model_notified: dict[str, tuple[str, str]] = {}
         # 未来多刀预测曲面缓存：键为 (算法, base_cut, 版本, horizons)，避免每 30 秒重复递推；
         # 每个算法各留一条，用户来回切换算法时无需重新推理
         self._forecast_cache: dict[tuple, dict] = {}
@@ -146,35 +143,30 @@ class Service:
                 continue
             # 版本记录存在但权重被清理/没随项目复制过来：直接给出可操作的提示，
             # 避免每轮加载都抛出 meta.json 的原始文件路径。
+            # 同一版本的失败只记一次：失败即禁用该算法，等人工处理后强制重载或训练新版本。
+            failed = self.failed.get(alg)
+            if not force and failed and failed[0] == active["version"]:
+                self.unavailable[alg] = failed[1]
+                continue
             if not core_bundle.available(self.cfg.models_dir, active["version"]):
                 reason = f"模型文件缺失：{active['version']}（需重新训练该算法）"
                 self.unavailable[alg] = reason
-                # 该分支每轮（2 秒）都会走到：告警、日志与“重新预测”只在状态首次变化时做一次，
-                # 否则会刷满 events 的 1000 条上限，并让其他算法每 2 秒重新推理
-                if self._model_notified.get(alg) != (active["version"], reason):
-                    self._model_notified[alg] = (active["version"], reason)
-                    changed = True
-                    log.warning("%s 的 active 版本 %s 模型文件缺失（%s）", title(alg), active["version"], reason)
-                    self._pending_msgs.append(("alert", self._push_alert(
-                        1, "model", f"【模型文件缺失】{title(alg)} {active['version']}，该算法已禁用；"
-                                    f"请重新执行 trainer bootstrap --algorithm {alg}", persist=True)))
+                self.failed[alg] = (active["version"], reason)
+                changed = True
+                log.warning("%s 的 active 版本 %s 模型文件缺失（%s）", title(alg), active["version"], reason)
+                self._pending_msgs.append(("alert", self._push_alert(
+                    1, "model", f"【模型文件缺失】{title(alg)} {active['version']}，该算法已禁用；"
+                                f"请重新执行 trainer bootstrap --algorithm {alg}", persist=True)))
                 continue
             ok, reason = core_bundle.validate(self.cfg.models_dir, active["version"], self.cfg, alg)
             if not ok:
                 self.unavailable[alg] = reason
-                if self._model_notified.get(alg) != (active["version"], reason):
-                    self._model_notified[alg] = (active["version"], reason)
-                    changed = True
-                    log.warning("%s 的 active 版本 %s 校验失败（%s）", title(alg), active["version"], reason)
-                    self._pending_msgs.append(("alert", self._push_alert(
-                        1, "model", f"【模型校验失败】{title(alg)} {active['version']}：{reason}，该算法已禁用",
-                        persist=True)))
-                continue
-            self._model_notified.pop(alg, None)
-            # 同一版本的加载失败只重试一次，不每 2 秒重读权重、不重复告警
-            failed = self.failed.get(alg)
-            if not force and failed and failed[0] == active["version"]:
-                self.unavailable[alg] = failed[1]
+                self.failed[alg] = (active["version"], reason)
+                changed = True
+                log.warning("%s 的 active 版本 %s 校验失败（%s）", title(alg), active["version"], reason)
+                self._pending_msgs.append(("alert", self._push_alert(
+                    1, "model", f"【模型校验失败】{title(alg)} {active['version']}：{reason}，该算法已禁用",
+                    persist=True)))
                 continue
             t0 = time.perf_counter()
             try:

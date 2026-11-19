@@ -297,27 +297,9 @@ async def _ingest_cycle(rt, cfg: Config, run, recognizer, publish, frame,
         events = _demo_mismatch(rt, recognizer, events, mock_cut)
         done = 0
         for e in events:
-            try:
-                await _ingest_event(rt, cfg, recognizer, run, publish, e,
-                                    origin="opcua", swallow=False)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                # 写库失败（库被锁、磁盘满…）：这一刀及之后的刀退回队列，下个周期按原顺序重试。
-                # 后面的刀不能先入库，否则库里跳号；也不必断开 OPC 重连。
-                failed_no = int(e.get("相对刀数", 0))
-                requeue = getattr(recognizer, "requeue_from", None)
-                if requeue is not None:
-                    requeue(failed_no)
-                count = _ingest_failures[rt.face_id] = _ingest_failures.get(rt.face_id, 0) + 1
-                log.exception("face=%s 第 %s 刀写库失败（连续第 %d 次），下个采集周期按原顺序重试",
-                              rt.face_id, failed_no, count)
-                if count == 3 or count % 60 == 0:
-                    _loop_alert(rt, publish, f"【采集】第 {failed_no} 刀连续 {count} 次写库失败，"
-                                             f"后续刀已暂缓入库；请检查磁盘空间与数据库占用")
-                return done
+            await _ingest_event(rt, cfg, recognizer, run, publish, e,
+                                origin="opcua", swallow=False)
             done += 1
-        _ingest_failures.pop(rt.face_id, None)
         return done
 
     if lock is None:
@@ -549,12 +531,6 @@ async def _setup_demo(rt, cfg: Config, reader, run) -> dict | None:
     return plan
 
 
-def _take_jump(clock) -> dict | None:
-    """取走时钟跳变记录（老/测试时钟没有该方法时视为无跳变）。"""
-    fn = getattr(clock, "take_jump", None)
-    return fn() if callable(fn) else None
-
-
 def _settle_error(rt) -> None:
     """一轮采集成功后清理 last_error；识别模型热加载失败的提示保留，直到下一次热加载成功。"""
     snapshot = rt.opc_snapshot() if hasattr(rt, "opc_snapshot") else {}
@@ -597,36 +573,6 @@ def _warmup_alert(rt, publish, recognizer, state: dict) -> None:
     log.warning("face=%s %s", rt.face_id, msg) if level else log.info("face=%s %s", rt.face_id, msg)
 
 
-def _behind_recognizer(recognizer, rows) -> bool:
-    """本轮采集分钟早于识别器已处理的分钟（服务器时间回拨）：不再覆盖已有的分钟证据。
-
-    同一分钟内的多轮采集不算（仍按 upsert 保留最后一轮）。
-    """
-    try:
-        last = (getattr(recognizer, "st", None) or {}).get("last_minute")
-        stamp = _minute_key(rows[0].get("采集时间"))
-        return bool(last and stamp and stamp[:16] < str(last)[:16])
-    except Exception:
-        return False
-
-
-def _clock_jump_alert(rt, publish, jump: dict) -> None:
-    seconds = float(jump["seconds"])
-    minutes = abs(seconds) / 60.0
-    if seconds < 0:
-        msg = (f"【OPC 时间】服务器时间向后回拨约 {minutes:.0f} 分钟（{jump['at']}）：回拨期间到追回原时间点之前"
-               f"不会判刀，已有的分钟证据不会被覆盖；请核对服务器校时，必要时用刀号标定补记漏掉的刀")
-    else:
-        msg = (f"【OPC 时间】服务器时间向前跳变约 {minutes:.0f} 分钟（{jump['at']}）：识别窗口会出现空档，"
-               f"请核对服务器校时")
-    log.warning("face=%s %s", rt.face_id, msg)
-    rt.opc_update(clock_jump={"seconds": seconds, "at": jump["at"]})
-    _loop_alert(rt, publish, msg)
-
-
-_ingest_failures: dict[str, int] = {}     # 每面连续写库失败次数
-
-
 def _loop_alert(rt, publish, msg: str) -> None:
     """采集任务的严重问题：写持久化告警并推送；告警本身失败不影响原有错误处理。"""
     svc = getattr(rt, "svc", None)
@@ -639,13 +585,6 @@ def _loop_alert(rt, publish, msg: str) -> None:
         log.exception("face=%s 推送启动告警失败", rt.face_id)
 
 
-def _recovery_alert(rt, recognizer, publish) -> None:
-    """state 主文件损坏、已从备份恢复：提示现场核对最近一刀的刀号。"""
-    if getattr(recognizer, "state_source", None) == "backup":
-        _loop_alert(rt, publish, "【识别器】state 主文件损坏或缺失，已从备份恢复；"
-                                    "最近一次写入可能丢失，请核对当前刀号")
-
-
 async def opcua_face_loop(rt, registry, hub, publish, run):
     """每个 OPC UA 工作面一个任务；断线自动重连，不阻塞其他面。"""
     cfg = rt.cfg
@@ -656,7 +595,6 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
         numbering = await run(db.get_numbering, rt.face_id) if db is not None else None
         recognizer = await run(make_recognizer, cfg, True, numbering, db)
         rt.recognizer = recognizer
-        _recovery_alert(rt, recognizer, publish)
     except Exception as exc:
         rt.opc_update(connected=False, last_error=str(exc), last_error_at=_now(),
                       startup_ok=False, startup_error=str(exc), task_running=False)
@@ -767,7 +705,6 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                               last_error=sticky_error["msg"] if sticky_error else None,
                               last_error_at=sticky_error["at"] if sticky_error else None)
                 await clock.sync(reader)
-                _take_jump(clock)           # 重连后的首次同步不算跳变（断线期间时钟本来就在走）
                 rt.opc_update(clock=clock.snapshot())
                 in_maintenance = False
                 next_due = time.monotonic()
@@ -792,10 +729,6 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                     await clock.sync(reader)
                     rt.opc_update(clock=clock.snapshot(),
                                   time_source=getattr(reader, "last_time_source", "local"))
-                    jump = _take_jump(clock)
-                    if jump:
-                        _clock_jump_alert(rt, publish, jump)
-                        await open_gap("clock_jump")
                     if _tz_suspect(clock):
                         # 时区错标会把检修窗整体平移，宁可暂停计刀也不写错时间
                         rt.opc_update(
@@ -808,8 +741,7 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                             _settle_error(rt)
                         recognizer = await _maybe_reload_recognizer(
                             rt, cfg, recognizer, run, rows, publish)
-                        if not _behind_recognizer(recognizer, rows):
-                            await _persist_minutes(rt, cfg, rows, run)
+                        await _persist_minutes(rt, cfg, rows, run)
                         frame = pd.DataFrame(rows)
                         mock_cut = getattr(reader, "last_demo_cut_index", None) if demo else None
                         if demo:

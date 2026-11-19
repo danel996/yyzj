@@ -21,7 +21,6 @@ log = logging.getLogger("yyzj.opcua")
 
 STALE_SECONDS = 24 * 3600
 SAVE_INTERVAL = 600.0
-JUMP_SECONDS = 120.0       # 相邻两次同步偏移变化超过该秒数视为服务器时间跳变
 
 
 class OpcClock:
@@ -33,7 +32,6 @@ class OpcClock:
         self.opc_time: datetime | None = None
         self.source = "local"
         self.error: str | None = None
-        self.jump: dict | None = None
         self._last_save = 0.0
         self._load()
 
@@ -95,12 +93,7 @@ class OpcClock:
             opc_utc = value.astimezone(timezone.utc)
             now_utc = datetime.now(timezone.utc)
             old = self.offset_seconds
-            was_live = self.source == "opc"      # 缓存偏移可能很旧，只和本进程内的实时同步比较
             self.offset_seconds = (opc_utc - now_utc).total_seconds()
-            # 相邻两次同步偏移正常只差网络延迟；突变说明服务器（或本机）时钟被校时/手动改过
-            if was_live and old is not None and abs(self.offset_seconds - old) >= JUMP_SECONDS:
-                self.jump = {"seconds": round(self.offset_seconds - old, 1),
-                             "at": now_utc.astimezone().isoformat(timespec="seconds")}
             self.synced_at = now_utc
             self.opc_time = opc_utc
             self.source = "opc"
@@ -120,11 +113,6 @@ class OpcClock:
             # 弹层里却满是 client is disconnected。
             if is_connection_loss(exc):
                 raise
-
-    def take_jump(self) -> dict | None:
-        """取走并清除最近一次检测到的时间跳变（秒，正为向前）；没有返回 None。"""
-        jump, self.jump = self.jump, None
-        return jump
 
     def now(self) -> tuple[datetime, str]:
         """返回估算的 OPC 本地时间与来源。"""

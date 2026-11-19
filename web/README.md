@@ -123,7 +123,7 @@ src/
       HydraulicPanel.vue    液压支架实测/预测曲线（mode=actual/prediction）
       OutputPanel.vue       右侧逐支架输出：上一刀实测 / 下一刀预测 / 差值，可切换显示
       ReviewDrawer.vue      数据审核 / 预警信息抽屉
-      ModelDrawer.vue       模型管理：自动上线、训练阈值、版本列表与上线
+      ModelDrawer.vue       模型管理：训练阈值、版本列表与人工上线
       HistoryDrawer.vue     历史数据：按刀 / 按推进距离（当前工作面全部支架实测/预测/偏差）或按支架（跨刀曲线），支持 CSV
 ```
 

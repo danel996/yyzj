@@ -1,4 +1,4 @@
-"""子进程日志轮转与控制台输出开关。"""
+"""日志轮转与 trainer 控制台输出开关。"""
 import logging
 
 from yyzj import logs

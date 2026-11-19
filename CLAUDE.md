@@ -22,7 +22,7 @@
 ## 架构
 
 - **配置**：中心配置库 `config/yyzj.db`（`yyzj/config_store.py`：faces、face_config、global_config、jobs、processes、audit_log）。`yyzj/config.py` 合并为 `Config` dataclass：代码默认值 < global_config < overrides。**不再读任何 TOML**，旧 TOML 相关文档段落已过时。
-- **每面业务库**：`var/faces/<id>/yyzj.db`（`yyzj/storage/db.py`：cuts、predictions、model_versions、opc_minutes、cut_anchors、numbering_state 等，含 `_migrate`）。模型版本也在面工作区下。`var/` 是运行数据，不入库。
+- **每面业务库**：`var/faces/<id>/yyzj.db`（`yyzj/storage/db.py`：cuts、predictions、model_versions、opc_minutes、cut_anchors、numbering_state 等；打开时只比对列名，结构不一致直接报错，不做迁移）。模型版本也在面工作区下。`var/` 是运行数据，可删掉重建，不入库。
 - **服务** `yyzj/server/`：`app.py` 是 FastAPI，路由前缀 `/api/v1`，WebSocket `/ws/realtime`（校验 Origin 与 Host 同源）。多数接口用 `?face=<id>` 选面（`face_dep`，缺省 `default_face`）。`faces.py` 的 `FaceRegistry`/`FaceRuntime` 管多面运行；`service.py` 管预测、审核；`processes.py` 管 trainer 子进程；`opc_tasks.py` 管 OPC 任务，`opc_mode` 为 `all` 或 `active`。重启请求时 serve 以退出码 75 退出，`scripts/launch.py` 重新拉起。
 - **接入** `yyzj/ingest/`：`opcua/`（client、clock、loop、probe）轮询 OPC，`recognizer/` 是平台层（`tracker.py` 的 `CutTracker` 管刀号/锚点/state，`plugins.py` 扫描识别器，`registry.py` 解析“面启用版本 → 识别器内置模型”）；具体判刀在顶层 **`recognizers/<工作面号-日期>/`** 插件里（`40180-20261108` 压力特征 + 内置模型、可按面训练；`40109-20261108` 逐刀快照、无模型），面配置 `recognizer.id` 选择，新增/替换按 `docs/识别器接入指南.md`。面专用版本在 `var/faces/<id>/models/recognizer/<识别器ID>/vNNNN/`，启用后在判断周期边界热加载。`mock_opcua.py` 是 mock 服务器：**只逐刀回放真实数据**（`datas/40109mock_401-422刀.xlsx`），不造数据；历史前 400 刀见 `datas/40109历史_1-400刀.xlsx`，由 `scripts/split_40109.py` 从原总表拆出。
 - **训练** `yyzj/trainer/`：`core.py`（预测模型 bootstrap、train_once、晋升、版本清理），由 serve 管理的子进程执行，不阻塞大屏；识别模型训练走同一 jobs 队列（`kind=recognizer`）。

@@ -473,8 +473,8 @@ python run.py trainer bootstrap --face alz-40180-opc-prod --algorithm RF_LSTM
 - 全局并发由 `[train] max_parallel_jobs`、`max_parallel_algorithms` 控制，并按 CPU/内存自适应下调；
   默认 8 是上限，内存或核数不足时会降到更低；需要强制 8 路时设 `parallel_adaptive=false`；
 - 每个 worker 独立进程、独立日志（`var/logs/jobs/<job>-<算法>.log`），取消任务只终止当前批次的 worker；
-- 训练任务记录与日志按 `train.job_keep_days`（默认 30 天，0 = 不清理；始终另留最近 50 个）定期清理，trainer 启动时和每 6 小时一次，连同孤儿日志一起删；`trainer-child.log` 每次拉起 trainer 前超过 8 MB 就轮转（保留 3 份），trainer 的控制台输出不再重复写入它；
-- 每面业务库用 `PRAGMA user_version` 记录结构版本（当前 1）：已是最新版本时打开库不再执行任何迁移语句；库的版本高于程序支持时拒绝打开，避免旧程序写坏新库。以后改表结构在 `yyzj/storage/db.py` 的 `MIGRATIONS` 里加一步并把 `DB_SCHEMA_VERSION` 加 1；
+- `trainer-child.log` 每次拉起 trainer 前超过 8 MB 就轮转（保留 3 份），trainer 的控制台输出不再重复写入它；
+- 每面业务库打开时只比对关键表列名。结构对不上直接报“业务库结构与程序不一致”，由人删除 `var/faces/<id>/` 后按首次部署流程重建，不做任何自动迁移；
 - 8 路并行不是 8 倍速；总 CPU 工作量不变，收益主要是缩短等待和避免 PINN 等长任务独占训练器。
 
 **模型**：
@@ -757,19 +757,19 @@ serve.bat
 
 ### 2.6 模型上线（冠军/挑战者）
 
-- **触发**：自上一版本训练截止刀号之后，新增 `train_every_n_cuts`（默认 30）刀审核通过数据 → 增量训练；距上次非 rejected 的全量训练超过 `full_retrain_hours`（24 h）→ 全量训练；也可在大屏或 `POST /train` 手动触发。数据不足或训练异常只记录并继续轮询，守护进程不退出。自动训练被驳回或失败后按 `retry_backoff_minutes`（默认 30 分钟，连续时翻倍，最长 24 h）退避重试；驳回后还需至少 1 刀新数据才会再训。trainer 意外退出时 serve 会自动拉起（10 s 起翻倍退避，最长 5 分钟）。
+- **触发**：自上一版本训练截止刀号之后，新增 `train_every_n_cuts`（默认 30）刀审核通过数据 → 增量训练；距上次非 rejected 的全量训练超过 `full_retrain_hours`（24 h）→ 全量训练；也可在大屏或 `POST /train` 手动触发。数据不足或训练异常只记录并继续轮询，守护进程不退出。驳回后需至少 1 刀新数据才会再训；训练器退出后不会自动拉起，由人在界面手动启动。
 - **训练方式**：`finetune` 在最近 `train_window_cuts` 刀上重训 RF（RF 不支持增量），LSTM 在当前权重上微调 `finetune_epochs` 轮；`full` 全部从头训练并重新拟合融合系数。
 - **验证**：固定使用最近 `holdout_cuts`（30）刀连续段，训练只用其之前的数据；该窗口必须整段落在当前 active 版本训练截止之后，否则报“等待新数据”。
 - **通过条件**：`challenger_mae <= champion_mae × (1 + promote_tolerance=2%)` **且** `challenger_mae <= persistence_mae × (1 - baseline_margin=3%)`。
-- **状态机**：`rejected`（未通过，只记数据库，不写模型目录）/ `candidate`（第一轮通过，等待第二轮）/ `active`（第二轮仍通过）。`auto_promote=true` 时自动走到 `active`，否则停在 `candidate` 等大屏确认；同一冠军 + 同一训练方式连续 `promote_min_rounds=2` 轮通过才上线，冠军变更或任一轮失败即清零。
+- **状态机**：`rejected`（未通过，只记数据库，不写模型目录）/ `candidate`（通过，等待人工上线）/ `active`（当前服务版本）。同一冠军 + 同一训练方式连续 `promote_min_rounds=2` 轮通过只是“推荐上线”，不会自动切到 `active`；模型上线一律由人在“模型版本”中确认，唯一例外是首次部署 bootstrap 训练完成后直接上线。冠军变更或任一轮失败即清零连续计数。
 - **回归告警**：连续 2 刀实测 MAE 高于“沿用上一刀”基线时推送 level 1 告警，**不自动回滚**；`escalate_on_regression=true` 时当刀还会自动转待处理。
 - **训练器心跳**：空闲时每 10 分钟打印一行日志（active 版本、训练截止刀号、新增已确认/自动放行刀数、待处理数），用于发现“训练静默停摆”。
 - **训练陈旧度**：`/status` 的 `model` 字段返回 `age_hours`（距上次训练小时数）与 `behind_cuts`（最新刀号 - 训练截止刀号）；大屏顶栏显示“X 前 · 落后 N 刀”，>48 h/60 刀黄色，>7 天/150 刀红色。
-- **删除/重置工作面**：先严格停止该面 OPC 采集（采集线程还在处理数据时返回 409，请几秒后重试，任务保持运行），再在线程里删数据目录（Windows 文件被占用时重试 3 次，仍失败返回 409，面与任务记录原样保留，可重试）；历史导入全程持有该面的 ingest 锁，期间采集循环的计刀会等待，导入完成并同步刀号后才继续。
-- **整目录拷贝部署**：新建工作面时识别 state 路径存为相对路径（`var/faces/<id>/recognizer_state.json`，相对项目根目录），拷贝到别的盘符/目录后仍然有效。旧库里存的绝对路径（指向拷贝前的位置、且文件名与工作面目录对得上默认位置）读取时自动改用当前工作区下的默认位置并记一条警告，库里的原值不改写；用户明确配置的其他绝对路径保持不变。
+- **删除/重置工作面**：先停止该面 OPC 采集，再在线程里删数据目录；目录被占用时直接返回错误，由人再点一次。历史导入全程持有该面的 ingest 锁，期间采集循环的计刀会等待，导入完成并同步刀号后才继续。运行数据可以丢：结构升级或数据异常时，删除 `var/faces/<id>/` 后按首次部署流程重建该工作面。
+- **整目录拷贝部署**：新建工作面时识别 state 路径存为相对路径（`var/faces/<id>/recognizer_state.json`，相对项目根目录），拷贝到别的盘符/目录后仍然有效。旧库中已有的绝对路径不再自动改写；遇到时删除该面运行数据重新部署。
 - **预测与评分**：已评分的预测（`mae` 已写入）视为“当初对该刀做的预测”，不会被晚到的重新预测覆盖；新刀接入（入库、评分、重新预测）与训练后热加载的重新预测互斥。
 - **识别窗口预热**：`40180-20261108` 这类按“有效判断周期窗口”判刀的识别器，断线/停机超过窗口长度后要重新攒够预热周期才恢复判刀；进入预热时推送告警（含预计恢复时间，提示留意漏刀并用刀号标定补记），预热完成再提示一次；逐刀快照识别器不需要预热。识别模型热加载失败的提示保留在 OPC 状态里，直到下一次热加载成功。
-- **上线前冒烟**：任何版本在切换为 active 之前都先做版本包校验、加载和一次预测，失败就不切换，旧版本继续服务——bootstrap 失败时新版本停在 candidate；自动晋升冒烟失败时同样停在 candidate 并推送告警；大屏手动上线冒烟失败返回 422，切换后服务内加载仍失败则回到切换前的版本（409）。
+- **上线**：大屏“模型版本”中人工选择版本上线；上线只检查模型文件是否存在，切换后如果服务内加载失败会如实报错，由人重新选择版本。定时训练只产出候选/推荐版本，不会自动上线。`bootstrap` 是唯一例外：四个算法训练完成后直接上线，否则大屏门禁过不去。
 - **版本与回滚**：任何非 rejected 历史版本都可在大屏一键上线；服务检测到 active 变化后热加载，无需重启。`prune_versions` 对每个算法保留最近 20 个版本 + active 版本 + 待确认上线的 candidate，其余（含现场真实数据训练的旧版本）只删模型文件，保留 `meta.json`；已清理版本不能再上线。
 - **版本号**：全局 `vNNNN` 递增；未通过版本只消耗版本号、不生成目录，因此目录编号可能跳号。
 
@@ -968,7 +968,7 @@ var/                       运行期数据（不入库）
 | `AlgorithmCfg` | `RF_LSTM=true`、`LightGBM=true`、`PINN=true`、`PB_HGB=true` | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表 |
 | `PbHgbCfg` | `half_life=22.0`、`hgb_max_iter=200`、`hgb_learning_rate=0.08`、`hgb_max_leaf_nodes=31`、`hgb_min_samples_leaf=40`、`hgb_l2=1.0`、`low_quantile=0.1`、`high_quantile=0.9`、`conformal_q=None` | PB_HGB 训练超参（`PB_HGB/models.py`）；已写入 `config.toml [pb_hgb]`，改后需重训 PB_HGB |
 | `ReviewCfg` | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50` | 数据检查阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警；已写入 `config.toml [review]` |
-| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`auto_promote=true`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、上线策略与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `RF_LSTM/models.py`，`lags` 会随模型包保存，改它需要重训 |
+| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、候选版本推荐与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `RF_LSTM/models.py`，`lags` 会随模型包保存，改它需要重训 |
 | `ServerCfg` | `allowed_origins=[]` | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加 |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
@@ -981,7 +981,6 @@ var/                       运行期数据（不入库）
 | `review_mode`             | `[review].default_mode` | 审核抽屉（`hybrid` / `manual`） |
 | `warn_mpa` / `danger_mpa` | `[alerts]`              | 顶栏「设置」→ 模型管理           |
 | `train_every_n_cuts`      | `[train]`               | 顶栏「设置」→ 模型管理           |
-| `auto_promote`            | `[train]`               | 顶栏「设置」→ 模型管理           |
 | `algorithms`              | `[algorithm]`           | 液压面板（预测模式）勾选算法     |
 
 **已经在大屏修改过的设置以 `settings` 表为准，改 `config.toml` 不会覆盖它们**。只有 `settings` 表中没有该键时，才使用 `config.toml` / 代码默认值；需要恢复默认时，删除对应 `settings` 行或直接在大屏改。`algorithms` 例外：它始终会被 `[algorithm]` 的启用集合过滤，禁用的算法不会因为库里的旧值重新出现在前端。
@@ -1015,7 +1014,7 @@ var/                       运行期数据（不入库）
 - 待处理行显示原因标签：数据异常 / 人工复核（全部）/ 失效支架过多 / 定期抽检 / 模型误差偏高 / 预测与实际不符；定期抽检用蓝色标签，区别于故障。
 - 点击待处理行时，只有“数据异常/失效支架过多”类原因会预填作废说明；定期抽检、模型误差类由审核人员自行填写。
 - 审核“通过”前弹出警告框（确认/取消），确认后才把审核后的数据导入训练集；60 s 无操作自动收起抽屉。
-- 模型管理由顶栏「设置」打开，支持版本列表与指标、上线/回滚、手动增量/全量训练、自动上线开关、告警阈值。
+- 模型管理由顶栏「设置」打开，支持版本列表与指标、人工上线/回滚、手动增量/全量训练、自动训练刀数、告警阈值。
 - 无需登录：审核、改设置、上线模型、触发训练均可直接操作；服务只应部署在内网。
 - 顶栏工作面：只有一个 profile 时直接显示名称；两个及以上时显示切换器。
 - 顶栏「OPC 已连接/未连接」胶囊：悬停或点击查看 `opc.tcp://IP:端口`、数据源（现场/mock）、液压支架台数、每台测点与总点位数、采集周期、最近采集时间、检修状态、本地时间 / OPC 时间 / 偏差和最近错误；状态每 5 秒刷新一次。偏差 ≥60 秒或疑似时区不一致时高亮提示，但不会写入 profile/config.toml。
@@ -1073,7 +1072,7 @@ var/                       运行期数据（不入库）
 | `POST /review/cuts/{cut_no}/reject`              | `{reason}`                                                                                                                                                |
 | `POST /review/batch-approve`                     | `{cut_nos:[...]}` 或 `{all_pending:true}`                                                                                                                 |
 | `POST /review/batch-reject`                      | `{cut_nos:[...]}` 或 `{all_pending:true, reason?}`；不传 reason 时记为“批量作废”                                                                          |
-| `GET /settings`，`PUT /settings`                 | `review_mode`、`auto_promote`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`、`algorithms`（至少 1 个已注册算法）                                        |
+| `GET /settings`，`PUT /settings`                 | `review_mode`、`train_every_n_cuts`、`warn_mpa`、`danger_mpa`、`algorithms`（至少 1 个已注册算法）                                        |
 | `GET /models?algorithm=`，`POST /models/{version}/activate` | 按算法的版本列表；上线/回滚（只归档同一算法的旧 active）                                                                                        |
 | `GET /train/requests`，`POST /train`             | `{mode: finetune\|full, algorithm?: RF_LSTM\|LightGBM\|PINN\|PB_HGB}` 手动训练；PINN 与其他算法一样按当前面数据训练 |
 

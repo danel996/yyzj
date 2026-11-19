@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia';
 /** 可控的接口响应：按请求顺序排队，测试里决定何时 resolve */
 const deferreds = vi.hoisted(() => ({
   surfaces: [] as Array<(value: unknown) => void>,
+  surfaceCalls: [] as Array<[number, string | undefined]>,
   opc: [] as Array<(value: unknown) => void>
 }));
 
@@ -13,7 +14,10 @@ vi.mock('@/api', () => ({
   activateFace: vi.fn(async () => ({})),
   fetchFaceList: vi.fn(async () => []),
   fetchOpcStatus: vi.fn(() => new Promise((resolve) => { deferreds.opc.push(resolve); })),
-  fetchSurface: vi.fn(() => new Promise((resolve) => { deferreds.surfaces.push(resolve); })),
+  fetchSurface: vi.fn((limit: number, algorithm?: string) => {
+    deferreds.surfaceCalls.push([limit, algorithm]);
+    return new Promise((resolve) => { deferreds.surfaces.push(resolve); });
+  }),
   putSettings: vi.fn(async () => ({}))
 }));
 
@@ -39,6 +43,7 @@ describe('大屏 store：切面状态治理（T10/T11）', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
     setActivePinia(createPinia());
     deferreds.surfaces.length = 0;
+    deferreds.surfaceCalls.length = 0;
     deferreds.opc.length = 0;
   });
 
@@ -112,6 +117,23 @@ describe('大屏 store：切面状态治理（T10/T11）', () => {
     await second;
     await Promise.resolve();
     expect(store.surface).toEqual({ n_supports: 2, items: [{ cut_no: 2 }] });
+  });
+
+  it('loadSurface：RF_LSTM 未启用时回退到第一个启用算法', async () => {
+    const store = useScreenStore();
+    store.faceId = 'face-a';
+    store.algorithms = {
+      LightGBM: { title: 'LightGBM' },
+      PINN: { title: 'PINN' }
+    } as never;
+
+    const request = store.loadSurface();
+    expect(deferreds.surfaceCalls.at(-1)?.[1]).toBe('LightGBM');
+
+    deferreds.surfaces.at(-1)!({ n_supports: 2, items: [{ cut_no: 1 }] });
+    await request;
+    expect(store.surfaceAlgorithm).toBe('LightGBM');
+    expect(store.surface).toEqual({ n_supports: 2, items: [{ cut_no: 1 }] });
   });
 
   it('loadOpcStatus：切面后的旧响应被丢弃', async () => {

@@ -135,6 +135,24 @@ export const useScreenStore = defineStore('screen', () => {
     if (picked.length) selectedAlgorithms.value = sortAlgorithms(picked);
     else if (allowed.size) selectedAlgorithms.value = [...allowed];
     else selectedAlgorithms.value = [];
+    // 3D 曲面只请求启用算法；RF_LSTM 未启用时回退到第一个可用算法并重拉
+    if (ensureSurfaceAlgorithm()) void loadSurface(SURFACE_WINDOW_CUTS, surfaceAlgorithm.value);
+  }
+
+  /** 当前 3D 曲面算法是否可用；不可用时切到第一个启用算法。返回是否发生切换。 */
+  function ensureSurfaceAlgorithm(): boolean {
+    const options = algorithmOptions.value;
+    if (!options.length || options.includes(surfaceAlgorithm.value)) return false;
+    surfaceAlgorithm.value = options[0];
+    return true;
+  }
+
+  /** 曲面算法兜底：显式请求优先，其次当前选择，最后第一个启用算法。 */
+  function resolveSurfaceAlgorithm(requested?: string): string {
+    const options = algorithmOptions.value;
+    if (requested && (!options.length || options.includes(requested))) return requested;
+    if (options.includes(surfaceAlgorithm.value)) return surfaceAlgorithm.value;
+    return options[0] ?? selectedAlgorithms.value[0] ?? 'RF_LSTM';
   }
 
   /** 写入面板勾选（全局共享）；失败时回滚本地选择 */
@@ -446,11 +464,13 @@ export const useScreenStore = defineStore('screen', () => {
   }
 
   // ---------- HTTP ----------
-  async function loadSurface(limit = SURFACE_WINDOW_CUTS, algorithm = surfaceAlgorithm.value) {
-    surfaceAlgorithm.value = algorithm;
+  async function loadSurface(limit = SURFACE_WINDOW_CUTS, algorithm?: string) {
+    // 只请求已启用算法：RF_LSTM 被取消勾选时自动回退到第一个可用算法
+    const chosen = resolveSurfaceAlgorithm(algorithm);
+    surfaceAlgorithm.value = chosen;
     const seq = ++surfaceSeq;
     const faceAtRequest = faceId.value;
-    const cached = surfaceCache.get(algorithm);
+    const cached = surfaceCache.get(chosen);
     if (cached) {
       // 该算法已加载过：立即切换曲面，再在后台刷新，用户不用盯着“等待预测曲面…”
       surface.value = cached;
@@ -459,12 +479,12 @@ export const useScreenStore = defineStore('screen', () => {
       surfaceLoading.value = true;
     }
     try {
-      const data = await api.fetchSurface(limit, algorithm);
+      const data = await api.fetchSurface(limit, chosen);
       // 旧面的响应直接丢弃，也不写缓存：切面后不能让 A 面的曲面串到 B 面
       if (faceAtRequest !== faceId.value) return;
-      surfaceCache.set(algorithm, data);
+      surfaceCache.set(chosen, data);
       // 只接受最后一次请求且算法仍是当前选择，快速切换算法时避免旧响应覆盖新曲面
-      if (seq === surfaceSeq && surfaceAlgorithm.value === algorithm) surface.value = data;
+      if (seq === surfaceSeq && surfaceAlgorithm.value === chosen) surface.value = data;
     } catch {
       // 保留上一次曲面；服务端不可用时不要清空大屏
     } finally {

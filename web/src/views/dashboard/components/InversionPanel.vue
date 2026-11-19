@@ -100,7 +100,11 @@ const algorithmChoices = computed(() =>
   store.algorithmOptions.map((name) => ({ label: algorithmShort(name), value: name }))
 );
 const selectedAlgorithm = computed({
-  get: () => store.surfaceAlgorithm || store.algorithmOptions[0] || 'RF_LSTM',
+  get: () => {
+    const options = store.algorithmOptions;
+    if (options.includes(store.surfaceAlgorithm)) return store.surfaceAlgorithm;
+    return options[0] ?? store.surfaceAlgorithm ?? 'RF_LSTM';
+  },
   set: (value: string) => {
     void store.loadSurface(SURFACE_WINDOW_CUTS, value);
   }

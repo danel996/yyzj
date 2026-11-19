@@ -59,6 +59,7 @@ import {
   useThresholdToggle
 } from '@/utils/thresholdLegend';
 import { fmt, isValidPressure, levelByThreshold } from '@/utils/format';
+import { RenderPlanner, createThrottle } from '@/utils/renderThrottle';
 import {
   actualPanelSub,
   actualPanelTitle,
@@ -322,10 +323,14 @@ const supportCount = computed(() =>
     : Math.max(0, ...seriesList.value.map((series) => series.values.length))
 );
 
+/** 整图重建 / 只更新数据的决策：图表结构不变时保留图例勾选与悬浮提示状态 */
+const planner = new RenderPlanner();
+
 function renderLine() {
   const count = supportCount.value;
   if (!count || !hasData.value) {
     chart.clear();
+    planner.reset();
     return;
   }
   const xs = Array.from({ length: count }, (_, index) => `#${index + 1}`);
@@ -353,6 +358,21 @@ function renderLine() {
         primary: index === 0
       };
     });
+
+  // 结构键：序列个数/名称/颜色线型、阈值、最优高亮、支架数、最大点是否存在；
+  // 键不变时只合并 xAxis 与 series（数据与最大点），其余配置（图例、提示、坐标轴）保持不动。
+  const structureKey = JSON.stringify([
+    isActual.value, count, specs.map((spec) => [spec.name, spec.color, spec.width, spec.opacity,
+      spec.data.some((value) => value !== null)]),
+    store.warnMpa, store.dangerMpa, bestAlgorithm.value
+  ]);
+  if (planner.next(structureKey) === 'data') {
+    chart.setOption({
+      xAxis: { data: xs },
+      series: [...specs.map(toSeries), thresholdSeries(store.warnMpa, store.dangerMpa)]
+    }, false);
+    return;
+  }
 
   chart.setOption({
     backgroundColor: 'transparent',
@@ -461,9 +481,12 @@ function render() {
   renderLine();
 }
 
+/** 同一时间窗内的多次推送合并成一次重绘（最后一次一定会画，不会停在过期数据上） */
+const throttledRender = createThrottle(render, 250);
+
 watch(
   () => [smoke(), store.warnMpa, store.dangerMpa, store.selectedAlgorithms.join(','), store.algorithms, highlightBest.value],
-  () => render()
+  () => throttledRender.schedule()
 );
 
 /** 仅用于让 watch 依赖到当前面板的数据源，避免把整个 store 作为依赖 */
@@ -473,6 +496,7 @@ function smoke() {
 }
 
 onMounted(() => render());
+onUnmounted(() => throttledRender.cancel());
 </script>
 
 <style scoped>

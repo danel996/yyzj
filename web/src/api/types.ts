@@ -169,6 +169,8 @@ export interface ModelInfo {
 
 export interface ModelVersion {
   version: string;
+  /** 版本所属算法；四个算法各自有版本与在线冠军 */
+  algorithm: string;
   status: ModelStatus;
   mode: TrainMode | string;
   created_at: string;
@@ -181,6 +183,7 @@ export interface ModelVersion {
 }
 
 export interface ModelList {
+  algorithm?: string | null;
   active: string | null;
   items: ModelVersion[];
 }

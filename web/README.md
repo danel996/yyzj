@@ -90,6 +90,7 @@ src/
   api/                      axios 实例与 /api/v1 接口（类型定义集中在 types.ts）
   composables/
     useECharts.ts           ECharts 生命周期 + ResizeObserver
+    （utils/renderThrottle.ts：重绘节流 + 结构不变只合并数据；utils/modelVersions.ts：模型版本筛选/分页/上线文案）
     useClock.ts             顶栏时钟（支持 OPC 时钟偏差校正）
   store/modules/screen.ts   实时状态中心：快照/读数/预测/告警/审核与模型变更
   constants/screen.ts       状态文案、标签配色、液压支架有效区间

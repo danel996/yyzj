@@ -72,13 +72,30 @@
       <div class="dialog-row">
         <el-button @click="handleTrain('finetune')">立即增量训练</el-button>
         <el-button @click="handleTrain('full')">立即全量训练</el-button>
+        <span class="train-target" title="训练按钮作用的算法：版本列表选了某个算法就训练它，选“全部”时训练面板勾选的第一个算法">
+          训练对象 <b>{{ algorithmShortText(trainAlgorithm) }}</b>
+        </span>
         <span class="train-state">{{ trainState }}</span>
+      </div>
+
+      <!-- 四个算法的版本混在一个列表里很容易上线错：按算法筛选，并在“算法”列明示 -->
+      <div class="dialog-row version-filter">
+        <span>版本列表</span>
+        <el-radio-group v-model="algorithmFilter" size="small" @change="page = 1">
+          <el-radio-button value="">全部</el-radio-button>
+          <el-radio-button v-for="name in algorithmOptions" :key="name" :value="name">
+            {{ algorithmShortText(name) }}
+          </el-radio-button>
+        </el-radio-group>
       </div>
 
       <!-- 版本列表在对话框内滚动：遮罩模式下不能操作大屏，也不能切面 -->
       <div class="dialog-list">
-        <el-table :data="models" height="300" size="small" empty-text="暂无版本" class="model-table">
+        <el-table :data="pageRows" height="300" size="small" empty-text="暂无版本" class="model-table">
           <el-table-column prop="version" label="版本" width="66" />
+          <el-table-column label="算法" min-width="84">
+            <template #default="{ row }">{{ algorithmShortText(versionAlgorithm(asVersion(row))) }}</template>
+          </el-table-column>
           <el-table-column label="状态" min-width="74">
             <template #default="{ row }">
               <el-tag :type="modelTagType(row.status)" size="small">{{ modelStatusText(row.status) }}</el-tag>
@@ -111,13 +128,23 @@
                 v-if="row.status === 'candidate' || row.status === 'archived'"
                 link
                 type="primary"
-                @click="handleActivate(row.version)"
+                @click="handleActivate(asVersion(row))"
               >
                 上线
               </el-button>
             </template>
           </el-table-column>
         </el-table>
+        <el-pagination
+          v-if="filteredModels.length > MODEL_PAGE_SIZE"
+          v-model:current-page="page"
+          class="model-pager"
+          size="small"
+          background
+          layout="prev, pager, next, total"
+          :page-size="MODEL_PAGE_SIZE"
+          :total="filteredModels.length"
+        />
       </div>
     </div>
   </el-dialog>
@@ -130,6 +157,16 @@ import type { ModelStatus, ModelVersion, ReviewMode, Settings, TrainMode, TrainR
 import { MODEL_STATUS_TEXT, MODEL_TAG, REVIEW_MODE_TEXT, TRAIN_MODE_TEXT, sortAlgorithms } from '@/constants/screen';
 import { useScreenStore } from '@/store/modules/screen';
 import { fmt } from '@/utils/format';
+import {
+  MODEL_PAGE_SIZE,
+  activateMessage,
+  algorithmShortText,
+  algorithmsIn,
+  clampPage,
+  filterByAlgorithm,
+  paginate,
+  versionAlgorithm
+} from '@/utils/modelVersions';
 
 /** 模型管理对话框（原抽屉，T19 改为遮罩模式）：由顶栏“设置 → 模型管理”打开。
  *  打开时不能操作大屏、不能切面；关闭时没点“保存设置”的修改丢弃。 */
@@ -137,6 +174,16 @@ const store = useScreenStore();
 const visible = ref(false);
 const models = ref<ModelVersion[]>([]);
 const lastRequest = ref<TrainRequest | null>(null);
+/** 版本列表的算法筛选；空字符串 = 全部 */
+const algorithmFilter = ref('');
+const page = ref(1);
+const algorithmOptions = computed(() => algorithmsIn(models.value));
+const filteredModels = computed(() => filterByAlgorithm(models.value, algorithmFilter.value));
+const pageRows = computed(() => paginate(filteredModels.value, page.value));
+/** 训练按钮的作用对象：列表选了算法就训练它，否则取面板勾选的第一个 */
+const trainAlgorithm = computed(
+  () => algorithmFilter.value || store.selectedAlgorithms[0] || store.algorithmOptions[0] || 'RF_LSTM'
+);
 const form = reactive<Settings>({ ...store.settings });
 
 const sourceText = computed(() => {
@@ -215,6 +262,8 @@ const staleness = computed(() => {
   };
 });
 
+/** el-table 的插槽行是宽松类型，进入业务函数前明确为 ModelVersion */
+const asVersion = (row: unknown) => row as ModelVersion;
 const modelTagType = (status: string) => MODEL_TAG[status as ModelStatus] ?? 'info';
 const modelStatusText = (status: string) => MODEL_STATUS_TEXT[status as ModelStatus] ?? status;
 const trainModeText = (mode: string) => TRAIN_MODE_TEXT[mode as TrainMode] ?? mode;
@@ -251,6 +300,9 @@ async function loadModels() {
   try {
     const [list, requests] = await Promise.all([fetchModels(), fetchTrainRequests()]);
     models.value = list.items;
+    // 筛选的算法已不在列表里（切面后）或页码越界时回到有效状态
+    if (algorithmFilter.value && !algorithmsIn(list.items).includes(algorithmFilter.value)) algorithmFilter.value = '';
+    page.value = clampPage(page.value, filterByAlgorithm(list.items, algorithmFilter.value).length);
     lastRequest.value = requests[0] ?? null;
   } catch (error) {
     notifyError(error);
@@ -284,16 +336,17 @@ async function handleSaveSettings() {
 
 async function handleTrain(mode: TrainMode) {
   // 只提交当前启用的算法（系统算法配置决定可选集合）
-  const algorithm = store.selectedAlgorithms[0] ?? store.algorithmOptions[0];
+  const algorithm = trainAlgorithm.value;
   await act(async () => {
     await requestTrain(mode, algorithm);
     await loadModels();
   }, '训练请求已提交（需运行训练器 pixi run trainer）');
 }
 
-async function handleActivate(version: string) {
+async function handleActivate(row: ModelVersion) {
+  const version = row.version;
   try {
-    await ElMessageBox.confirm(`确认上线 ${version}？当前在线版本将转为历史版本，可随时切回。`, '模型上线', {
+    await ElMessageBox.confirm(activateMessage(row, models.value), '模型上线', {
       type: 'warning',
       confirmButtonText: '确认上线',
       cancelButtonText: '取消'
@@ -304,7 +357,7 @@ async function handleActivate(version: string) {
   await act(async () => {
     await activateModel(version);
     await loadModels();
-  }, `${version} 已上线`);
+  }, `${algorithmShortText(versionAlgorithm(row))} ${version} 已上线`);
 }
 
 function open() {
@@ -400,6 +453,16 @@ defineExpose({ open, close, toggle });
   white-space: nowrap;
   word-break: keep-all;
   line-height: 24px;
+}
+
+.train-target {
+  font-size: 11px;
+  color: #90caf9;
+}
+
+.model-pager {
+  justify-content: center;
+  padding: 6px 0;
 }
 
 .train-state {

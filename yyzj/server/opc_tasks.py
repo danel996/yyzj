@@ -12,10 +12,6 @@ import logging
 log = logging.getLogger("yyzj")
 
 
-class OpcBusy(RuntimeError):
-    """采集任务正在处理数据，无法在限定时间内安全停止。"""
-
-
 class OpcTasks:
     def __init__(self, registry, hub, publish, run, loop_fn=None):
         self.registry = registry
@@ -60,13 +56,8 @@ class OpcTasks:
         self._tasks[face_id] = asyncio.create_task(
             loop_fn(rt, self.registry, self.hub, self.publish, self.run))
 
-    async def stop(self, face_id: str, *, strict: bool = False) -> None:
-        """停止该面 OPC 任务。
-
-        strict=True 用于删除/重置工作面：等不到采集线程结束就抛 OpcBusy（任务保持运行、
-        原状不变），而不是硬取消后继续删目录——被取消的任务背后线程还在写 state，
-        会把刚删掉的目录重新建出来，之后同名新面会继承旧 state。
-        """
+    async def stop(self, face_id: str) -> None:
+        """停止该面 OPC 任务，并等采集线程结束。"""
         task = self._tasks.pop(face_id, None)
         if task is None:
             return
@@ -80,9 +71,6 @@ class OpcTasks:
                 await asyncio.wait_for(lock.acquire(), timeout=self.stop_timeout)
                 acquired = True
             except asyncio.TimeoutError:
-                if strict:
-                    self._tasks[face_id] = task
-                    raise OpcBusy(f"工作面 {face_id} 的采集任务仍在处理数据") from None
                 log.warning("face=%s OPC 停止等待 ingest 超时，仍继续取消任务", face_id)
         try:
             task.cancel()
@@ -139,15 +127,7 @@ class OpcTasks:
             await self.start(face_id)
             return self.active_ids()
 
-    async def stop_all(self, *, strict: bool = False) -> None:
+    async def stop_all(self) -> None:
         async with self._lock:
-            stopped: list[str] = []
-            try:
-                for fid in list(self._tasks):
-                    await self.stop(fid, strict=strict)
-                    stopped.append(fid)
-            except OpcBusy:
-                # 只停了一部分：把已停的面重新拉起，保持原状后再报错
-                for fid in stopped:
-                    await self.start(fid)
-                raise
+            for fid in list(self._tasks):
+                await self.stop(fid)

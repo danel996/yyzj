@@ -226,7 +226,7 @@ class FaceConfigReq(BaseModel):
 
 
 class AnchorReq(BaseModel):
-    """操作员刀号标定：anchor_cut = 当前刀号 K（已完成的最后一刀），必须大于库内末刀。
+    """操作员刀号标定：anchor_cut = 现场已推进到 K（现场实际推进到的刀号），必须大于系统里已有的末刀。
 
     只影响下一刀：历史刀号不动，跳过的刀记为缺口。operator/note 可空，界面不再填写。
     """
@@ -1076,7 +1076,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
             # 当前刀 K（标定过就是标定值）与预测刀 K+1
             "current_cut": max(next_cut - 1, max_cut),
             "next_cut_no": max(next_cut, max_cut + 1),
-            # 标定值必须大于库内末刀
+            # 标定值必须大于已有数据的最新一刀
             "min_anchor_cut": max_cut + 1,
             "applied_live": rec_state is not None,
         }
@@ -1086,7 +1086,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
         step = float(rt.cfg.face.step_m)
         max_cut = int(await run(db.max_cut, face))
         if anchor <= max_cut:
-            raise HTTPException(422, f"刀号必须大于库内末刀第 {max_cut} 刀")
+            raise HTTPException(422, f"刀号必须大于系统里已有的第 {max_cut} 刀")
         latest = await run(db.recent_cuts, face, 1)
         last = latest[0] if latest else None
         last_dist = float(last["distance_m"] or 0.0) if last else None

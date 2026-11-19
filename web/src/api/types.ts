@@ -806,7 +806,7 @@ export interface RealtimeMessage<T = unknown> {
 }
 
 /** 刀号标定：GET /faces/{id}/anchor */
-/** 刀号标定对话框：当前刀 K、预测刀 K+1；标定值必须大于库内末刀 M */
+/** 刀号标定对话框：系统已处理到第 K 刀、预测第 K+1 刀；标定值必须大于系统里已有的末刀 M */
 export interface CutAnchorInfo {
   face: string;
   last_cut: { cut_no: number; cut_time: string | null } | null;

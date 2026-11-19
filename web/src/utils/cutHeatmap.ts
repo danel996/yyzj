@@ -35,10 +35,42 @@ export function shortTime(value: string): string {
   return match ? `${match[1]} ${match[2]}` : String(value);
 }
 
-/** 稀疏的 [时间片, 支架下标, 压力] 三元组；null 格不画 */
-export function heatmapCells(data: OpcHeatmap): Array<[number, number, number]> {
-  const cells: Array<[number, number, number]> = [];
+/** 时间片起点加一个时间片的时长（分钟），如 08:05 + 5 → 08:10 */
+export function addMinutesText(value: string, minutes: number): string {
+  const date = new Date(value.replace(' ', 'T'));
+  date.setMinutes(date.getMinutes() + minutes);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
+    + `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export interface HeatmapExtent {
+  /** 首个有数据的时间片下标 */
+  from: number;
+  /** 最后一个有数据的时间片下标 */
+  to: number;
+}
+
+/**
+ * 横轴上有数据的时间片范围（任一支架有压力即算有数据）；整窗无数据返回 null。
+ * 窗口取得比实际采集时间长时，首尾全空的时间片会让图面出现大片空白，
+ * 操作员容易误以为系统出错，所以画图时只画这段。
+ */
+export function heatmapExtent(data: OpcHeatmap): HeatmapExtent | null {
+  let from = -1;
+  let to = -1;
   data.values.forEach((col, x) => {
+    if (col.some((v) => v !== null && v !== undefined)) {
+      if (from < 0) from = x;
+      to = x;
+    }
+  });
+  return from < 0 ? null : { from, to };
+}
+
+function cellsOf(values: Array<Array<number | null>>): Array<[number, number, number]> {
+  const cells: Array<[number, number, number]> = [];
+  values.forEach((col, x) => {
     col.forEach((v, y) => {
       if (v !== null && v !== undefined) cells.push([x, y, v]);
     });
@@ -46,24 +78,39 @@ export function heatmapCells(data: OpcHeatmap): Array<[number, number, number]> 
   return cells;
 }
 
+/** 稀疏的 [时间片, 支架下标, 压力] 三元组；null 格不画 */
+export function heatmapCells(data: OpcHeatmap): Array<[number, number, number]> {
+  return cellsOf(data.values);
+}
+
 export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
+  // 首尾没有压力的时间片不画（整窗无数据时保持原范围，交给“无数据”遮罩）
+  const extent = heatmapExtent(data);
+  const from = extent?.from ?? 0;
+  const to = extent?.to ?? Math.max(0, data.times.length - 1);
+  const times = data.times.slice(from, to + 1);
+  const values = data.values.slice(from, to + 1);
   const supports = Array.from({ length: data.n_supports }, (_, i) => String(i + 1));
-  const cutLines = data.cuts.map((cut) => ({
-    xAxis: cut.bin,
-    name: `第 ${cut.cut_no} 刀`,
-    lineStyle: { color: 'rgba(0, 0, 0, 0.8)', width: 1, type: 'solid' },
-    label: { formatter: `${cut.cut_no}`, color: '#e6f4ff', fontSize: 10 }
-  }));
-  const anchorLines = data.anchors.map((item) => ({
-    xAxis: item.bin,
-    name: `标定 ${item.from_cut}→${item.to_cut}`,
-    lineStyle: { color: '#ff9800', width: 2, type: 'dashed' },
-    // 标定虚线常和该刀的竖线重合，标签放在线中部、加底色，避免和顶部刀号重叠
-    label: {
-      formatter: `标定 ${item.from_cut}→${item.to_cut}`, position: 'middle', color: '#ffb74d',
-      fontSize: 11, backgroundColor: 'rgba(7, 15, 26, 0.85)', padding: [2, 4]
-    }
-  }));
+  const cutLines = data.cuts
+    .filter((cut) => cut.bin >= from && cut.bin <= to)
+    .map((cut) => ({
+      xAxis: cut.bin - from,
+      name: `第 ${cut.cut_no} 刀`,
+      lineStyle: { color: 'rgba(0, 0, 0, 0.8)', width: 1, type: 'solid' },
+      label: { formatter: `${cut.cut_no}`, color: '#e6f4ff', fontSize: 10 }
+    }));
+  const anchorLines = data.anchors
+    .filter((item) => item.bin >= from && item.bin <= to)
+    .map((item) => ({
+      xAxis: item.bin - from,
+      name: `标定 ${item.from_cut}→${item.to_cut}`,
+      lineStyle: { color: '#ff9800', width: 2, type: 'dashed' },
+      // 标定虚线常和该刀的竖线重合，标签放在线中部、加底色，避免和顶部刀号重叠
+      label: {
+        formatter: `标定 ${item.from_cut}→${item.to_cut}`, position: 'middle', color: '#ffb74d',
+        fontSize: 11, backgroundColor: 'rgba(7, 15, 26, 0.85)', padding: [2, 4]
+      }
+    }));
 
   return {
     backgroundColor: 'transparent',
@@ -74,13 +121,13 @@ export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
       formatter: (params: any) => {
         if (params?.componentType === 'markLine') return params.name ?? '';
         const [x, y, v] = params?.value ?? [];
-        const time = data.times[x] ?? '';
+        const time = times[x] ?? '';
         return `${time} 起 ${data.bin_minutes} 分钟<br>第 ${y + 1} 架：<b>${Number(v).toFixed(1)} MPa</b>（最小值）`;
       }
     },
     xAxis: {
       type: 'category',
-      data: data.times.map(shortTime),
+      data: times.map(shortTime),
       axisLabel: { color: '#90caf9', fontSize: 10, hideOverlap: true },
       axisLine: { lineStyle: { color: '#3a6ea5' } },
       axisTick: { show: false },
@@ -125,7 +172,7 @@ export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
       {
         name: '压力',
         type: 'heatmap',
-        data: heatmapCells(data),
+        data: cellsOf(values),
         // 48 小时 × 221 架约 13 万格，一次画完约 200 ms；渐进渲染反而会半截停住
         progressive: 0,
         emphasis: { disabled: true }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { OpcHeatmap } from '@/api/types';
-import { buildHeatmapOption, heatmapCells, heatmapHint, shortTime } from './cutHeatmap';
+import { addMinutesText, buildHeatmapOption, heatmapCells, heatmapExtent, heatmapHint, shortTime } from './cutHeatmap';
 
 function data(overrides: Partial<OpcHeatmap> = {}): OpcHeatmap {
   return {
@@ -45,5 +45,38 @@ describe('cutHeatmap', () => {
 
   it('shortTime 截成 月-日 时:分', () => {
     expect(shortTime('2026-11-10 08:05:00')).toBe('11-10 08:05');
+  });
+
+  it('addMinutesText 加上时间片时长，跨小时 / 跨天会进位', () => {
+    expect(addMinutesText('2026-11-10 08:05:00', 5)).toBe('2026-11-10 08:10');
+    expect(addMinutesText('2026-11-10 23:58:00', 5)).toBe('2026-11-11 00:03');
+  });
+
+  it('extent 取首尾有压力的时间片，整窗空白返回 null', () => {
+    expect(heatmapExtent(data())).toEqual({ from: 0, to: 1 });
+    expect(heatmapExtent(data({ values: [[null, null], [null, null]] }))).toBeNull();
+  });
+
+  it('横轴裁掉首尾没有数据的时间片，刀号线跟着平移', () => {
+    const option = buildHeatmapOption(data({
+      times: [
+        '2026-11-10 08:00:00', '2026-11-10 08:05:00', '2026-11-10 08:10:00',
+        '2026-11-10 08:15:00', '2026-11-10 08:20:00'
+      ],
+      values: [[null, null], [null, null], [40, 45], [null, null], [30, null]],
+      cuts: [
+        { cut_no: 7, cut_time: '2026-11-10 08:00:00', distance_m: 6, bin: 0 },
+        { cut_no: 8, cut_time: '2026-11-10 08:15:00', distance_m: 6, bin: 3 }
+      ],
+      anchors: [
+        { at: '2026-11-10 08:10:00', from_cut: 7, to_cut: 20, bin: 2 },
+        { at: '2026-11-10 08:20:00', from_cut: 20, to_cut: 21, bin: 4 }
+      ]
+    }));
+    expect(option.xAxis.data).toEqual(['11-10 08:10', '11-10 08:15', '11-10 08:20']);
+    expect(option.series[0].data).toEqual([[0, 0, 40], [0, 1, 45], [2, 0, 30]]);
+    const lines = option.series[1].markLine.data;
+    expect(lines.map((l: any) => l.name)).toEqual(['第 8 刀', '标定 7→20', '标定 20→21']);
+    expect(lines.map((l: any) => l.xAxis)).toEqual([1, 0, 2]);
   });
 });

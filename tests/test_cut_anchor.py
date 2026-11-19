@@ -51,7 +51,7 @@ def test_anchor_must_exceed_last_cut(tmp_path):
         for cut in (4, 5):
             res = client.post("/api/v1/faces/40109/anchor", json={"anchor_cut": cut})
             assert res.status_code == 422
-            assert res.json()["detail"] == "刀号必须大于库内末刀第 5 刀"
+            assert res.json()["detail"] == "刀号必须大于系统里已有的第 5 刀"
         assert rt.db.list_anchors("40109") == []
 
 

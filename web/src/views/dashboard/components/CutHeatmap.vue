@@ -21,7 +21,7 @@
       </el-radio-group>
       <el-button size="small" :loading="loading" @click="load">刷新</el-button>
       <span v-if="data && hint !== 'empty'" class="meta">
-        {{ shortTime(data.start) }} – {{ shortTime(data.end) }} · 每格 {{ data.bin_minutes }} 分钟
+        所选 {{ shortTime(data.start) }} – {{ shortTime(data.end) }} · 每格 {{ data.bin_minutes }} 分钟
       </span>
     </div>
     <div class="chart-wrap">
@@ -30,7 +30,7 @@
       <div v-else-if="error" class="overlay err">{{ error }}</div>
       <div v-else-if="hint === 'empty'" class="overlay">该时段无 OPC 分钟数据</div>
     </div>
-    <div v-if="!error && hint === 'sparse'" class="sparse">分钟数据不足，轨迹仅供参考</div>
+    <div v-if="!error && notice" class="notice">{{ notice }}</div>
     <div class="legend-note">
       低压（白/蓝）格沿工作面连成的往返轨迹即一刀；长时间红色为检修或停采。
       黑色竖线是系统识别的刀号，橙色虚线是标定跳号。
@@ -42,7 +42,7 @@
 import * as api from '@/api';
 import type { OpcHeatmap } from '@/api/types';
 import { useECharts } from '@/composables/useECharts';
-import { buildHeatmapOption, heatmapHint, shortTime } from '@/utils/cutHeatmap';
+import { addMinutesText, buildHeatmapOption, heatmapExtent, heatmapHint, shortTime } from '@/utils/cutHeatmap';
 
 /**
  * 刀号标定辅助热力图：时间 × 支架号的压力云图，帮助操作人员数往返轨迹、核对刀号。
@@ -64,6 +64,27 @@ const chart = useECharts(chartEl);
 
 const hint = computed(() => heatmapHint(data.value));
 const showChart = computed(() => Boolean(data.value) && !error.value && hint.value !== 'empty');
+
+/** 有数据的时间片范围；窗口比实际采集长时，横轴只画这一段 */
+const extent = computed(() => (data.value ? heatmapExtent(data.value) : null));
+const cropped = computed(() => {
+  if (!data.value || !extent.value) return false;
+  return extent.value.from > 0 || extent.value.to < data.value.times.length - 1;
+});
+const dataRange = computed(() => {
+  if (!data.value || !extent.value) return '';
+  const { from, to } = extent.value;
+  const end = addMinutesText(data.value.times[to], data.value.bin_minutes);
+  return `${shortTime(data.value.times[from])} – ${shortTime(end)}`;
+});
+const notice = computed(() => {
+  const parts: string[] = [];
+  if (cropped.value) {
+    parts.push(`所选时段只有 ${dataRange.value} 有 OPC 分钟数据，其余时间未采集，横轴已缩到这段，不是压力异常。`);
+  }
+  if (hint.value === 'sparse') parts.push('分钟数据不足，轨迹仅供参考。');
+  return parts.join(' ');
+});
 
 function parseLocal(text: string): number {
   return new Date(text.replace(' ', 'T')).getTime();
@@ -182,7 +203,7 @@ defineExpose({ load });
   color: #f56c6c;
 }
 
-.sparse {
+.notice {
   padding: 4px 8px;
   border: 1px solid rgba(255, 179, 0, 0.45);
   border-radius: 4px;

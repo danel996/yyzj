@@ -11,11 +11,11 @@
     <div v-else-if="error" class="empty err">{{ error }}</div>
     <div v-else-if="info" class="body">
       <div class="summary">
-        当前第 <b>{{ info.current_cut }}</b> 刀，预测第 <b>{{ info.next_cut_no }}</b> 刀
+        系统已处理到第 <b>{{ info.current_cut }}</b> 刀，预测第 <b>{{ info.next_cut_no }}</b> 刀
       </div>
 
-      <el-form label-width="72px" class="form" @submit.prevent="save">
-        <el-form-item label="当前刀号">
+      <el-form label-width="112px" class="form" @submit.prevent="save">
+        <el-form-item label="现场已推进到">
           <el-input-number
             v-model="anchorCut"
             :min="info.min_anchor_cut"
@@ -23,12 +23,16 @@
             step-strictly
             style="width: 180px"
           />
-          <div class="rule">须大于库内末刀第 {{ info.max_cut }} 刀</div>
+          <span class="unit">刀</span>
+          <div class="rule">
+            按现场实际推进情况填写；刀号必须大于已有数据的最新一刀（第 {{ info.max_cut }} 刀）。
+            预填值不代表系统建议，请核对现场实际推进到第几刀。
+          </div>
         </el-form-item>
       </el-form>
 
       <div class="preview">
-        保存后：实测第 <b>{{ anchorCut }}</b> 刀，预测第 <b>{{ anchorCut + 1 }}</b> 刀
+        保存后：系统已处理到第 <b>{{ anchorCut }}</b> 刀，下一刀预测第 <b>{{ anchorCut + 1 }}</b> 刀
       </div>
     </div>
 
@@ -48,8 +52,8 @@ import type { CutAnchorInfo } from '@/api/types';
 const CutHeatmap = defineAsyncComponent(() => import('./CutHeatmap.vue'));
 
 /**
- * 刀号标定：只输入“当前刀号”N（已完成的最后一刀）。
- * N 必须大于库内末刀 M；保存后实测第 N 刀、预测第 N+1 刀，历史刀号不动，
+ * 刀号标定：只输入“现场已推进到”N（现场实际推进到的刀号）。
+ * N 必须大于系统里已有的末刀 M；保存后系统已处理到第 N 刀、预测第 N+1 刀，历史刀号不动，
  * M+1…N 记为缺口。新刀到来前可以再次标定纠正手误。
  * 上方的压力热力图只作参考：操作人员据此数往返轨迹、核对刀号，点击不会自动填值。
  */
@@ -94,7 +98,7 @@ async function save() {
   saving.value = true;
   try {
     const result = await api.setCutAnchor(props.faceId, { anchor_cut: anchorCut.value });
-    ElMessage.success(`已标定：实测第 ${result.anchor_cut} 刀，预测第 ${result.next_cut_no} 刀`);
+    ElMessage.success(`已标定：系统已处理到第 ${result.anchor_cut} 刀，下一刀预测第 ${result.next_cut_no} 刀`);
     emit('saved');
     visible.value = false;
   } catch (err) {
@@ -141,6 +145,12 @@ async function save() {
   color: #9aa7ba;
   font-size: 12px;
   line-height: 1.4;
+}
+
+.unit {
+  margin-left: 8px;
+  color: #cfd8e6;
+  font-size: 13px;
 }
 
 .preview {

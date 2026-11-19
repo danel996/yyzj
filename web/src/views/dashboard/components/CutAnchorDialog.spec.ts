@@ -61,7 +61,7 @@ function info(overrides: Partial<CutAnchorInfo> = {}): CutAnchorInfo {
   };
 }
 
-/** 刀号标定对话框：只输入“当前刀号”，必须大于库内末刀。 */
+/** 刀号标定对话框：只填现场已推进到的刀号，必须大于系统里已有的末刀。 */
 describe('CutAnchorDialog', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
@@ -82,6 +82,8 @@ describe('CutAnchorDialog', () => {
 
   async function open(wrapper: ReturnType<typeof mountDialog>) {
     await wrapper.setProps({ modelValue: true });
+    // 热力图是按需加载的异步组件，等它挂载并发出请求后再断言
+    await vi.waitFor(() => expect(api.fetchOpcHeatmap).toHaveBeenCalled());
     await flushPromises();
   }
 
@@ -94,14 +96,15 @@ describe('CutAnchorDialog', () => {
       .find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
   }
 
-  it('只有现状、当前刀号和保存效果，按钮只有取消 / 保存', async () => {
+  it('只有现状、现场已推进到的刀号和保存效果，按钮只有取消 / 保存', async () => {
     const wrapper = mountDialog();
     await open(wrapper);
     const text = document.body.textContent ?? '';
     expect(text).toContain('刀号标定');
-    expect(text).toContain('当前第 5 刀，预测第 6 刀');
-    expect(text).toContain('当前刀号');
-    expect(text).toContain('须大于库内末刀第 5 刀');
+    expect(text).toContain('系统已处理到第 5 刀，预测第 6 刀');
+    expect(text).toContain('现场已推进到');
+    expect(text).toContain('刀号必须大于已有数据的最新一刀（第 5 刀）');
+    expect(text).toContain('预填值不代表系统建议');
     for (const gone of ['操作人', '备注', '生效方式', '回溯', '建议值', '最近标定', '确认编号', '推断']) {
       expect(text).not.toContain(gone);
     }
@@ -110,11 +113,11 @@ describe('CutAnchorDialog', () => {
     wrapper.unmount();
   });
 
-  it('未标定时默认填末刀 + 1，预览实测 / 预测刀号', async () => {
+  it('未标定时默认填末刀 + 1，预览处理结果', async () => {
     const wrapper = mountDialog();
     await open(wrapper);
     expect(input().value).toBe('6');
-    expect(document.body.textContent).toContain('保存后：实测第 6 刀，预测第 7 刀');
+    expect(document.body.textContent).toContain('保存后：系统已处理到第 6 刀，下一刀预测第 7 刀');
     wrapper.unmount();
   });
 
@@ -167,6 +170,29 @@ describe('CutAnchorDialog', () => {
     const wrapper = mountDialog();
     await open(wrapper);
     expect(document.body.textContent).toContain('分钟数据不足，轨迹仅供参考');
+    wrapper.unmount();
+  });
+
+  it('数据只覆盖窗口后段时，横轴缩到有数据的时段并说明原因', async () => {
+    state.heatmap = heatmap({
+      times: [
+        '2026-11-18 09:50:00', '2026-11-18 09:55:00',
+        '2026-11-18 10:00:00', '2026-11-18 10:05:00'
+      ],
+      values: [[null, null, null], [null, null, null], [45, 40, 38], [40, 39, 38]],
+      minute_count: 10,
+      coverage: 0.01,
+      cuts: [{ cut_no: 5, cut_time: '2026-11-18 10:05:00', distance_m: 4.3, bin: 3 }],
+      anchors: []
+    });
+    const wrapper = mountDialog();
+    await open(wrapper);
+    const option = chart.setOption.mock.calls.at(-1)![0];
+    expect(option.xAxis.data).toEqual(['11-18 10:00', '11-18 10:05']);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('只有 11-18 10:00 – 11-18 10:10 有 OPC 分钟数据');
+    expect(text).toContain('横轴已缩到这段');
+    expect(text).toContain('分钟数据不足，轨迹仅供参考');
     wrapper.unmount();
   });
 

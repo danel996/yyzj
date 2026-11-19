@@ -191,9 +191,16 @@ async function sendDemoStart() {
       ElMessage.warning(`mock 回放范围不含第 ${res.start_cut} 刀，未开始出刀`);
     }
   } catch (e) {
-    ElMessage.warning(e instanceof Error ? e.message : 'mock 未连接，请先启动 opcua_mock_server_40109.bat');
+    ElMessage.warning(e instanceof Error ? e.message : 'mock 未连接，请先启动对应的 mock（40109 或 40086）');
   }
 }
+
+// 在同一大屏内切换工作面时，也要给新演示面发送开始指令；
+// 首次进入由 startRealtime() 负责。
+watch(currentFaceId, (id, previous) => {
+  if (!id || id === previous || !realtimeStarted.value || gate.value !== 'ok') return;
+  void sendDemoStart();
+});
 
 function startRealtime() {
   if (realtimeStarted.value) return;

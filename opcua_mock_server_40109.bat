@@ -7,8 +7,9 @@ rem
 rem Standalone: the mock does NOT read config\yyzj.db and needs no face. It waits (all points -1,
 rem no cuts) until the project sends a start command; opening the demo face dashboard does that
 rem automatically (start cut = the face next cut, interval = the face demo cut interval).
-rem Later start commands are ignored (restart this window to replay). After the last cut it
-rem keeps the last frame (no new cuts) until Ctrl+C.
+rem Later start commands are ignored. After the last cut it keeps the last frame
+rem (no new cuts) until Ctrl+C. The serve "重新演示" action writes demo/reset to
+rem rewind to waiting without restarting this window.
 rem Examples (append args):
 rem   opcua_mock_server_40109.bat --start-cut 401           (skip waiting, start at cut 401 of the table)
 rem   opcua_mock_server_40109.bat --start-cut 401 --hold-seconds 5

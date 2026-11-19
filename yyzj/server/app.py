@@ -506,6 +506,152 @@ def create_app(cfg: Config, source=None, background: bool = True,
                 "mock_state": state,
                 "mock_state_label": demo_pace.STATE_LABELS.get(state or "", state)}
 
+    @api.post("/opc/demo/reset")
+    async def opc_demo_reset(request: Request, face_id: str = Depends(face_dep),
+                             confirm: str = Query(..., description="确认工作面 id")):
+        """把演示面回滚到“只剩历史刀”并让 mock 回到 waiting；不重建工作面、不重训模型。
+
+        顺序：停该面 OPC → 复位 mock → 备份 → 回滚业务库 → 重启 OPC（原本在跑才重启）。
+        mock 复位失败时面数据保持不动；回滚失败时 mock 已 waiting，可安全重试。
+        """
+        from yyzj.ingest import demo_pace
+        from yyzj.ingest.opcua.client import send_demo_reset
+
+        rt = registry.get(face_id)
+        source = rt.cfg.source
+        if not demo_pace.is_demo(source):
+            raise HTTPException(409, "该工作面不是演示面（需要 mock 数据源并设置演示出刀间隔）")
+        if confirm != face_id:
+            raise HTTPException(422, "confirm 必须等于工作面 id")
+        active = store.active_job(face_id)
+        if active is not None:
+            raise HTTPException(409, detail={"message": "请先取消或等待训练任务",
+                                             "job_id": active["id"]})
+
+        baseline = await run(rt.db.history_baseline, face_id)
+        if baseline is None:
+            raise HTTPException(409, "还没有导入历史数据，无法回滚演示")
+        history_max = int(baseline["cut_no"])
+        start_cut = history_max + 1
+        next_distance = round(float(baseline["distance_m"]) + float(rt.cfg.face.step_m), 4)
+
+        # 保留模型 = 模型必须已经训练到历史末刀，且没见过即将删除的演示刀。
+        ready = await run(profile_service._prediction_ready, rt.cfg, rt.db)
+        missing = [alg for alg, ok in ready.items() if not ok]
+        if missing:
+            raise HTTPException(409, f"模型未就绪（{'、'.join(missing)}），不能保留模型重新演示")
+        for alg in enabled_algorithms(rt.cfg):
+            version = await run(rt.db.active_version, face_id, alg)
+            if version is None or rt.svc.models.get(alg) is None:
+                raise HTTPException(409, f"{alg} 的模型未加载，不能重新演示")
+            train_to = version.get("train_to_cut")
+            if (bool(version.get("includes_sim")) or train_to is None
+                    or int(train_to) > history_max):
+                raise HTTPException(
+                    409, f"{alg} 模型训练到第 {train_to} 刀"
+                         f"（含演示数据={bool(version.get('includes_sim'))}），"
+                         "不能保留；请先恢复历史模型或重新训练")
+        rec = rt.cfg.recognizer
+        if rec is not None and int(getattr(rec, "start_cut", 1) or 1) > start_cut:
+            raise HTTPException(409, f"识别器起始刀 {rec.start_cut} 晚于历史末刀，无法回滚")
+
+        was_running = opc_tasks.is_running(face_id)
+        if was_running:
+            await opc_tasks.stop(face_id)
+            if rt.opc_snapshot().get("task_running"):
+                raise HTTPException(409, "OPC 采集任务未能停止，请稍后重试")
+
+        try:
+            mock = await send_demo_reset(source)
+        except ConnectionError as exc:
+            if was_running:
+                await opc_tasks.start(face_id)
+            raise HTTPException(
+                502, f"mock 未连接或版本不支持重新演示，请关闭 mock 窗口并用新版启动：{exc}") from exc
+        if mock.get("state") != "waiting" or mock.get("cut_index") not in (None, 0):
+            if was_running:
+                await opc_tasks.start(face_id)
+            raise HTTPException(
+                502, f"mock 未回到等待状态（state={mock.get('state')}，"
+                     f"cut_index={mock.get('cut_index')}），请重启 mock 后重试")
+
+        db_backup = rt.cfg.var_dir / f"yyzj.db.demo-{datetime.now():%Y%m%d%H%M%S}"
+        try:
+            await run(rt.db.backup, db_backup)
+        except Exception as exc:
+            if was_running:
+                await opc_tasks.start(face_id)
+            raise HTTPException(500, f"回滚前备份失败：{exc}") from exc
+
+        try:
+            deleted = await run(rt.db.rewind_demo, face_id,
+                                start_cut=start_cut, next_distance_m=next_distance)
+        except Exception as exc:
+            if was_running:
+                await opc_tasks.start(face_id)
+            log.exception("face=%s 回滚演示数据失败", face_id)
+            raise HTTPException(500, f"回滚演示数据失败：{exc}") from exc
+
+        state_backup = None
+        if rec is not None:
+            try:
+                state_backup = _reset_recognizer_state(rt.cfg.path(rec.state))
+            except OSError:
+                log.exception("face=%s 回滚后备份识别 state 失败", face_id)
+
+        # 清掉运行时缓存，重建第 M+1 刀的预测；大屏通过 WebSocket 立即收到新预测。
+        rt.svc.latest_prediction = None
+        rt.svc._forecast_cache.clear()
+        rt.svc._regress_run = 0
+        rt.svc._backlog_on = False
+        rt.svc._pending_msgs.clear()
+        try:
+            rt.svc.alerts.clear()
+            rt.svc.alerts.extend(await run(rt.db.recent_alerts, 50))
+        except Exception:
+            log.exception("face=%s 回滚后重载告警失败", face_id)
+        rt.opc_update(live=None, demo=None)
+        try:
+            publish(await run(rt.svc.refresh_prediction), origin="demo-reset",
+                    face_id=face_id)
+        except Exception:
+            log.exception("face=%s 回滚后重建预测失败", face_id)
+
+        opc_result = {"restarted": False, "connected": None,
+                      "startup_ok": None, "error": None}
+        if was_running:
+            event = getattr(rt, "startup_event", None)
+            await opc_tasks.start(face_id)
+            if event is not None:
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=30.0)
+                except asyncio.TimeoutError:
+                    opc_result["error"] = "识别内核初始化超时"
+            snap = rt.opc_snapshot()
+            opc_result.update({
+                "restarted": True,
+                "connected": bool(snap.get("connected")),
+                "startup_ok": snap.get("startup_ok"),
+                "error": opc_result["error"] or snap.get("startup_error") or snap.get("last_error"),
+            })
+
+        store.audit("face.demo.reset", face_id, {
+            "history_max_cut": history_max, "start_cut": start_cut,
+            "deleted": deleted, "db_backup": str(db_backup),
+            "state_backup": state_backup, "mock_state": mock.get("state"),
+            "opc": opc_result,
+        }, _client(request))
+        return {
+            "face": face_id, "history_max_cut": history_max,
+            "start_cut": start_cut, "next_distance_m": next_distance,
+            "deleted": deleted,
+            "mock_state": mock.get("state"),
+            "mock_state_label": demo_pace.STATE_LABELS.get(
+                mock.get("state") or "", mock.get("state")),
+            "backup": str(db_backup), "state_backup": state_backup,
+            "opc": opc_result,
+        }
+
     # ---------- 工作面配置 ----------
     def _profile_error(exc: profile_service.ProfileError) -> HTTPException:
         return HTTPException(getattr(exc, "status", 422), detail={

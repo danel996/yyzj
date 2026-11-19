@@ -8,7 +8,8 @@
 - **mock 与系统始终独立**：不读配置库、不要求先新建工作面，两者的对齐靠人工约定；
 - **默认先等待**：启动后所有压力点位写 -1（无效读数）、`demo/cut_index`=0，等项目侧发开始指令：
   项目侧写可写节点 `demo/start_cut`（从原表第几刀开始）和 `demo/hold_seconds`（出刀间隔），
-  mock 才开始回放；已在回放/已放完时再收到指令一律忽略（要重放请重启 mock）；
+  mock 才开始回放；已在回放/已放完时再收到开始指令一律忽略；重新演示写 `demo/reset`，
+  mock 清空回放并回到 waiting（不需要重启 mock）；
   起始刀不在回放范围内时保持等待，`demo/state` 报 out_of_range；
 - 命令行 `--start-cut` 跳过等待，直接从该刀开始放（独立调试）；
 - 压力点位不含刀号/推进距离：刀号与距离由项目侧识别器 + 锚点决定；
@@ -26,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import math
+import time
 from datetime import datetime, timezone
 
 from asyncua import Server, ua
@@ -86,6 +88,11 @@ class CutReplay:
     @property
     def remaining(self) -> int:
         return self.total - self.position
+
+    def rewind(self) -> None:
+        """重新演示：回到第一刀，并清掉“已越过末刀”的标记。"""
+        self.position = 0
+        self.exhausted = False
 
     def next(self) -> tuple[list, dict] | None:
         """返回 (左前压力数组, 原表信息)；发完返回 None。无效读数用 None 表示。"""
@@ -159,15 +166,43 @@ async def _set_state(node, state: str) -> None:
     await node.write_value(ua.DataValue(ua.Variant(state, ua.VariantType.String)))
 
 
+async def _take_reset(reset_node, seen: dict) -> bool:
+    """复位节点是递增计数器：值变化一次算一次请求，避免布尔脉冲漏读。"""
+    value = int(await reset_node.read_value() or 0)
+    if value == seen["value"]:
+        return False
+    seen["value"] = value
+    return True
+
+
+async def _sleep_with_reset(seconds: float, reset_node, seen: dict) -> bool:
+    """按 0.2 秒切片等待；期间收到复位返回 True。"""
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        if await _take_reset(reset_node, seen):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(min(0.2, remaining))
+
+
 async def _wait_for_start(replay: "CutReplay", start_node, hold_node, state_node,
-                          default_hold: float) -> float:
+                          default_hold: float, reset_node, reset_seen,
+                          on_reset) -> float:
     """等待项目侧的开始指令；返回出刀间隔（秒）。
 
     起始刀不在回放范围内时保持等待并报 out_of_range；之后写入合法起始刀即可开始。
+    等待期间收到 demo/reset 时调用 on_reset 并继续等待。
     """
     first, last = int(replay.table.cut_no[0]), int(replay.table.cut_no[-1])
     reported = None
     while True:
+        if await _take_reset(reset_node, reset_seen):
+            reported = None
+            await on_reset()
+            print("[mock] 收到复位指令：回到 waiting，等待新的开始指令", flush=True)
+            continue
         wanted = int(await start_node.read_value() or 0)
         if wanted > 0:
             if first <= wanted <= last:
@@ -252,8 +287,12 @@ async def serve(cfg: Config, port: int, host: str = "127.0.0.1", *,
     hold_node = await demo_obj.add_variable(
         ua.NodeId(demo_pace.HOLD_SECONDS_NODE, ns), ua.QualifiedName("hold_seconds", ns),
         ua.Variant(0.0, ua.VariantType.Double))
+    reset_node = await demo_obj.add_variable(
+        ua.NodeId(demo_pace.RESET_NODE, ns), ua.QualifiedName("reset", ns),
+        ua.Variant(0, ua.VariantType.Int32))
     await start_node.set_writable()
     await hold_node.set_writable()
+    await reset_node.set_writable()
 
     replay = CutReplay(cfg, data=data, start_cut=start_cut)
     await server.start()
@@ -262,46 +301,78 @@ async def serve(cfg: Config, port: int, host: str = "127.0.0.1", *,
     print("[mock] 只回放真实数据；右前立柱压力与左前相同（原表只有左前一路）；"
           "压力点位不含刀号/推进距离，编号以项目侧识别器与锚点为准；Ctrl+C 停止。", flush=True)
 
-    try:
-        hold = max(0.05, float(hold_seconds))
-        if start_cut is None:
-            await _write_frame(variables, indices, points, [None] * len(indices),
-                               datetime.now(timezone.utc))
-            print("[mock] 等待项目侧的开始指令（大屏进入演示工作面后自动发送）；"
-                  "所有点位暂为 -1，不出刀。", flush=True)
-            hold = await _wait_for_start(replay, start_node, hold_node, state_node, hold)
-            print(f"[mock] 收到开始指令：从原表第 {int(replay.table.cut_no[replay.position])} 刀开始，"
-                  f"每刀保持 {hold:g} 秒。", flush=True)
-        elif replay.exhausted:
-            print("[mock] 起始刀已越过回放数据末刀：只保持最后一帧，不会再出新刀。", flush=True)
-        await _set_state(state_node, "running")
-        print(f"[mock] 回放中：共 {replay.remaining} 刀，每刀保持 {hold:g} 秒，放完保持最后一帧。",
-              flush=True)
+    async def set_waiting() -> None:
+        """复位到“等待开始”：清空回放、压力 -1、刀号 0，并清掉旧的开始指令。"""
+        replay.rewind()
+        await _write_frame(variables, indices, points, [None] * len(indices),
+                           datetime.now(timezone.utc))
+        await cut_index_node.write_value(ua.DataValue(
+            ua.Variant(0, ua.VariantType.Int32)))
+        await _set_state(state_node, "waiting")
+        await start_node.write_value(ua.DataValue(
+            ua.Variant(0, ua.VariantType.Int32)))
+        await hold_node.write_value(ua.DataValue(
+            ua.Variant(0.0, ua.VariantType.Double)))
 
+    reset_seen = {"value": int(await reset_node.read_value() or 0)}
+    hold = max(0.05, float(hold_seconds))
+    try:
         while True:
-            item = replay.next()
-            if item is None:
-                await _set_state(state_node, "finished")
-                print("[mock] 回放完毕：保持最后一帧，不再出新刀（Ctrl+C 停止）", flush=True)
-                await asyncio.Event().wait()
-            left, info = item
-            stamp = datetime.now(timezone.utc)
-            stamp_text = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-            await _write_frame(variables, indices, points, left, stamp)
-            await cut_index_node.write_value(ua.DataValue(
-                ua.Variant(int(info["cut_no"]), ua.VariantType.Int32), SourceTimestamp=stamp))
-            print(f"[mock] 原表第 {info['cut_no']} 刀 | {stamp_text} | "
-                  f"原表推进 {info['distance_m']:.3f} m | 原表进刀时间 {info['cut_time']}",
-                  flush=True)
-            left_by_index = {index: left[i] if i < len(left) else None
-                             for i, index in enumerate(indices)}
-            rows = []
-            for row in table_rows:
-                value = left_by_index.get(row["index"])
-                rows.append({**row, "value": _value_text(value),
-                             "datatype": "String", "timestamp": stamp_text})
-            _print_table(rows, limit=None if print_all else min(len(rows), 6))
-            await asyncio.sleep(hold)
+            if start_cut is not None:
+                if replay.exhausted:
+                    print("[mock] 起始刀已越过回放数据末刀：只保持最后一帧，不会再出新刀。",
+                          flush=True)
+                start_cut = None
+            else:
+                await set_waiting()
+                print("[mock] 等待项目侧的开始指令（大屏进入演示工作面后自动发送）；"
+                      "所有点位暂为 -1，不出刀。", flush=True)
+                hold = await _wait_for_start(
+                    replay, start_node, hold_node, state_node, hold,
+                    reset_node, reset_seen, set_waiting)
+                print(f"[mock] 收到开始指令：从原表第 "
+                      f"{int(replay.table.cut_no[replay.position])} 刀开始，"
+                      f"每刀保持 {hold:g} 秒。", flush=True)
+            await _set_state(state_node, "running")
+            print(f"[mock] 回放中：共 {replay.remaining} 刀，每刀保持 {hold:g} 秒，"
+                  "放完保持最后一帧。", flush=True)
+
+            reset_requested = False
+            while True:
+                item = replay.next()
+                if item is None:
+                    await _set_state(state_node, "finished")
+                    print("[mock] 回放完毕：保持最后一帧，不再出新刀；"
+                          "收到重新演示指令后回到等待（Ctrl+C 停止）", flush=True)
+                    while not await _take_reset(reset_node, reset_seen):
+                        await asyncio.sleep(0.2)
+                    await set_waiting()
+                    reset_requested = True
+                    break
+                left, info = item
+                stamp = datetime.now(timezone.utc)
+                stamp_text = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+                await _write_frame(variables, indices, points, left, stamp)
+                await cut_index_node.write_value(ua.DataValue(
+                    ua.Variant(int(info["cut_no"]), ua.VariantType.Int32), SourceTimestamp=stamp))
+                print(f"[mock] 原表第 {info['cut_no']} 刀 | {stamp_text} | "
+                      f"原表推进 {info['distance_m']:.3f} m | 原表进刀时间 {info['cut_time']}",
+                      flush=True)
+                left_by_index = {index: left[i] if i < len(left) else None
+                                 for i, index in enumerate(indices)}
+                rows = []
+                for row in table_rows:
+                    value = left_by_index.get(row["index"])
+                    rows.append({**row, "value": _value_text(value),
+                                 "datatype": "String", "timestamp": stamp_text})
+                _print_table(rows, limit=None if print_all else min(len(rows), 6))
+                if await _sleep_with_reset(hold, reset_node, reset_seen):
+                    await set_waiting()
+                    reset_requested = True
+                    break
+            if reset_requested:
+                start_cut = None
+                continue
     finally:
         await server.stop()
 

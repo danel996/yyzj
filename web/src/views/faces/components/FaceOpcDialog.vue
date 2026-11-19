@@ -172,6 +172,7 @@
             <span>{{ item.source_timestamp || '-' }}</span>
           </div>
         </div>
+        <div v-if="numericTypeNote" class="type-note">{{ numericTypeNote }}</div>
         <div v-for="item in testResult.warnings" :key="item" class="warn">{{ item }}</div>
       </div>
     </div>
@@ -379,6 +380,21 @@ function formatSample(value: unknown): string {
   const number = Number(value);
   return Number.isFinite(number) ? number.toFixed(2) : String(value);
 }
+
+const NUMERIC_DATA_TYPES = new Set([
+  'SByte', 'Byte', 'Int16', 'UInt16', 'Int32', 'UInt32',
+  'Int64', 'UInt64', 'Float', 'Double'
+]);
+const numericTypeNote = computed(() => {
+  const types = [...new Set(
+    (testResult.value?.samples || [])
+      .map((item) => item.data_type)
+      .filter((type): type is string =>
+        typeof type === 'string' && NUMERIC_DATA_TYPES.has(type))
+  )];
+  if (!types.length) return '';
+  return `压力点位允许 String 或数值类型；当前读取到 ${types.join(' / ')}，平台按数值读取；mock 演示面为 String。`;
+});
 
 const namespaceText = computed(() => {
   const list = testResult.value?.namespaces;
@@ -603,6 +619,12 @@ defineExpose({ open });
   font-family: Consolas, monospace;
   font-size: 11px;
   word-break: break-all;
+}
+
+.test-result .type-note {
+  margin-top: 4px;
+  color: #90caf9;
+  font-size: 11px;
 }
 
 .sample-table {

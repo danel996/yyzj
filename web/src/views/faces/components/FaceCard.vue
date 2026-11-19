@@ -13,7 +13,7 @@
         <div class="c-id">
           <span class="mono">{{ face.id }}</span>
           <span v-if="face.default" class="id-note">· 默认工作面</span>
-          <span v-if="face.tag === 'mock'" class="id-note">· mock</span>
+          <span v-if="face.tag === 'mock'" class="id-note">· mock{{ demoStateText }}</span>
         </div>
       </div>
       <div class="c-top-right">
@@ -44,6 +44,13 @@
                 :disabled="!face.loaded || !face.source_configured || face.maintenance_paused"
               >
                 重连 OPC
+              </el-dropdown-item>
+              <el-dropdown-item
+                v-if="face.tag === 'mock'"
+                command="demo-reset"
+                :disabled="!face.loaded || face.training?.state === 'running'"
+              >
+                重新演示
               </el-dropdown-item>
               <el-dropdown-item command="export">导出数据</el-dropdown-item>
               <el-dropdown-item command="anchor">刀号标定</el-dropdown-item>
@@ -181,6 +188,7 @@ const emit = defineEmits<{
   (event: 'reconnect', face: FaceSummary): void;
   (event: 'recognizer', face: FaceSummary): void;
   (event: 'algo', face: FaceSummary): void;
+  (event: 'demo-reset', face: FaceSummary): void;
   (event: 'export', face: FaceSummary): void;
   (event: 'anchor', face: FaceSummary): void;
   (event: 'delete', face: FaceSummary): void;
@@ -188,6 +196,16 @@ const emit = defineEmits<{
 
 const state = computed(() => resolveFaceState(props.face));
 const setup = computed(() => resolveFaceSetup(props.face));
+const demoStateText = computed(() => {
+  const state = props.face.demo?.mock_state;
+  const labels: Record<string, string> = {
+    waiting: '等待开始',
+    running: '回放中',
+    finished: '已放完',
+    out_of_range: '起始刀超出范围'
+  };
+  return state ? ` · ${labels[state] || state}` : '';
+});
 const training = computed(() => props.face.training);
 const backgroundTraining = computed(
   () =>
@@ -325,6 +343,7 @@ function onCommand(command: string) {
   else if (command === 'recognizer') emit('recognizer', props.face);
   else if (command === 'algo') emit('algo', props.face);
   else if (command === 'reconnect') emit('reconnect', props.face);
+  else if (command === 'demo-reset') emit('demo-reset', props.face);
   else if (command === 'export') emit('export', props.face);
   else if (command === 'anchor') emit('anchor', props.face);
   else if (command === 'delete') emit('delete', props.face);

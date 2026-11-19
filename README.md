@@ -399,7 +399,8 @@ serve.bat
 - **不生成刀号、不生成推进距离**：编号一律由项目侧的识别器与操作员锚点决定，mock 与项目完全解耦；
 - **只回放真实值，不造数据**：不加噪声、不做随机游走、不插入人造卸压脉冲。原表 `40109总推进距离矿压数据.xlsx` 已用 `scripts/split_40109.py` 拆成 `datas/40109历史_1-400刀.xlsx`（新建面后导入历史）和 `datas/40109mock_401-422刀.xlsx`（mock 回放，22 刀）；
 - 每刀整体写入一次，保持一个“演示出刀间隔”（面配置 `source.demo_cut_seconds`，默认 30 秒）后换下一刀；**22 刀放完保持最后一帧**，不循环、不退出；
-- **mock 与系统始终独立**：不读配置库、不要求先新建工作面；默认**先等待**（压力点位全为 -1），演示面进入大屏时 serve 调 `POST /api/v1/opc/demo/start` 写 mock 的可写节点 `demo/start_cut`（面的下一刀）、`demo/hold_seconds`（演示出刀间隔），mock 才开始回放；已在回放/已放完时再收到指令一律忽略；起始刀超出回放范围则保持等待；mock 没启动时大屏提示失败，不自动补发；另有只读节点 `demo/cut_index`（原表刀号，供项目侧核对进度）和 `demo/state`（waiting/running/finished/out_of_range）；
+- **mock 与系统始终独立**：不读配置库、不要求先新建工作面；默认**先等待**（压力点位全为 -1），演示面进入大屏时 serve 调 `POST /api/v1/opc/demo/start` 写 mock 的可写节点 `demo/start_cut`（面的下一刀）、`demo/hold_seconds`（演示出刀间隔），mock 才开始回放；开始指令保持幂等（已在回放/已放完时忽略）；重新演示走独立的 `demo/reset` 节点，不复用 `start_cut`；起始刀超出回放范围则保持等待；mock 没启动时大屏提示失败，不自动补发；另有只读节点 `demo/cut_index`（原表刀号，供项目侧核对进度）和 `demo/state`（waiting/running/finished/out_of_range）；
+- **重新演示**：放完后在大屏顶栏 OPC 状态旁或工作面卡片“更多操作 → 重新演示”点击即可；服务端只回滚本轮演示产生的刀/预测/告警/锚点/缺口/分钟证据，保留历史刀和模型，不需要重建工作面或重新训练。大屏入口回滚后立即开演，列表入口只回到 waiting；详见 `docs/现场与Mock运行.md` 3.3。
 - 40109 面使用识别器 `40109-20261108`（逐刀快照）：整帧压力稳定地变化一次即记一刀（连续两次读到同一新帧才确认，避免读到写到一半的混合帧）；
 - 控制台按 UaExpert 的表格形态打印 `NodeId / DisplayName / Value / DataType / SourceTimestamp`（默认只打前 6 行，`--print-all` 全打）；
 - 参数：`--port`、`--host`、`--data`、`--start-cut`（跳过等待，直接从原表第几刀开始）、`--hold-seconds`（配合 `--start-cut`；默认 10 秒）、`--print-all`；节奏见 `docs/仿真节奏与演示配置.md`；
@@ -719,6 +720,7 @@ serve.bat
 
 - `opcua_mock_server_40109.bat` 是**独立的 OPC UA mock 程序**：双击即可；逐刀回放 `datas/40109mock_401-422刀.xlsx`（原 40109 总表第 401–422 刀的真实压力，172 台支架），监听 `opc.tcp://127.0.0.1:40109`；不加噪声、不做随机游走，放完 22 刀后保持最后一帧；
 - `opcua_mock_server_40086.bat` 是 40086 演示面的 mock：逐刀回放 `datas/40086mock_1001-1025刀.xlsx`（取自 40108 总表第 1001–1025 刀的真实压力，221 台支架），监听 `opc.tcp://127.0.0.1:40086`；启动后等待 serve 开始指令，默认每刀 10 秒，放完 25 刀后保持最后一帧；
+- 两个 mock 都支持 `demo/reset` 复位节点：放完后点大屏顶栏 OPC 状态旁或工作面卡片菜单的“重新演示”，服务端回滚本轮演示数据并让 mock 回到 waiting，再从第 401 / 1001 刀重放；不需要重启 mock 窗口或重新训练；
 - 用法与现场 OPC 服务器一致：先启动 mock，再在首页“配置 OPC”里填对应地址并测试连接；serve 不启动/停止 mock，设置页也没有“OPC 模拟”；
 - 每刀保持时间取演示面的“演示出刀间隔”（40109 默认 30 秒、40086 默认 10 秒，建面时取默认值，在“配置 OPC”里修改，运行中不调速）；控制台按 UaExpert 的表格形态打印 `NodeId / DisplayName / Value / DataType / SourceTimestamp`，并附原表的刀号/进刀时间/推进距离供人工对照；
 - 参数：`--port`、`--host`、`--data`、`--start-cut`（跳过等待）、`--hold-seconds`、`--print-all`；节奏与配方见 `docs/仿真节奏与演示配置.md`；
@@ -1044,6 +1046,7 @@ var/                       运行期数据（不入库）
 | `GET /status?face=<id>`                          | 工作面、支架数、最新刀、当前模型（含 `age_hours` / `behind_cuts`）、`algorithms`（每个算法的版本/陈旧度）、近 30 刀实测 MAE（含基线）、待处理数、`pending_backlog` / `pending_threshold`、数据源 |
 | `GET /opc/status?face=<id>`                      | OPC UA 连接概况：`connected/task_running`、`url/host/port`、`source_type/tag`、`device_type/device_count`、`points/point_count/tag_count`、`refresh_seconds`、`last_read_at`、`last_error/last_error_at`、`paused_at`、`maintenance`（窗口/暂停/手动恢复）、`clock`（本地/OPC/偏差/来源/警告） |
 | `POST /opc/maintenance?face=<id>&action=resume\|auto` | 检修期间手动恢复采集 / 恢复自动暂停；任务未运行或未启用检修窗口时返回 409 |
+| `POST /opc/demo/reset?face=<id>&confirm=<id>`    | 重新演示：停该面 OPC → 复位 mock → 备份 → 回滚到历史末刀（保留模型/模型版本）→ 重启采集；不重训、不重建工作面 |
 | `GET /faces`                                     | 工作面列表：配置库 + 运行态合并（`loaded/running/connected/model_ready/restart_required`） |
 | `GET /faces/{id}`                                | 工作面详情 + `revision` + 运行时摘要（DB 最大刀号、state）+ `recognizer`（当前识别模型与支架数警告） |
 | `GET /faces/{id}/recognizer`                     | 识别模型：当前生效（内置/面版本）、支架数警告、训练门槛进度、版本列表与回放指标 |

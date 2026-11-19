@@ -29,6 +29,9 @@ CUT_INDEX_NODE = "demo/cut_index"
 # mock 收到前一直等待，不出刀
 START_CUT_NODE = "demo/start_cut"
 HOLD_SECONDS_NODE = "demo/hold_seconds"
+# mock 的“重新演示”指令节点（可写，Int32 递增计数器）：服务端每次复位把值 +1，
+# mock 在等待/回放/已放完时轮询，收到变化就清空回放并回到 waiting。
+RESET_NODE = "demo/reset"
 # mock 的状态节点（只读，字符串）：waiting / running / finished / out_of_range
 STATE_NODE = "demo/state"
 STATE_LABELS = {

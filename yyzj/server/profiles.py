@@ -565,6 +565,8 @@ def list_faces(cfg: Config, store, registry=None, opc_tasks=None) -> list[dict]:
             "running": bool(opc_tasks.is_running(row["id"])) if opc_tasks is not None else False,
             "connected": bool(runtime.get("connected")),
             "maintenance_paused": bool(runtime.get("maintenance_paused")),
+            # mock 演示状态：waiting / running / finished / out_of_range；非演示面为 None
+            "demo": runtime.get("demo") or None,
             "model_ready": model_ready,
             "recognizer": recognizer_info,
             "prediction_ready": prediction_ready,

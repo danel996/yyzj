@@ -9,7 +9,8 @@ rem Standalone: does NOT read config\yyzj.db and does NOT call serve.
 rem By default it WAITS for the serve start command (demo/start_cut and
 rem demo/hold_seconds), then replays cut 1001..1025, holding each cut for the
 rem command interval (10s when serve uses demo_cut_seconds=10), and keeps the
-rem last frame (no loop) until Ctrl+C.
+rem last frame (no loop) until Ctrl+C. The serve "重新演示" action writes
+rem demo/reset to rewind to waiting without restarting this window.
 rem SourceTimestamp is the current wall clock; business time is computed by
 rem serve's demo_pace, not by this mock.
 rem Use --start-cut to skip waiting for standalone debugging.

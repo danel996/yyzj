@@ -32,6 +32,14 @@ _DATA_TYPE_NAMES = {
 
 _INVALID_VALUES = {"", "-1", "-1.0", "none", "null", "nan"}
 
+# 压力点位允许 String（mock/演示契约）或数值类型（现场 40108 实际为 Double）。
+# 只有布尔、时间、GUID 等非压力类型才提示。
+_PRESSURE_DATA_TYPES = {
+    "String",
+    "SByte", "Byte", "Int16", "UInt16", "Int32", "UInt32",
+    "Int64", "UInt64", "Float", "Double",
+}
+
 
 def _data_type_name(node_id) -> str | None:
     if node_id is None:
@@ -125,10 +133,10 @@ async def probe(source: SourceCfg, indices: list[int] | None = None) -> dict:
         text = "" if value is None else str(value).strip().lower()
         if text in _INVALID_VALUES:
             warnings.append(f"支架 {item['support']} {item['point']} 没有有效压力值：{value!r}")
-        if item["data_type"] and item["data_type"] != "String":
+        if item["data_type"] and item["data_type"] not in _PRESSURE_DATA_TYPES:
             warnings.append(
                 f"支架 {item['support']} {item['point']} 数据类型为 {item['data_type']}，"
-                "现场 demo 约定为 String")
+                "压力点位只支持 String 或数值类型")
 
     first_support = tested[0]
     sample = {

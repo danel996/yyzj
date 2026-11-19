@@ -6,6 +6,7 @@ import type {
   CutDetail,
   CutPredictions,
   CutSummary,
+  DemoResetResult,
   DemoStartResult,
   FaceDetail,
   FaceConfigResponse,
@@ -95,6 +96,14 @@ export const activateFace = (faceId: string) =>
 export const startDemo = (faceId: string) =>
   http
     .post<DemoStartResult>('/opc/demo/start', null, { params: { face: faceId } })
+    .then((r) => r.data);
+
+/** 重新演示：把面库回滚到历史末刀并让 mock 回到等待开始；模型和历史数据保留。 */
+export const resetDemo = (faceId: string) =>
+  http
+    .post<DemoResetResult>('/opc/demo/reset', null, {
+      params: { face: faceId, confirm: faceId }
+    })
     .then((r) => r.data);
 
 /** 让指定工作面的 OPC 采集循环立即重连。 */

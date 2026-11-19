@@ -379,3 +379,31 @@ async def send_demo_start(source: SourceCfg, start_cut: int, hold_seconds: float
         raise ConnectionError(f"{type(exc).__name__}: {exc}") from exc
     finally:
         await reader.close()
+
+
+async def send_demo_reset(source: SourceCfg) -> dict:
+    """给 mock 发重新演示指令：demo/reset 递增一次，返回复位后的状态与刀号。
+
+    mock 收到后清空回放位置、压力写 -1、状态回 waiting；服务端随后再发开始指令。
+    与开始指令一样使用独立短连接，连不上或节点不存在时抛 ConnectionError。
+    """
+    reader = OpcUaReader(source)
+    ns = int(source.namespace_index)
+    try:
+        await reader.connect()
+        client = reader.client
+        node = client.get_node(demo_pace.node_id(demo_pace.RESET_NODE, ns))
+        current = int(await node.read_value() or 0)
+        await node.write_value(ua.DataValue(
+            ua.Variant(current + 1, ua.VariantType.Int32)))
+        await asyncio.sleep(0.5)  # mock 约 0.2 秒轮询一次复位指令
+        state = await client.get_node(
+            demo_pace.node_id(demo_pace.STATE_NODE, ns)).read_value()
+        cut = await client.get_node(
+            demo_pace.node_id(demo_pace.CUT_INDEX_NODE, ns)).read_value()
+        return {"state": str(state) if state else None,
+                "cut_index": int(cut) if cut is not None else None}
+    except Exception as exc:
+        raise ConnectionError(f"{type(exc).__name__}: {exc}") from exc
+    finally:
+        await reader.close()

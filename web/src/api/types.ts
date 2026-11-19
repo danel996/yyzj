@@ -392,6 +392,25 @@ export interface DemoStartResult {
   mock_state_label: string | null;
 }
 
+/** POST /opc/demo/reset 返回：回滚基线、删除数量、备份与 OPC 重启结果 */
+export interface DemoResetResult {
+  face: string;
+  history_max_cut: number;
+  start_cut: number;
+  next_distance_m: number;
+  deleted: Record<string, number>;
+  mock_state: string | null;
+  mock_state_label: string | null;
+  backup: string;
+  state_backup: string | null;
+  opc: {
+    restarted: boolean;
+    connected: boolean | null;
+    startup_ok: boolean | null;
+    error: string | null;
+  };
+}
+
 /** /opc/test 单个点位样本 */
 export interface OpcTestSample {
   support: number;
@@ -585,6 +604,8 @@ export interface FaceSummary {
   running: boolean;
   connected: boolean;
   maintenance_paused: boolean;
+  /** mock 演示状态；非演示面或采集任务未启动时为 null */
+  demo?: OpcDemoStatus | null;
   model_ready: boolean;
   /** 识别模型当前生效信息（内置 40108 或面训练版本） */
   recognizer?: RecognizerInfo;

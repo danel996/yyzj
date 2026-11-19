@@ -204,6 +204,16 @@ class Db:
             r = c.execute("SELECT MAX(cut_no) FROM cuts WHERE face_id=?", (face_id,)).fetchone()
             return int(r[0]) if r[0] is not None else 0
 
+    def history_baseline(self, face_id) -> dict | None:
+        """历史数据的末刀（演示面回滚基线）；没有历史返回 None。"""
+        with self.conn() as c:
+            r = c.execute(
+                "SELECT cut_no, distance_m FROM cuts WHERE face_id=? AND source='history'"
+                " ORDER BY cut_no DESC LIMIT 1", (face_id,)).fetchone()
+        if r is None:
+            return None
+        return {"cut_no": int(r[0]), "distance_m": float(r[1] or 0.0)}
+
     def cut_times(self, face_id) -> list[str]:
         """按刀号升序的进刀时间（只取非空）；演示节奏用它算历史刀间隔中位数和时钟起点。"""
         with self.conn() as c:
@@ -281,6 +291,37 @@ class Db:
             c.execute("DELETE FROM predictions WHERE face_id=? AND target_cut IN "
                       "(SELECT cut_no FROM cuts WHERE face_id=? AND source=?)", (face_id, face_id, source))
             return c.execute("DELETE FROM cuts WHERE face_id=? AND source=?", (face_id, source)).rowcount
+
+    def rewind_demo(self, face_id, *, start_cut: int, next_distance_m: float) -> dict:
+        """把演示面回滚到“只剩历史刀”的状态，模型和模型版本不动。
+
+        一个事务内删除本轮演示产生的刀、预测、标定、缺口、分钟证据和告警，
+        并把编号状态恢复到历史末刀之后。事件 id 不重置，保持 last_event_id 单调。
+        """
+        history_max = int(start_cut) - 1
+        with self.conn() as c:
+            deleted = {
+                "cuts": c.execute(
+                    "DELETE FROM cuts WHERE face_id=? AND (cut_no>? OR source<>'history')",
+                    (face_id, history_max)).rowcount,
+                "predictions": c.execute(
+                    "DELETE FROM predictions WHERE face_id=? AND target_cut>?",
+                    (face_id, history_max)).rowcount,
+                "anchors": c.execute(
+                    "DELETE FROM cut_anchors WHERE face_id=?", (face_id,)).rowcount,
+                "gaps": c.execute(
+                    "DELETE FROM opc_gaps WHERE face_id=?", (face_id,)).rowcount,
+                "minutes": c.execute(
+                    "DELETE FROM opc_minutes WHERE face_id=?", (face_id,)).rowcount,
+                "alerts": c.execute(
+                    "DELETE FROM events WHERE type='alert'").rowcount,
+            }
+            c.execute(
+                "INSERT OR REPLACE INTO numbering_state"
+                " (face_id, confirmed_until_cut, numbering_confirmed, next_cut_no,"
+                " next_distance_m, updated_at) VALUES (?,?,?,?,?,?)",
+                (face_id, history_max, 0, int(start_cut), float(next_distance_m), now()))
+        return deleted
 
     # ---------- opc_gaps（缺口记录器：只记事实，不参与计刀） ----------
     @staticmethod

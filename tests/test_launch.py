@@ -1,5 +1,6 @@
 """serve.bat 守护重启参数解析与启动前端口探测。"""
 import socket
+from pathlib import Path
 
 from scripts.launch import _parse_args
 from yyzj.server.__main__ import _port_available
@@ -32,3 +33,11 @@ def test_port_probe_detects_listener_and_release():
         port = sock.getsockname()[1]
         assert _port_available("127.0.0.1", port) is False
     assert _port_available("127.0.0.1", port) is True
+
+
+def test_bat_launchers_use_crlf():
+    """cmd 对 LF-only 的批处理会拆出注释片段执行；Windows 启动脚本必须保持 CRLF。"""
+    root = Path(__file__).resolve().parent.parent
+    for name in ("opcua_mock_server_40109.bat", "opcua_mock_server_40086.bat"):
+        data = (root / name).read_bytes()
+        assert data.count(b"\n") == data.count(b"\r\n"), f"{name} 必须使用 CRLF 换行"

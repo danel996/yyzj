@@ -256,3 +256,42 @@ def test_send_demo_start_reports_unreachable_mock(tmp_path):
     cfg.source.timeout_seconds = 1
     with pytest.raises(ConnectionError):
         asyncio.run(send_demo_start(cfg.source, 1, 30))
+
+
+def test_mock_reset_returns_to_waiting_and_can_restart(tmp_path):
+    asyncio.run(_run_reset(tmp_path))
+
+
+async def _run_reset(tmp_path):
+    from yyzj.ingest.mock_opcua import serve
+    from yyzj.ingest.opcua.client import (OpcUaReader, send_demo_reset,
+                                          send_demo_start)
+
+    port = _free_port()
+    cfg, _ = _make(tmp_path, fid="r", n=2, url=f"opc.tcp://127.0.0.1:{port}",
+                   refresh_seconds=1)
+    task = asyncio.create_task(serve(cfg, port, data=str(tmp_path / "history_r.xlsx")))
+    reader = OpcUaReader(cfg.source)
+    try:
+        await _wait_server(port)
+        reader.configure_demo(None, 0.0, demo_pace.cut_index_node_id(2))
+        await reader.connect()
+        assert await send_demo_start(cfg.source, 3, 30) == "running"
+        await reader.read_rows()
+        assert reader.last_demo_cut_index == 3
+
+        reset = await send_demo_reset(cfg.source)
+        assert reset == {"state": "waiting", "cut_index": 0}
+        rows = await reader.read_rows()
+        assert reader.last_demo_state == "waiting"
+        assert reader.last_demo_cut_index is None
+        assert all(float(r["左前立柱压力"]) == -1 for r in rows
+                   if r["左前立柱压力"] is not None)
+
+        assert await send_demo_start(cfg.source, 4, 30) == "running"
+        await reader.read_rows()
+        assert reader.last_demo_cut_index == 4
+    finally:
+        await reader.close()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

@@ -97,6 +97,7 @@ def test_mock_defaults():
     assert mock.FACE_LENGTH_M == 386.75
     assert mock.START_CUT_NODE == "demo/start_cut"
     assert mock.HOLD_SECONDS_NODE == "demo/hold_seconds"
+    assert mock.RESET_NODE == "demo/reset"
 
     cfg = mock.demo_config()
     assert cfg.face.id == "40086"
@@ -311,6 +312,47 @@ async def _run_start_cut_bypass() -> None:
                             cut_ok=lambda value: 1001 <= value <= 1025)
             cut = int(await cut_node.read_value() or 0)
             assert 1001 <= cut <= 1025, cut
+        finally:
+            await client.disconnect()
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await _wait_port_released(port)
+
+
+def test_mock_reset_returns_to_waiting_and_can_restart():
+    asyncio.run(_run_reset_40086())
+
+
+async def _run_reset_40086() -> None:
+    from asyncua import Client
+
+    from yyzj.ingest import mock_opcua_40086 as mock
+    from yyzj.ingest.opcua.client import send_demo_reset, send_demo_start
+
+    port = _free_port()
+    cfg = mock.demo_config(port)
+    task = asyncio.create_task(mock.serve(cfg, port, hold_seconds=1.0))
+    try:
+        await _wait_server(port)
+        assert await send_demo_start(cfg.source, 1001, 1.0) == "running"
+        client = Client(f"opc.tcp://127.0.0.1:{port}")
+        await client.connect()
+        try:
+            cut_node = client.get_node(f"ns=2;s={mock.CUT_INDEX_NODE}")
+            state_node = client.get_node(f"ns=2;s={mock.STATE_NODE}")
+            await _wait_for(client, state_node, cut_node, "running",
+                            cut_ok=lambda value: 1001 <= value <= 1025)
+
+            reset = await send_demo_reset(cfg.source)
+            assert reset == {"state": "waiting", "cut_index": 0}
+            await _wait_for(client, state_node, cut_node, "waiting",
+                            cut_ok=lambda value: value == 0)
+
+            assert await send_demo_start(cfg.source, 1002, 1.0) == "running"
+            await _wait_for(client, state_node, cut_node, "running",
+                            cut_ok=lambda value: 1002 <= value <= 1025)
         finally:
             await client.disconnect()
     finally:

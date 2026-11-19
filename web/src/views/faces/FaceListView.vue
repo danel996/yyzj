@@ -60,6 +60,7 @@
             :warn-mpa="warnMpa"
             @action="onCardAction"
             @reconnect="onReconnect"
+            @demo-reset="onDemoReset"
             @recognizer="onRecognizer"
             @algo="onAlgo"
             @export="onExport"
@@ -106,7 +107,7 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElLoading, ElMessage, ElMessageBox } from 'element-plus';
 import { useRouter } from 'vue-router';
 import * as api from '@/api';
 import type { FaceSummary, HealthStatus, Job, ProcessStatus, Settings } from '@/api/types';
@@ -144,6 +145,7 @@ const jobs = ref<Job[]>([]);
 const warnMpa = ref(35);
 const settingsVisible = ref(false);
 const reconnecting = ref<Record<string, boolean>>({});
+const demoResetting = ref<Record<string, boolean>>({});
 type RestartPhase = '' | 'requesting' | 'stopping' | 'starting' | 'finishing';
 const restartPhase = ref<RestartPhase>('');
 const restartElapsed = ref(0);
@@ -419,6 +421,38 @@ async function onReconnect(face: FaceSummary) {
     ElMessage.error(error instanceof Error ? error.message : '重连 OPC 失败');
   } finally {
     reconnecting.value = { ...reconnecting.value, [face.id]: false };
+  }
+}
+
+async function onDemoReset(face: FaceSummary) {
+  if (demoResetting.value[face.id]) return;
+  const running = face.demo?.mock_state === 'running';
+  try {
+    await ElMessageBox.confirm(
+      `将停止当前回放，删除本轮演示产生的刀、预测和告警，保留历史数据和模型。${
+        running ? '当前正在回放，将立即中断。' : ''
+      }`,
+      '重新演示',
+      { type: 'warning', confirmButtonText: '重新演示' }
+    );
+  } catch {
+    return;
+  }
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在准备演示环境…',
+    background: 'rgba(0, 0, 0, 0.65)'
+  });
+  demoResetting.value = { ...demoResetting.value, [face.id]: true };
+  try {
+    const res = await api.resetDemo(face.id);
+    ElMessage.success(`已重置到第 ${res.start_cut} 刀，进入大屏后开始`);
+    await refreshAll();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '重新演示失败');
+  } finally {
+    loading.close();
+    demoResetting.value = { ...demoResetting.value, [face.id]: false };
   }
 }
 

@@ -71,17 +71,26 @@
           </div>
           <div v-if="store.opcStatusError" class="opc-error">刷新失败：{{ store.opcStatusError }}</div>
 
-          <div class="opc-actions">
-            <el-button v-if="maintenanceAction" size="small" :loading="maintenanceBusy" @click="toggleMaintenance">
+          <div v-if="maintenanceAction" class="opc-actions">
+            <el-button size="small" :loading="maintenanceBusy" @click="toggleMaintenance">
               {{ maintenanceAction }}
             </el-button>
-            <el-button size="small" @click="emit('open-history')">查看历史数据</el-button>
           </div>
         </div>
         <div v-else class="opc-panel opc-empty">
           {{ store.opcStatusError || '正在读取 OPC 状态…' }}
         </div>
       </el-popover>
+      <el-button
+        v-if="opc?.demo"
+        size="small"
+        class="demo-btn"
+        title="回滚本轮 mock 演示数据并从头开始"
+        :loading="demoResetting"
+        @click="resetDemo"
+      >
+        重新演示
+      </el-button>
       <el-button
         size="small"
         class="history-btn"
@@ -117,7 +126,7 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from 'element-plus';
+import { ElLoading, ElMessage, ElMessageBox } from 'element-plus';
 import { useRouter } from 'vue-router';
 import * as api from '@/api';
 import { entryAllowed } from '@/utils/faceState';
@@ -191,6 +200,7 @@ const opcClass = computed(() => ({
   unknown: !opc.value
 }));
 const maintenanceBusy = ref(false);
+const demoResetting = ref(false);
 const maintenanceText = computed(() => {
   const m = opc.value?.maintenance;
   if (!m) return '-';
@@ -217,6 +227,72 @@ function offsetText(value: number | null) {
   if (value === null || value === undefined) return '-';
   return `${value > 0 ? '+' : ''}${Math.round(value)} 秒`;
 }
+/** 等 WebSocket 重连并收到新快照；超时也继续关闭遮罩，避免永久转圈。 */
+async function waitForRealtime(timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (!store.connected && Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 100));
+  }
+  // onopen 之后服务端还要下发 snapshot，留一帧让 store 写入图表数据。
+  await new Promise((resolve) => window.setTimeout(resolve, 200));
+}
+
+async function resetDemo() {
+  const status = opc.value;
+  if (!status?.demo || demoResetting.value) return;
+  const running = status.demo.mock_state === 'running';
+  try {
+    await ElMessageBox.confirm(
+      `将停止当前回放，删除本轮演示产生的刀、预测和告警，保留历史数据和模型。${
+        running ? '当前正在回放，将立即中断。' : ''
+      }`,
+      '重新演示',
+      { type: 'warning', confirmButtonText: '重新演示' }
+    );
+  } catch {
+    return;
+  }
+  const loading = ElLoading.service({
+    lock: true,
+    text: '正在准备演示环境…',
+    background: 'rgba(0, 0, 0, 0.65)'
+  });
+  demoResetting.value = true;
+  try {
+    const res = await api.resetDemo(status.face_id);
+    await store.loadOpcStatus();
+    store.resync();
+    await store.loadSurface();
+    if (res.opc.error) {
+      ElMessage.warning(
+        `已重置到第 ${res.start_cut} 刀，但 OPC 采集异常：${res.opc.error}；请修复后重新进入大屏`
+      );
+      return;
+    }
+    try {
+      const started = await api.startDemo(status.face_id);
+      if (started.mock_state === 'out_of_range') {
+        ElMessage.warning(`mock 回放范围不含第 ${started.start_cut} 刀，未开始出刀`);
+      } else {
+        ElMessage.success(`已从第 ${res.start_cut} 刀重新开始`);
+      }
+    } catch (error) {
+      ElMessage.warning(
+        `已重置到第 ${res.start_cut} 刀，但未能开始回放：${
+          error instanceof Error ? error.message : 'mock 未连接'
+        }`
+      );
+    }
+    await store.loadOpcStatus();
+    await waitForRealtime();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '重新演示失败');
+  } finally {
+    loading.close();
+    demoResetting.value = false;
+  }
+}
+
 async function toggleMaintenance() {
   const status = opc.value;
   if (!status) return;
@@ -528,6 +604,23 @@ onUnmounted(() => window.clearInterval(opcTimer));
   border-radius: 10px;
   border: 1px solid #2b6ea8;
   background: rgba(18, 45, 77, 0.6);
+}
+
+.demo-btn {
+  font-size: 12px;
+  color: #ffcc80;
+  padding: 3px 10px;
+  height: 24px;
+  border-radius: 10px;
+  border: 1px solid #8d5a00;
+  background: rgba(255, 179, 0, 0.12);
+}
+
+.demo-btn:hover,
+.demo-btn:focus {
+  color: #fff;
+  border-color: #ffb300;
+  background: rgba(255, 179, 0, 0.24);
 }
 
 .settings-btn {

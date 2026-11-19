@@ -476,6 +476,9 @@ function renderLine() {
 function render() {
   if (!hasData.value) {
     chart.clear();
+    // 图表已被清空，下一次有数据时必须整图重建；否则 RenderPlanner 会误判为
+    // “结构不变、只更新数据”，在空图上只合并 xAxis/series，导致曲线和坐标轴都不显示。
+    planner.reset();
     return;
   }
   renderLine();

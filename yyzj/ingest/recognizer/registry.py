@@ -23,7 +23,7 @@ log = logging.getLogger("yyzj.recognizer.registry")
 
 # 默认（内置）识别器的 ID；旧工作面没有 recognizer.id 时使用它
 BUILTIN_ID = plugins.DEFAULT_ID
-BUILTIN_FACE = "40180"
+BUILTIN_FACE = "40108"
 # 面版本的子目录名；预测模型的版本扫描/清理必须跳过它
 RECOGNIZER_SUBDIR = "recognizer"
 VERSION_MODEL_NAME = MODEL_FILE

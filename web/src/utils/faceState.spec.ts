@@ -23,7 +23,7 @@ function face(overrides: Partial<FaceSummary> = {}): FaceSummary {
     name: '40109',
     n_supports: 172,
     step_m: 0.865,
-    url: 'opc.tcp://127.0.0.1:4890',
+    url: 'opc.tcp://127.0.0.1:40109',
     tag: 'opcua',
     algorithms: ['RF_LSTM', 'LightGBM', 'PB_HGB'],
     revision: 1,

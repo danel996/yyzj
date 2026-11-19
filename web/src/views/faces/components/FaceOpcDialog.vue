@@ -120,7 +120,7 @@
           <div class="hint">
             mock 每隔这么多秒出一刀（{{ DEMO_CUT_SECONDS_MIN }}–{{ DEMO_CUT_SECONDS_MAX }} 秒；0 = 不用演示节奏）。
             采集周期自动取 ÷{{ DEMO_POLLS_PER_CUT }}，业务时间按历史刀间隔推进。
-            修改后需重启 mock 窗口（opcua_mock_server.bat）才生效。
+            修改后需重启 mock 窗口（opcua_mock_server_40109.bat）才生效。
           </div>
         </el-form-item>
         <el-form-item label="识别器" class="rec-item">

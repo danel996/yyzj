@@ -586,7 +586,7 @@ export interface FaceSummary {
   connected: boolean;
   maintenance_paused: boolean;
   model_ready: boolean;
-  /** 识别模型当前生效信息（内置 40180 或面训练版本） */
+  /** 识别模型当前生效信息（内置 40108 或面训练版本） */
   recognizer?: RecognizerInfo;
   prediction_ready: Record<string, boolean>;
   /** 部署流程“训练模型”步骤的状态；旧接口没有时前端按 prediction_ready 兜底 */

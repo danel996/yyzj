@@ -39,9 +39,10 @@ export interface FacePreset {
   demo_cut_seconds: number;
 }
 
-/** 默认识别器：压力特征 + 模型（现场 ALZ）；40109 演示用逐刀快照识别器。 */
-export const DEFAULT_RECOGNIZER_ID = '40180-20261108';
+/** 现场默认识别器：40108 压力特征 + 模型；40086/40109 演示各用快照识别器。 */
+export const DEFAULT_RECOGNIZER_ID = '40108-20261108';
 export const DEMO_RECOGNIZER_ID = '40109-20261108';
+export const MOCK_40086_RECOGNIZER_ID = '40086-20261108';
 
 /** 演示出刀间隔：默认 30 秒一刀，范围与后端 demo_pace 一致。 */
 export const DEMO_CUT_SECONDS_DEFAULT = 30;
@@ -57,7 +58,7 @@ export function demoRefreshSeconds(cutSeconds: number): number {
 export const FACE_PRESETS: FacePreset[] = [
   {
     key: 'alz',
-    label: 'ALZ 现场（221 架）',
+    label: '40108 现场（221 架）',
     hint: 'opc.tcp://192.168.54.22:60020 · 每刀 1.0 m · 60 s',
     n_supports: 221,
     step_m: 1,
@@ -69,14 +70,27 @@ export const FACE_PRESETS: FacePreset[] = [
     demo_cut_seconds: 0
   },
   {
+    key: '40086',
+    label: '40086 演示（221 架，40108 数据）',
+    hint: 'opc.tcp://127.0.0.1:40086 · 每刀 1.0 m · 回放真实第 1001–1025 刀 · 逐刀快照识别 · 默认 10 s 一刀',
+    n_supports: 221,
+    step_m: 1,
+    support_spacing_m: 1.75,
+    tag: 'mock',
+    url: 'opc.tcp://127.0.0.1:40086',
+    refresh_seconds: demoRefreshSeconds(10),
+    recognizer_id: MOCK_40086_RECOGNIZER_ID,
+    demo_cut_seconds: 10
+  },
+  {
     key: '40109',
     label: '40109 演示（172 架）',
-    hint: 'opc.tcp://127.0.0.1:4890 · 每刀 0.865 m · 回放真实第 401–422 刀 · 逐刀快照识别 · 默认 30 s 一刀',
+    hint: 'opc.tcp://127.0.0.1:40109 · 每刀 0.865 m · 回放真实第 401–422 刀 · 逐刀快照识别 · 默认 30 s 一刀',
     n_supports: 172,
     step_m: 0.865,
     support_spacing_m: 1.75,
     tag: 'mock',
-    url: 'opc.tcp://127.0.0.1:4890',
+    url: 'opc.tcp://127.0.0.1:40109',
     refresh_seconds: demoRefreshSeconds(DEMO_CUT_SECONDS_DEFAULT),
     recognizer_id: DEMO_RECOGNIZER_ID,
     demo_cut_seconds: DEMO_CUT_SECONDS_DEFAULT
@@ -122,7 +136,7 @@ export function blankFacePayload(defaults: FaceDefaults = {}): FacePayload {
     algorithms: [...(defaults.algorithms ?? DEFAULT_ALGORITHMS)],
     source: {
       type: 'opcua',
-      url: defaults.url || (tag === 'mock' ? 'opc.tcp://127.0.0.1:4890' : 'opc.tcp://127.0.0.1:60020'),
+      url: defaults.url || (tag === 'mock' ? 'opc.tcp://127.0.0.1:40109' : 'opc.tcp://127.0.0.1:60020'),
       namespace_index: 2,
       timeout_seconds: 15,
       node_id_mode: 'string',

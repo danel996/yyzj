@@ -15,7 +15,7 @@ from yyzj.ingest.recognizer import plugins
 from yyzj.server import profiles
 from yyzj.storage.db import Db
 
-build_dataset = importlib.import_module("recognizers.40180-20261108.dataset").build_dataset
+build_dataset = importlib.import_module("recognizers.40108-20261108.dataset").build_dataset
 
 
 def test_builtin_model_resolves_for_new_face(tmp_path):
@@ -24,7 +24,7 @@ def test_builtin_model_resolves_for_new_face(tmp_path):
     assert source == "builtin"
     assert path == registry.builtin_model_path()
     assert path.is_file()
-    assert meta["face"] == "40180"
+    assert meta["face"] == "40108"
     assert meta["n_supports"] == 221
 
 
@@ -148,7 +148,7 @@ def test_recognizer_training_creates_candidate_and_activation(tmp_path):
     from types import SimpleNamespace
 
     from yyzj.config import RecognizerCfg, RecognizerTrainCfg
-    recognizer_train = plugins.trainer("40180-20261108")
+    recognizer_train = plugins.trainer("40108-20261108")
 
     db = Db(tmp_path / "face.db")
     base = datetime(2026, 1, 1)

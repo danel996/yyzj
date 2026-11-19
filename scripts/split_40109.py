@@ -5,7 +5,7 @@
 
 输入  datas/40109总推进距离矿压数据.xlsx（2 行表头 + 逐刀数据，保持不动）
 输出  datas/40109历史_1-400刀.xlsx           用于新建面后“导入历史”
-      datas/40109mock_401-422刀.xlsx          用于 opcua_mock_server.bat 回放
+      datas/40109mock_401-422刀.xlsx          用于 opcua_mock_server_40109.bat 回放
 刀号、推进距离、进刀时间、压力值原样保留，不做任何插值/加噪；可重复运行，结果确定。
 """
 from __future__ import annotations

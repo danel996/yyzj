@@ -191,7 +191,7 @@ async function sendDemoStart() {
       ElMessage.warning(`mock 回放范围不含第 ${res.start_cut} 刀，未开始出刀`);
     }
   } catch (e) {
-    ElMessage.warning(e instanceof Error ? e.message : 'mock 未连接，请先启动 opcua_mock_server.bat');
+    ElMessage.warning(e instanceof Error ? e.message : 'mock 未连接，请先启动 opcua_mock_server_40109.bat');
   }
 }
 

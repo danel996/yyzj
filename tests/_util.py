@@ -8,8 +8,8 @@ from yyzj.config import load_config
 from yyzj.config_store import ConfigStore
 from yyzj.ingest.recognizer.registry import builtin_model_path
 
-# 40180 识别器的判刀服务类（识别器已迁到顶层 recognizers/ 插件目录，目录名不是合法标识符，只能动态导入）
-CutService = importlib.import_module("recognizers.40180-20261108.detector").PressureActivityService
+# 40108 识别器的判刀服务类（识别器已迁到顶层 recognizers/ 插件目录，目录名不是合法标识符，只能动态导入）
+CutService = importlib.import_module("recognizers.40108-20261108.detector").PressureActivityService
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_HISTORY = ROOT / "datas" / "40109总推进距离矿压数据.xlsx"

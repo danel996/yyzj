@@ -177,7 +177,7 @@ class ConfigStore:
                 source.pop("advance_per_cut_m", None)
                 c.execute("UPDATE faces SET source=? WHERE id=?",
                           (json.dumps(source, ensure_ascii=False), row["id"]))
-        # 识别模型改为“面启用版本 → 内置 40180”，旧 recognizer.model 路径直接丢弃。
+        # 识别模型改为“面启用版本 → 内置 40108”，旧 recognizer.model 路径直接丢弃。
         for row in c.execute("SELECT id, recognizer FROM faces").fetchall():
             try:
                 recognizer = json.loads(row["recognizer"]) if row["recognizer"] else None

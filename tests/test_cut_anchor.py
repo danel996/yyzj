@@ -121,4 +121,4 @@ def test_demo_start_endpoint_sends_next_cut_to_mock(tmp_path, monkeypatch):
 
         monkeypatch.setattr(opc_client, "send_demo_start", unreachable)
         res = client.post(url)
-        assert res.status_code == 502 and "opcua_mock_server.bat" in res.json()["detail"]
+        assert res.status_code == 502 and "40109 或 40086" in res.json()["detail"]

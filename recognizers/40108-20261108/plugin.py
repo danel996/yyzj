@@ -1,4 +1,4 @@
-"""40180-20261108 识别器插件入口：压力特征 + 机器学习模型判刀。"""
+"""40108-20261108 识别器插件入口：压力特征 + 机器学习模型判刀。"""
 from pathlib import Path
 
 from .detector import PressureActivityService
@@ -6,9 +6,9 @@ from .detector import PressureActivityService
 REC_ID = Path(__file__).resolve().parent.name
 
 SPEC = {
-    "title": "压力特征识别（40180，2026-11-08）",
+    "title": "压力特征识别（40108，2026-11-08）",
     "description": "由 1 分钟压力序列提取特征，用 ExtraTrees 模型判断新进刀；"
-                   "带内置 40180 模型，支持按面训练专用模型。",
+                   "带内置 40108 模型，支持按面训练专用模型。",
 }
 
 

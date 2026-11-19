@@ -1,6 +1,6 @@
 {
-  "recognizer": "40180-20261108",
-  "face": "40180",
+  "recognizer": "40108-20261108",
+  "face": "40108",
   "n_supports": 221,
   "decision_minutes": 5,
   "warmup_bins": 36,

@@ -250,9 +250,11 @@ async function activate(version: string) {
 }
 
 async function backToBuiltin() {
+  const builtin = status.value?.current?.recognizer;
+  const label = builtin ? `内置 ${builtin}` : '内置模型';
   try {
     await ElMessageBox.confirm(
-      '将回退到内置 40180 模型；当前按面模型版本保留，可随时重新启用。',
+      `将回退到${label}；当前按面模型版本保留，可随时重新启用。`,
       '回退内置模型',
       { type: 'warning', confirmButtonText: '回退' }
     );

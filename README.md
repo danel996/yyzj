@@ -5,7 +5,7 @@
 
 **当前版本使用中心配置库 `config/yyzj.db`，不再读取任何 TOML。** 打开页面先看到工作面列表，
 在 UI 内新建工作面，并按“新建工作面 → 配置 OPC → 导入历史数据 → 训练模型”完成首次部署；卡片展示后三步进度，进入工作面后是大屏，可随时返回列表。
-OPC mock 是独立程序 `opcua_mock_server.bat`，和现场 OPC 服务器一样需要提前启动；其余操作在页面内完成。
+OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock_server_40086.bat`（40086，数据取自现场 40108 总表），和现场 OPC 服务器一样需要提前启动；其余操作在页面内完成。
 
 每个工作面仍使用独立业务库 `var/faces/<id>/yyzj.db`、模型版本和识别 state；
 训练由 `serve` 管理的 trainer 子进程执行，不阻塞大屏。
@@ -51,16 +51,17 @@ OPC mock 是独立程序 `opcua_mock_server.bat`，和现场 OPC 服务器一样
 现场启动 `serve.bat`。首次配置：
 
 1. 浏览器打开 `http://127.0.0.1:8000/`，看到**工作面列表**（首次为空）。
-2. 点“新建工作面”，先选“使用场景”：`ALZ 现场（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）` 或 `40109 演示（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:4890 / 演示出刀间隔 30 s、采集周期自动推算为 5 s）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，mock 预设已自动关闭），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
+2. 点“新建工作面”，先选“使用场景”：`40108 现场（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）`、`40086 演示（221 架 / 每刀 1.0 m / 127.0.0.1:40086 / 演示出刀间隔 10 s）` 或 `40109 演示（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:40109 / 演示出刀间隔 30 s、采集周期自动推算为 5 s）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，mock 预设已自动关闭），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
 3. 继续“配置 OPC 服务器”：预设已带出地址和范围；测试连接会抽查首/中/尾支架，并显示命名空间、数据类型、源时间和逐点结果。
 4. 保存 OPC 后点顶部“重启 serve”加载工作面；这是首次部署唯一一次整机重启。
 5. 按引导“导入历史数据”上传 xlsx 并点“导入并入库”；支架数必须一致，间距/步距超过容差会阻塞，缺失/重复/非单调会显示在体检结果中。历史直接写进本地库，**每个工作面只能导入一次**，xlsx 不保留副本。
 6. 保存后自动打开训练对话框，但**不会立即开始训练**；选择并行/串行（默认串行）后手动点“开始训练”。训练器自动启动；四算法全部就绪前，“进入大屏”保持禁用并显示原因。训练完成后从顶部“进入大屏”进入。
 7. 直接访问 `/faces/<id>` 也会经过门禁：未完成四算法训练时只显示原因和进度，不建立实时连接；条件满足后自动进入。门禁失败会显示“立即重试”，并每 5 秒自动重试。
 
-本地 mock：先双击 `opcua_mock_server.bat` 启动独立 OPC UA mock（默认 `opc.tcp://127.0.0.1:4890`、40109 172 架），
-再在“配置 OPC 服务器”里填写该地址并测试。mock 不随 serve 启动或停止。
-mock 固定对应 40109 数据；ALZ 221 架现场直接连真实 OPC 服务器，不需要用 mock 模拟 221 架。
+本地 mock：先双击 `opcua_mock_server_40109.bat` 启动独立 OPC UA mock（默认 `opc.tcp://127.0.0.1:40109`、40109 172 架），
+或双击 `opcua_mock_server_40086.bat` 启动 40086 演示 mock（默认 `opc.tcp://127.0.0.1:40086`、221 架，数据取自 40108 总表），
+再在“配置 OPC 服务器”里填写对应地址并测试。两个 mock 都等待 serve 开始指令后才回放，相互独立、可同时运行，均不随 serve 启动或停止。
+两个 mock 各自固定对应一份真实数据（40109 / 40086，后者取自现场 40108 总表）；40108 现场直接连真实 OPC 服务器，不需要用 mock 模拟。
 
 OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → 重连 OPC”中提供立即重试；连接类错误每 5 秒自动重连，前端在未连接时每 5 秒刷新一次状态，不需要重启 serve。
 
@@ -73,13 +74,14 @@ OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → �
 | --- | --- |
 | `serve.bat` | 现场主入口：服务 + 页面 + 训练器 |
 | `check.bat` | 环境、依赖、配置库、工作面与前端产物自检 |
-| `opcua_mock_server.bat` | 独立 OPC UA mock 服务器；和现场 OPC 服务器一样需提前启动 |
+| `opcua_mock_server_40109.bat` | 独立 OPC UA mock 服务器（40109，40109）；和现场 OPC 服务器一样需提前启动 |
+| `opcua_mock_server_40086.bat` | 独立 OPC UA mock 服务器（40086 演示面/40086 端口，221 架，等待 serve 开始指令，数据取自 40108 总表）；与 40109 mock 互不影响 |
 | `python run.py serve` | 不开守护时手工启动（不会自动重启） |
 | `python run.py trainer ...` | 开发/应急 CLI；现场请用页面训练步骤 |
 | `python run.py sim ...` | 独立 mock / replay CLI；不依赖 serve |
 
 旧 `bootstrap.bat`、`reset.bat`、`trainer.bat` 已删除；
-旧 `config.toml`、`configs/faces/*.toml` 不再读取。`opcua_mock_server.bat` 作为独立测试程序保留。
+旧 `config.toml`、`configs/faces/*.toml` 不再读取。`opcua_mock_server_40109.bat`、`opcua_mock_server_40086.bat` 作为独立测试程序保留。
 
 > 本文后面部分章节保留了一些历史说明（例如旧 mock 演练步骤）；凡涉及 TOML、profile 文件、
 > `bootstrap.bat`、`trainer.bat`、`reset.bat` 的段落均已过时，以本节和页面引导为准。
@@ -266,7 +268,7 @@ pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动�
 1. 在页面工作面的“OPC连接”步骤填现场 OPC UA 地址、命名空间、NodeId 模板、支架范围、点位和刷新周期；
 2. `serve` 在后台按 `refresh_seconds` 采集，交给工作面所选的识别器（`recognizers/<id>/`，经平台层 `CutTracker` 编号）识别候选刀，
    再调用 `Service.ingest_cut` 入库并推送；
-3. 本地验收先启动独立的 `opcua_mock_server.bat`，页面 OPC 地址指向 `opc.tcp://127.0.0.1:4890`，走同一条 `source.type = "opcua"` 链路；
+3. 本地验收先启动独立的 `opcua_mock_server_40109.bat`，页面 OPC 地址指向 `opc.tcp://127.0.0.1:40109`，走同一条 `source.type = "opcua"` 链路；
 4. 历史数据由“导入历史数据”上传时直接写入该面本地库（`cuts.source = "history"`），
    训练只读库；xlsx 只是导入/导出格式，不再保留运行副本。导入完成前不产候选刀，
    避免和历史末刀撞号（见 `docs/历史数据入库.md`）。
@@ -377,7 +379,7 @@ var/logs/                   # serve/trainer/任务日志，行内带 face=<id>
 `source.type` 只支持 `opcua`：
 
 - 现场工作面指向真实 OPC UA 地址；
-- mock 演示使用独立程序 `opcua_mock_server.bat`，不通过 UI 启停；
+- mock 演示使用独立程序 `opcua_mock_server_40109.bat`，不通过 UI 启停；
 - 历史数据在“导入历史数据”时一次性写入本地库，训练只读库；`history_xlsx`
   配置项仅记录最近一次导入的来源文件名，不再是运行必需文件。
 
@@ -386,11 +388,11 @@ var/logs/                   # serve/trainer/任务日志，行内带 face=<id>
 **OPC UA mock**：
 
 ```bat
-opcua_mock_server.bat
+opcua_mock_server_40109.bat
 serve.bat
 ```
 
-`opcua_mock_server.bat` 无参数启动，**逐刀回放 40109 的真实数据**（原表第 401–422 刀），监听 `opc.tcp://127.0.0.1:4890`；`serve` 内置 OPC UA 采集并调用工作面所选识别器，候选刀直接进入 `Service.ingest_cut`。
+`opcua_mock_server_40109.bat` 无参数启动，**逐刀回放 40109 的真实数据**（原表第 401–422 刀），监听 `opc.tcp://127.0.0.1:40109`；`serve` 内置 OPC UA 采集并调用工作面所选识别器，候选刀直接进入 `Service.ingest_cut`。
 
 - 地址空间与现场一致：`Objects/Alz液压支架/{支架号}/传感器/{点位}`，点位 BrowseName 为中文、namespace 为 2；
 - 只建两个契约压力点（左前/右前）；原表只有左前一路，右前与左前相同（平台要求两个点位都在）；点位值以 `String` 暴露，并写 `SourceTimestamp`（当前墙钟时间）；
@@ -407,9 +409,9 @@ serve.bat
 如果要用 `alz-opc-ua/03-opcua-client-demo.py` 验证 mock 的格式，把范围显式限制在 172 架：
 
 ```bat
-.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 --start 1 --end 172 check
-.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 --start 1 --end 3 read --no-csv
-.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 discover
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40109 --start 1 --end 172 check
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40109 --start 1 --end 3 read --no-csv
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40109 discover
 ```
 
 **现场测试：两个工作面同时运行 / 按面切换**
@@ -431,7 +433,7 @@ serve.bat --opc-mode active
 
 ```bat
 rem 40109 用 OPC mock
-opcua_mock_server.bat
+opcua_mock_server_40109.bat
 serve.bat --opc-mode active
 ```
 
@@ -444,7 +446,7 @@ POST /api/v1/faces/activate?face=<id>
 服务端停止旧面的 OPC 采集任务，再启动新面的采集任务；`all` 模式下该接口只更新默认面，不停止其他连接。
 
 > `serve` 只负责连接 OPC server，不负责启动 mock。`active` 模式下切换到某个 mock 面前，
-> 需要先单独运行对应的 `opcua_mock_server.bat`。多个 mock 面可开多个
+> 需要先单独运行对应的 `opcua_mock_server_40109.bat`。多个 mock 面可开多个
 > `opcua_mock_server` 进程。
 >
 > `active` 是全局模式：多个大屏同时切换不同工作面时，以最后一次切换为准。
@@ -455,9 +457,9 @@ POST /api/v1/faces/activate?face=<id>
 
 ```bat
 python run.py trainer                         # 遍历所有工作面（daemon）
-python run.py trainer --face alz-40180-opc-prod              # 只处理一个面
+python run.py trainer --face alz-40108-opc-prod              # 只处理一个面
 python run.py trainer bootstrap --all --algorithm LightGBM  # 所有面训练 LightGBM
-python run.py trainer bootstrap --face alz-40180-opc-prod --algorithm RF_LSTM
+python run.py trainer bootstrap --face alz-40108-opc-prod --algorithm RF_LSTM
 ```
 
 > `bootstrap` CLI 每次只训练一个算法；页面里的“开始训练/重新训练”会把该面启用的算法作为一个批次提交，
@@ -481,12 +483,12 @@ python run.py trainer bootstrap --face alz-40180-opc-prod --algorithm RF_LSTM
 
 - OPC 实时数据更新主项目的预测模型训练数据（RF_LSTM/LightGBM/PB_HGB）；
 - 新工作面没有可用预测模型时，大屏会显示算法不可用，需先 bootstrap/trainer；
-- 切刀识别模型按面管理：默认使用内置 40180（221 架）；其他面可积累操作员确认刀号后训练专用模型；
+- 切刀识别模型按面管理：现场 40108 默认使用内置 40108（221 架）；40086/40109 演示各用逐刀快照识别器；其他面可积累操作员确认刀号后训练专用模型；
 - 现场数据未到位前，不要调低阈值或改判定规则。
 
 ### 1.13 Mock 验收要点
 
-现场部署前双击 `opcua_mock_server.bat`（无参数；逐刀回放 40109 第 401–422 刀真实数据，等 serve 发出开始指令后才出刀），验证：
+现场部署前双击 `opcua_mock_server_40109.bat`（无参数；逐刀回放 40109 第 401–422 刀真实数据，等 serve 发出开始指令后才出刀），验证：
 
 ```text
 OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数据
@@ -497,7 +499,7 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 - mock/replay 只验证链路，不能判断现场计刀精度或预测准确率；
 - `time_step_seconds` 会把时间压缩，候选刀时间不是真实历史时间；
 - mock 写入 `cuts.source = "mock"`，训练器按合成数据标记；
-- 40109 示例借用内置 40180（221 架）切刀模型，结构可跑，页面会提示“识别精度未验证”。
+- 40109 示例使用逐刀快照识别器 `40109-20261108`，结构可跑，页面会提示“识别精度未验证”。
 
 **profile 必查**
 
@@ -506,13 +508,13 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 | `id` | 一个面一个 id；切换/URL/目录都用它 |
 | `n_supports` | 必须同时等于历史表列数和 OPC 点位数；与识别模型训练支架数不一致时只警告 |
 | `source.type` | 只能是 `opcua` |
-| `source.url` | mock 用 `opc.tcp://127.0.0.1:4890`；现场用真实地址 |
+| `source.url` | mock 用 `opc.tcp://127.0.0.1:40109`；现场用真实地址 |
 | `source.index_start/end` | 范围长度必须等于 `n_supports` |
 | `source.refresh_seconds` | 演示面由出刀间隔 ÷ 6 自动推算；现场通常 `60` |
 | `source.demo_cut_seconds` | 仅 mock 演示面：演示出刀间隔（秒，5–600，默认 30）；设置后业务时钟按历史刀间隔推进，`time_step_seconds` 不生效；现场面不允许 |
 | `source.time_step_seconds` | 未设演示出刀间隔的 mock 面才用：每次读取前进的模拟秒数；现场必须为 `0` 或删除 |
 | `source.tag` | mock 用 `mock`；现场用 `opcua` |
-| 识别模型 | 不在工作面配置里选路径；系统按“面启用版本 → 内置 40180”解析，支架数不一致时卡片/顶栏提示精度未验证 |
+| 识别模型 | 不在工作面配置里选路径；系统按“面启用版本 → 内置 40108”解析，支架数不一致时卡片/顶栏提示精度未验证 |
 | `recognizer.state` | 每个面独立路径，不能共用 |
 | `recognizer.start_cut` | 历史最后一刀 + 1；若库里已有新刀，用 `max(cut_no) + 1` |
 | `recognizer.base_distance_m` | 历史最后一刀的推进距离 |
@@ -522,9 +524,9 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 **操作顺序**
 
 1. `serve.bat`；
-2. 页面里新建“40109 演示”工作面，配置 OPC（`opc.tcp://127.0.0.1:4890`）并测试，保存后点顶部“重启 serve”；
+2. 页面里新建“40109 演示”工作面，配置 OPC（`opc.tcp://127.0.0.1:40109`）并测试，保存后点顶部“重启 serve”；
 3. 导入 `datas/40109历史_1-400刀.xlsx`，手动开始训练，等四算法全部就绪；
-4. 双击 `opcua_mock_server.bat`（先后顺序不限：mock 启动后所有点位为 -1、不出刀，直到收到开始指令）；
+4. 双击 `opcua_mock_server_40109.bat`（先后顺序不限：mock 启动后所有点位为 -1、不出刀，直到收到开始指令）；
 5. 点“进入大屏”：serve 向 mock 发出开始指令（起始刀 = 面的下一刀，间隔 = 演示出刀间隔），第 401 刀起逐刀出现；
 6. 杀掉 serve 或关闭 mock 窗口即可停止；22 刀放完后 mock 保持最后一帧，不会自动退出。
 
@@ -571,8 +573,8 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 - `source.type = "opcua"`，填现场地址、命名空间、NodeId 模板、支架范围、点位。
 - 现场 `refresh_seconds` 通常为 `60`；`time_step_seconds` 必须为 `0` 或删除。
 - 现场 `tag = "opcua"`。
-- `n_supports` 必须同时等于历史表列数和 OPC 点位数；识别模型按 40180（221 架）训练时，本面支架数不同只提示精度未验证，不阻止运行。
-- 识别模型默认使用内置 40180；新面先跑起来，积累操作员确认刀号后再训练专用模型（见 1.16）。
+- `n_supports` 必须同时等于历史表列数和 OPC 点位数；识别模型按 40108（221 架）训练时，本面支架数不同只提示精度未验证，不阻止运行。
+- 识别模型默认使用现场 40108 的内置模型；新面先跑起来，积累操作员确认刀号后再训练专用模型（见 1.16）。
 - `start_cut` 取历史最后一刀 + 1（或数据库 `max(cut_no) + 1`）；
   `base_distance_m` 取最后一刀推进距离。
 - 检修窗口、压力预处理口径必须与现场/模型一致；`threshold` 等保留模型内置值。
@@ -600,9 +602,9 @@ serve.bat
 
 切刀识别模型决定“OPC 原始压力 → 候选刀”，与四个预测模型相互独立。
 
-- **识别器与识别模型**：识别器是 `recognizers/<id>/` 下的一个代码包（目录名即 ID，如 `40180-20261108`），新建时按工作面名称自动给初值，之后在“配置 OPC”里查看和更换（OPC 任务停止时）；识别模型是识别器加载的权重文件，可以没有（逐刀快照 `40109-20261108` 无模型、不可训练，界面和 API 都禁用识别模型训练）。接口与替换方法见 `docs/识别器接入指南.md`。
-- **默认**：新面默认识别器 `40180-20261108`，用其内置 `model.joblib`（221 架）。支架数不同时，工作面卡片和大屏顶栏显示“识别精度未验证”，不阻止运行。
-- **存放**：内置模型在 `recognizers/<id>/model.joblib` + `meta.json`；按面模型在 `var/faces/<id>/models/recognizer/<识别器ID>/vNNNN/`（按识别器分开，切换识别器不会误加载别的识别器的模型），单独编号，不与预测模型 `vNNNN` 冲突。旧布局 `models/recognizer/vNNNN` 启动后自动迁入 `40180-20261108/`。
+- **识别器与识别模型**：识别器是 `recognizers/<id>/` 下的一个代码包（目录名即 ID，如 `40108-20261108`），新建时按工作面名称自动给初值，之后在“配置 OPC”里查看和更换（OPC 任务停止时）；识别模型是识别器加载的权重文件，可以没有（逐刀快照 `40109-20261108`、`40086-20261108` 无模型、不可训练，界面和 API 都禁用识别模型训练）。接口与替换方法见 `docs/识别器接入指南.md`。
+- **默认**：新面默认识别器 `40108-20261108`，用其内置 `model.joblib`（221 架）。支架数不同时，工作面卡片和大屏顶栏显示“识别精度未验证”，不阻止运行。
+- **存放**：内置模型在 `recognizers/<id>/model.joblib` + `meta.json`；按面模型在 `var/faces/<id>/models/recognizer/<识别器ID>/vNNNN/`（按识别器分开，切换识别器不会误加载别的识别器的模型），单独编号，不与预测模型 `vNNNN` 冲突。旧布局 `models/recognizer/vNNNN` 启动后自动迁入 `40108-20261108/`。
 - **标签来源**：只使用本系统里操作员确认过的刀号；不使用西门子/Excel 版识别程序的“进刀时间”当标签。
 - **门槛**（`recognizer_train` 全局配置）：确认刀数 ≥ 50 且有效分钟数据 ≥ 3 天。50–100 刀时结果标注“样本偏少，结论仅供参考”。
 - **操作**：工作面卡片“更多操作 → 识别模型” → 查看门槛进度 → “开始训练”。也可用 CLI：
@@ -709,22 +711,23 @@ serve.bat
 
 - `yyzj/ingest/opcua/client.py` 按 profile 的 `source.url`、`namespace_index`、`node_id_template`、支架范围和点位批量读取；
 - `yyzj/ingest/opcua/loop.py` 把每轮快照交给工作面所选识别器（`recognizers/<id>/plugin.py` 的 `create_service`）创建的服务；它继承平台层 `yyzj/ingest/recognizer/tracker.py` 的 `CutTracker`，只覆盖“判刀”，刀号/距离编号、锚点、重编号、投递与重放状态、检修暂停、state 文件都由 `CutTracker` 统一负责；
-- `40180-20261108`（压力特征 + 模型）按 `decision_minutes`（默认 5 分钟）判断；`40109-20261108`（逐刀快照）逐帧比较；产生候选刀后直接调用 `Service.ingest_cut`；
+- `40108-20261108`（压力特征 + 模型）按 `decision_minutes`（默认 5 分钟）判断；`40109-20261108`、`40086-20261108`（逐刀快照）逐帧比较；产生候选刀后直接调用 `Service.ingest_cut`；
 - 候选刀进入数据库、WebSocket、预测和训练数据；
 - 连接失败会自动重连，并在 `serve.log` 中记录 `face=<id>` 和重连间隔。
 
 **OPC UA mock**
 
-- `opcua_mock_server.bat` 是**独立的 OPC UA mock 程序**：双击即可；逐刀回放 `datas/40109mock_401-422刀.xlsx`（原 40109 总表第 401–422 刀的真实压力，172 台支架），监听 `opc.tcp://127.0.0.1:4890`；不加噪声、不做随机游走，放完 22 刀后保持最后一帧；
-- 用法与现场 OPC 服务器一致：先启动 mock，再在首页“配置 OPC”里填 `opc.tcp://127.0.0.1:4890` 并测试连接；serve 不启动/停止 mock，设置页也没有“OPC 模拟”；
-- 每刀保持时间取演示面的“演示出刀间隔”（默认 30 秒，建面时取默认值，在“配置 OPC”里修改，运行中不调速）；控制台按 UaExpert 的表格形态打印 `NodeId / DisplayName / Value / DataType / SourceTimestamp`，并附原表的刀号/进刀时间/推进距离供人工对照；
+- `opcua_mock_server_40109.bat` 是**独立的 OPC UA mock 程序**：双击即可；逐刀回放 `datas/40109mock_401-422刀.xlsx`（原 40109 总表第 401–422 刀的真实压力，172 台支架），监听 `opc.tcp://127.0.0.1:40109`；不加噪声、不做随机游走，放完 22 刀后保持最后一帧；
+- `opcua_mock_server_40086.bat` 是 40086 演示面的 mock：逐刀回放 `datas/40086mock_1001-1025刀.xlsx`（取自 40108 总表第 1001–1025 刀的真实压力，221 台支架），监听 `opc.tcp://127.0.0.1:40086`；启动后等待 serve 开始指令，默认每刀 10 秒，放完 25 刀后保持最后一帧；
+- 用法与现场 OPC 服务器一致：先启动 mock，再在首页“配置 OPC”里填对应地址并测试连接；serve 不启动/停止 mock，设置页也没有“OPC 模拟”；
+- 每刀保持时间取演示面的“演示出刀间隔”（40109 默认 30 秒、40086 默认 10 秒，建面时取默认值，在“配置 OPC”里修改，运行中不调速）；控制台按 UaExpert 的表格形态打印 `NodeId / DisplayName / Value / DataType / SourceTimestamp`，并附原表的刀号/进刀时间/推进距离供人工对照；
 - 参数：`--port`、`--host`、`--data`、`--start-cut`（跳过等待）、`--hold-seconds`、`--print-all`；节奏与配方见 `docs/仿真节奏与演示配置.md`；
 - **不生成刀号/推进距离**：mock 与项目完全解耦，编号只由识别器和操作员锚点决定；mock 数据写入 `cuts.source = "mock"`，训练器把它视为合成数据；`trainer.core.purge_sim` 可清理 `sim`/`mock` 数据。
 
 **切刀识别参数**
 
 - 在 profile `[recognizer]` 配置状态文件、判断周期、起始刀号/距离、检修窗口和预处理口径；
-- 识别器由 `recognizer.id` 指定（`recognizers/` 下的目录名，缺省 `40180-20261108`）；识别模型不按面配置路径：系统按“面启用版本 → 识别器内置模型”解析；不同工作面不能共用 state 文件；
+- 识别器由 `recognizer.id` 指定（`recognizers/` 下的目录名，缺省 `40108-20261108`）；识别模型不按面配置路径：系统按“面启用版本 → 识别器内置模型”解析；不同工作面不能共用 state 文件；
 - 现场数据未到位前，不要为了“有输出”调低阈值或改判定规则，详见 1.12 节和 mock 验收文档。
 
 ### 2.5 数据检查与人工处理
@@ -768,7 +771,7 @@ serve.bat
 - **删除/重置工作面**：先停止该面 OPC 采集，再在线程里删数据目录；目录被占用时直接返回错误，由人再点一次。历史导入全程持有该面的 ingest 锁，期间采集循环的计刀会等待，导入完成并同步刀号后才继续。运行数据可以丢：结构升级或数据异常时，删除 `var/faces/<id>/` 后按首次部署流程重建该工作面。
 - **整目录拷贝部署**：新建工作面时识别 state 路径存为相对路径（`var/faces/<id>/recognizer_state.json`，相对项目根目录），拷贝到别的盘符/目录后仍然有效。旧库中已有的绝对路径不再自动改写；遇到时删除该面运行数据重新部署。
 - **预测与评分**：已评分的预测（`mae` 已写入）视为“当初对该刀做的预测”，不会被晚到的重新预测覆盖；新刀接入（入库、评分、重新预测）与训练后热加载的重新预测互斥。
-- **识别窗口预热**：`40180-20261108` 这类按“有效判断周期窗口”判刀的识别器，断线/停机超过窗口长度后要重新攒够预热周期才恢复判刀；进入预热时推送告警（含预计恢复时间，提示留意漏刀并用刀号标定补记），预热完成再提示一次；逐刀快照识别器不需要预热。识别模型热加载失败的提示保留在 OPC 状态里，直到下一次热加载成功。
+- **识别窗口预热**：`40108-20261108` 这类按“有效判断周期窗口”判刀的识别器，断线/停机超过窗口长度后要重新攒够预热周期才恢复判刀；进入预热时推送告警（含预计恢复时间，提示留意漏刀并用刀号标定补记），预热完成再提示一次；逐刀快照识别器不需要预热。识别模型热加载失败的提示保留在 OPC 状态里，直到下一次热加载成功。
 - **上线**：大屏“模型版本”中人工选择版本上线；上线只检查模型文件是否存在，切换后如果服务内加载失败会如实报错，由人重新选择版本。定时训练只产出候选/推荐版本，不会自动上线。`bootstrap` 是唯一例外：四个算法训练完成后直接上线，否则大屏门禁过不去。
 - **版本与回滚**：任何非 rejected 历史版本都可在大屏一键上线；服务检测到 active 变化后热加载，无需重启。`prune_versions` 对每个算法保留最近 20 个版本 + active 版本 + 待确认上线的 candidate，其余（含现场真实数据训练的旧版本）只删模型文件，保留 `meta.json`；已清理版本不能再上线。
 - **版本号**：全局 `vNNNN` 递增；未通过版本只消耗版本号、不生成目录，因此目录编号可能跳号。
@@ -781,11 +784,12 @@ serve.bat
 config.toml                全局配置（见第 4 节）
 configs/
   faces/                   本地工作面 profile（现场配置，不建议入库）
-  faces.example/           示例 profile：alz-40180-opc-prod / alz-40180-opc-mock / alz-40109-opc-mock
+  faces.example/           示例 profile：alz-40108-opc-prod / alz-40086-opc-mock / alz-40109-opc-mock
 datas/                     历史宽表（40109 等示例数据）
-docs/                      术语、算法接入、现场 mock 验收
+docs/                      术语、算法/识别器接入、现场与 mock 运行说明
 recognizers/               切刀识别器插件（每个子目录一次交付，目录名即识别器 ID；整目录可替换）
-  40180-20261108/          压力特征 + 模型（内置 40180 模型 model.joblib，221 架，可按面训练）
+  40086-20261108/          逐刀快照（40086 演示：mock 回放 40108 第 1001–1025 刀，无模型）
+  40108-20261108/          40108 现场工作面识别模型（压力特征 + 模型，复制自 40086，221 架，可按面训练）
   40109-20261108/          逐刀快照（40109 演示：mock 回放真实第 401–422 刀，无模型）
 packages/                  打包输出（package-dev.bat / package-deploy.bat 生成）
 scripts/                   .bat 启动器（launch.py）与打包脚本（package.py）
@@ -830,6 +834,7 @@ yyzj/
     recognizer/plugins.py  识别器扫描与加载（recognizers/*/plugin.py）
     recognizer/registry.py 识别模型解析：面启用版本 → 识别器内置模型
     mock_opcua.py          OPC UA mock：逐刀回放真实数据（只读 datas/40109mock_401-422刀.xlsx）
+    mock_opcua_40086.py    40086 演示 mock：40086 端口、221 架，等待 serve 开始指令后快照回放（datas/40086mock_1001-1025刀.xlsx，数据取自 40108 总表）
   trainer/core.py          bootstrap、冠军/挑战者训练迭代、版本清理、清理合成数据
   trainer/__main__.py      CLI / daemon：任务调度、自动触发、并行批次
   trainer/runner.py        算法并发槽位、worker 子进程与结果收集
@@ -909,8 +914,8 @@ var/                       运行期数据（不入库）
 
 | 项 | 示例/默认 | 说明 |
 | --- | --- | --- |
-| `id` | `alz-40180-opc-prod` | 工作面唯一标识；只允许字母、数字、下划线、短横线 |
-| `name` | `ALZ 40180 工作面（现场 OPC UA）` | 前端选择器显示名称，可用中文 |
+| `id` | `alz-40108-opc-prod` | 工作面唯一标识；只允许字母、数字、下划线、短横线 |
+| `name` | `ALZ 40108 工作面（现场 OPC UA）` | 前端选择器显示名称，可用中文 |
 | `n_supports` | `221` | 支架数；必须与历史表列数、OPC 点位数一致；与识别模型训练支架数不同时只警告 |
 | `step_m` | `1.0` | 每刀推进距离（米） |
 | `support_spacing_m` | `1.75` | 相邻支架间距（米/架）；宽表需录入，长表可推断 |
@@ -1104,7 +1109,7 @@ var/                       运行期数据（不入库）
 | 路径 | 内容 | 说明 |
 | --- | --- | --- |
 | `var/faces/<id>/yyzj.db` | 每面本地库 | `cuts`（每刀 `n_supports` 个读数 + 状态 + 数据检查结果）、`model_versions`（含 `algorithm`）、`predictions`（主键含 `algorithm`）、`settings`、`events`、`opc_gaps`（采集中断记录）、`opc_minutes`（原始分钟证据）、`cut_anchors`/`numbering_state`（编号锚点与水位） |
-| `var/faces/<id>/exports/` | 导出文件 | 命令行 `run.py export` 的落盘位置；界面「导出数据」直接下载，不落盘。见 `docs/导出与重新训练.md` |
+| `var/faces/<id>/exports/` | 导出文件 | 命令行 `run.py export` 的落盘位置；界面「导出数据」直接下载，不落盘；导出文件由现场自行保管 |
 | `var/faces/<id>/models/vNNNN/` | 每面版本包 | `rf.joblib` / `lstm.keras` / `hgb.joblib` 等，按算法不同 |
 | `var/faces/<id>/recognizer_state.json` | 切刀识别状态 | OPC UA 面的候选刀、判断记录、预热窗口；不同面不能共用 |
 | `var/logs/` | 全局日志 | `serve.log` / `trainer.log`；每行带 `face=<id>` |
@@ -1149,7 +1154,7 @@ var/                       运行期数据（不入库）
 - **无鉴权**：审核、设置、训练、模型上线接口均无登录，服务只能部署在内网。
 - **单 worker**：WebSocket 广播只在单 uvicorn worker 内有效；多机/多 worker 需要 Redis pub/sub。
 - **版本增长**：mock 演示默认 30 s 一刀，按 30 刀触发训练会较快生成多个版本；现场真实数据间隔以小时计，增长会慢得多。旧版本由 `prune_versions` 清理，只保留 `meta.json`。
-- **切刀模型支架数**：默认识别器 `40180-20261108` 的内置模型按 221 架训练；其他支架数的面只提示“识别精度未验证”，不阻止运行。按面训练后精度才对该面有保证；mock 回放结果不代表现场计刀精度。
+- **切刀模型支架数**：默认识别器 `40108-20261108` 的内置模型按 221 架训练；其他支架数的面只提示“识别精度未验证”，不阻止运行。按面训练后精度才对该面有保证；mock 回放结果不代表现场计刀精度。
 - **profile 热重载**：`POST /faces/reload` 目前是占位；新增/删除 `configs/faces/*.toml` 后需要重启 `serve`。
 - **bootstrap 粒度**：`bootstrap` 每次只训练一个算法，多算法 profile 需要逐个执行。
 - **日志位置**：`serve` / `trainer` 当前写全局 `var/logs/`，行内带 `face=<id>`；每面工作区的 `logs/` 目录尚未单独写入。

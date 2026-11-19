@@ -18,7 +18,7 @@ def test_root_pixi_only_kept_in_deploy():
 
 def test_builtin_recognizer_model_is_packaged():
     """内置识别模型随包发布；现有规则只排除 PB_HGB/models/*.joblib。"""
-    builtin = str(ROOT / "recognizers" / "40180-20261108")
+    builtin = str(ROOT / "recognizers" / "40108-20261108")
     for mode in ("dev", "deploy"):
         ignored = _ignore_factory(mode)(builtin, ["model.joblib", "meta.json", "README.md"])
         assert "model.joblib" not in ignored

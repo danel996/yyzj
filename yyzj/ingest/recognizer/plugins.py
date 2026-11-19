@@ -18,8 +18,8 @@ log = logging.getLogger("yyzj.recognizer.plugins")
 ROOT = Path(__file__).resolve().parents[3]
 RECOGNIZERS_DIR = ROOT / "recognizers"
 PACKAGE = "recognizers"
-# 旧配置/旧工作面没有 recognizer.id 时使用的识别器
-DEFAULT_ID = "40180-20261108"
+# 旧配置/旧工作面没有 recognizer.id 时使用的现场默认识别器
+DEFAULT_ID = "40108-20261108"
 
 _lock = threading.Lock()
 _cache: dict[str, RecognizerSpec] | None = None

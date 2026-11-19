@@ -72,7 +72,7 @@ def test_recognizer_status_and_training_job(tmp_path):
         assert res.status_code == 200, res.text
         data = res.json()
         assert data["current"]["source"] == "builtin"
-        assert data["current"]["face"] == "40180"
+        assert data["current"]["face"] == "40108"
         assert "221" in data["current"]["warning"]
         assert data["progress"]["min_cuts"] >= 1
         assert data["versions"] == []

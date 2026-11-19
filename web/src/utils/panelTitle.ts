@@ -1,7 +1,7 @@
 import type { HydraulicCut, LiveReading, Prediction } from '@/api/types';
 
 /**
- * 大屏面板的刀号口径（docs/大屏刀号口径与界面整改任务单.md）：
+ * 大屏面板的刀号口径（2026-11-18 定稿）：
  *
  * 当前刀 K = 最近识别出的那一刀；做过刀号标定时取标定值。
  * 实测面板显示第 K 刀，预测面板显示第 K+1 刀（基准第 M 刀 = 库内末刀）。

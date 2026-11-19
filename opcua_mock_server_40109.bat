@@ -1,5 +1,6 @@
 @echo off
 rem OPC UA mock: replay REAL 40109 data cut by cut (no noise, no random walk, no fake data).
+rem Default port: 40109 (opc.tcp://127.0.0.1:40109).
 rem Data: datas\40109mock_401-422*.xlsx (cuts 401-422 of the original 40109 table);
 rem cuts 1-400 are imported as history data when the face is created.
 rem
@@ -9,14 +10,14 @@ rem automatically (start cut = the face next cut, interval = the face demo cut i
 rem Later start commands are ignored (restart this window to replay). After the last cut it
 rem keeps the last frame (no new cuts) until Ctrl+C.
 rem Examples (append args):
-rem   opcua_mock_server.bat --start-cut 401           (skip waiting, start at cut 401 of the table)
-rem   opcua_mock_server.bat --start-cut 401 --hold-seconds 5
-rem   opcua_mock_server.bat --print-all               (print every support, not just the first 6)
+rem   opcua_mock_server_40109.bat --start-cut 401           (skip waiting, start at cut 401 of the table)
+rem   opcua_mock_server_40109.bat --start-cut 401 --hold-seconds 5
+rem   opcua_mock_server_40109.bat --print-all               (print every support, not just the first 6)
 rem Regenerate the two data files: python scripts\split_40109.py
 rem The face recognizer must be 40109-20261108 (per-cut snapshot).
 chcp 65001 >nul
 cd /d "%~dp0"
-title yyzj - OPC UA mock
+title yyzj - OPC UA mock 40109
 set "PY=.pixi\envs\default\python.exe"
 if not exist "%PY%" (
   echo [ERROR] Bundled interpreter not found: %PY%
@@ -27,5 +28,5 @@ if not exist "%PY%" (
 set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%"
 "%PY%" -m yyzj.ingest.mock_opcua %*
 echo.
-echo OPC UA mock stopped.
+echo OPC UA mock 40109 stopped.
 pause

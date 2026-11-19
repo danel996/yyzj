@@ -15,7 +15,7 @@ import importlib
 import re
 from dataclasses import dataclass
 
-# 目录名即 ID：字母/数字/下划线/短横线；允许数字开头（如 40180-20261108）。
+# 目录名即 ID：字母/数字/下划线/短横线；允许数字开头（如 40108-20261108）。
 RECOGNIZER_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$")
 
 # 平台层对所有识别器统一约定的文件名

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""40180 切刀识别器：压力特征 + 机器学习模型（ExtraTrees）判刀。
+"""40108 切刀识别器：压力特征 + 机器学习模型（ExtraTrees）判刀。
 
 只负责“判刀”（`_decision`）与模型加载；刀号编号、锚点、state 等由平台层 CutTracker 提供。
 """
@@ -17,14 +17,14 @@ import json
 import logging
 from pathlib import Path
 
-log = logging.getLogger("yyzj.recognizer.40180")
+log = logging.getLogger("yyzj.recognizer.40108")
 
 
 class PressureActivityService(CutTracker):
     uses_warmup = True
 
     def __init__(self, model_file, state_file, *, threshold=None, min_gap_bins=None,
-                 valid_ratio_min=None, recognizer_id="40180-20261108", **kwargs):
+                 valid_ratio_min=None, recognizer_id="40108-20261108", **kwargs):
         self.model = load(model_file)
         super().__init__(state_file, **kwargs)
         # 判定口径：配置留空时沿用模型文件内置值；覆盖时打印一行，便于现场核对

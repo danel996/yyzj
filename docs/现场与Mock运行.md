@@ -1,7 +1,7 @@
 # 现场与 Mock 运行
 
 > 配置在 `config/yyzj.db`，页面是唯一主入口；不再复制 TOML，也不再用 `bootstrap.bat` / `trainer.bat` / `reset.bat`。
-> OPC mock 是独立程序 `opcua_mock_server.bat`，和现场 OPC 服务器一样需要提前启动。
+> OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109/40109）和 `opcua_mock_server_40086.bat`（40086/40086，数据取自现场 40108 总表），都等待 serve 开始指令，和现场 OPC 服务器一样需要提前启动。
 
 ## 1. 启动
 
@@ -9,14 +9,14 @@
 2. 浏览器打开 <http://127.0.0.1:8000/>，看到工作面列表。
 3. 首次为空，点“新建工作面”。
 
-工作面名称建议：`<矿名>-<工作面>-<数据源>-<环境>`，例如 `alz-40180-opc-prod`、`alz-40109-opc-mock`。
+工作面名称建议：`<矿名>-<工作面>-<数据源>-<环境>`，例如 `alz-40108-opc-prod`、`alz-40086-opc-mock`、`alz-40109-opc-mock`。
 工作面 id 由系统生成（`face-0001` 递增），不需要手工填写。
 
 ## 2. 新建工作面（现场）
 
 1. 首页点“新建工作面”，先选“使用场景”：
    - **ALZ 现场（221 架）**：`n_supports=221`、每刀 `1.0 m`、OPC `opc.tcp://192.168.54.22:60020`、`60 s`；与 `alz-opc-ua/03-opcua-client-demo.py` 的现场契约一致。
-   - **40109 演示（172 架）**：`n_supports=172`、每刀 `0.865 m`、OPC `opc.tcp://127.0.0.1:4890`、演示出刀间隔 `30 s`（采集周期自动推算为 `5 s`，业务时钟按历史刀间隔推进，见 `docs/仿真节奏与演示配置.md`）、检修 0/0；用于本地 mock。
+   - **40109 演示（172 架）**：`n_supports=172`、每刀 `0.865 m`、OPC `opc.tcp://127.0.0.1:40109`、演示出刀间隔 `30 s`（采集周期自动推算为 `5 s`，业务时钟按历史刀间隔推进，见 `docs/仿真节奏与演示配置.md`）、检修 0/0；用于本地 mock。
    选场景后仍可手工修改支架数和每刀推进。填写名称，选择启用算法（默认四算法全选 RF_LSTM / LightGBM / PINN / PB_HGB），按需设置检修窗口（关闭即 0/0）。工作面 id 由系统生成，保存后身份与结构参数锁定。
 2. 卡片上点“配置 OPC”：预设已带出现场地址、命名空间、NodeId 模板、支架范围、点位后缀和采集周期；先“测试连接”。测试会抽查首/中/尾支架，并显示命名空间、数据类型、源时间和逐点结果。通过后保存。OPC 参数保存后同样锁定，需要变更只能删除工作面后重建。
 3. 保存 OPC 后点顶部“重启 serve”加载工作面；页面会显示重启进度，恢复后自动刷新。这是首次部署唯一一次整机重启。
@@ -34,16 +34,16 @@
 | 文件 | 内容 | 用途 |
 | --- | --- | --- |
 | `datas/40109历史_1-400刀.xlsx` | 第 1–400 刀 | 新建面后“导入历史数据” |
-| `datas/40109mock_401-422刀.xlsx` | 第 401–422 刀（22 刀） | `opcua_mock_server.bat` 回放 |
+| `datas/40109mock_401-422刀.xlsx` | 第 401–422 刀（22 刀） | `opcua_mock_server_40109.bat` 回放 |
 
 **mock 不再造数据**：没有随机游走、没有噪声、没有人造卸压脉冲；只把表里的真实压力逐刀写出来，每隔一个“演示出刀间隔”（默认 30 秒）出一刀；22 刀放完后保持最后一帧，不退出。原表只有左前一路，右前立柱压力与左前相同。
 
 顺序与现场一致：新建工作面 → 配置 OPC → 导入历史 → 训练 → 进大屏。
 
 1. 双击 `serve.bat`；在页面新建工作面，数据源选“40109 演示（mock 回放）”：几何参数自动按 172 架/0.865 m 填好，识别器为 **`40109-20261108` 逐刀快照**，检修窗口关闭；“演示出刀间隔”默认 30 秒，需要改时在“配置 OPC”里改（5–600 秒，运行中不提供调速）。
-2. 卡片上“配置 OPC”确认地址为 `opc.tcp://127.0.0.1:4890`，测试连接通过后保存（此时 mock 还没启动也可以保存，只是测试不通过）。采集周期由演示出刀间隔自动推算（÷6），不用手工填。保存后点顶部“重启 serve”加载工作面。
+2. 卡片上“配置 OPC”确认地址为 `opc.tcp://127.0.0.1:40109`，测试连接通过后保存（此时 mock 还没启动也可以保存，只是测试不通过）。采集周期由演示出刀间隔自动推算（÷6），不用手工填。保存后点顶部“重启 serve”加载工作面。
 3. 卡片“导入历史数据”上传 `datas/40109历史_1-400刀.xlsx`，点“导入并入库”（数据直接写库，**每面只能导入一次**）；在训练对话框确认串行/并行（默认串行）后手动点“开始训练”，等待全部算法就绪。
-4. 双击 `opcua_mock_server.bat` 并保持窗口运行。mock 启动后所有点位为 -1、不出刀，等待 serve 的开始指令；启动先后不限，但需在进大屏前运行。
+4. 双击 `opcua_mock_server_40109.bat` 并保持窗口运行。mock 启动后所有点位为 -1、不出刀，等待 serve 的开始指令；启动先后不限，但需在进大屏前运行。
 5. 顶部“进入大屏”：演示面进入大屏时 serve 自动向 mock 发出开始指令（起始刀 = 库内末刀 + 1，间隔 = 演示出刀间隔）；之后的开始指令会被忽略，要重放请重启 mock 窗口。从第 401 刀起每隔一个出刀间隔出现一刀实测，同时刷新下一刀的预测。业务时间按历史刀间隔（40109 约 1.25 小时/刀）推进，所以算法看到的刀间隔与真实工况一致。刀号可用顶栏“设置 → 刀号标定”核对。
 6. 22 刀回放完毕后不再出新刀，OPC 保持连接，属正常现象。改出刀间隔后需重启 mock 窗口。
 
@@ -56,25 +56,54 @@ mock 的地址空间与现场一致：`Alz液压支架/{支架号}/传感器/{�
 mock 逐刀回放 `datas/40109mock_401-422刀.xlsx`（172 架），参数为 `--port`、`--host`、`--data`、`--start-cut`（跳过等待直接开始）、`--hold-seconds`（仅独立调试）、`--print-all`；mock 不读配置库，没有 `--face`：
 
 ```bat
-opcua_mock_server.bat
+opcua_mock_server_40109.bat
 ```
 
 用 demo 验证格式时，把范围限制在 172 架：
 
 ```bat
-.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 --start 1 --end 172 check
-.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 --start 1 --end 3 read --no-csv
-.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:4890 discover
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40109 --start 1 --end 172 check
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40109 --start 1 --end 3 read --no-csv
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40109 discover
 ```
 
 说明：
 
-- mock 只对应 40109 数据；ALZ 221 架现场直接连真实 OPC 服务器，不用 mock 模拟 221 架。
+- mock 只对应 40109 数据；40108 现场直接连真实 OPC 服务器，不用 mock 模拟。
 - 演示出刀间隔和推算出的采集周期只用于演示，不代表现场 60 秒刷新周期；NodeId、namespace、String 类型和地址空间不变。另有只读节点 `demo/cut_index` 供项目侧核对 mock 进度（见 `docs/仿真节奏与演示配置.md`）。
-- mock 面的识别器用 `40109-20261108`（逐刀快照）：没有预热、没有阈值，整帧压力稳定地变化一次就记一刀；检修窗口设 0/0。如果面选的是 `40180-20261108`（压力特征 + 模型），逐刀数据没有分钟级卸压过程，识别不出刀。
+- mock 面的识别器用 `40109-20261108`（逐刀快照）：没有预热、没有阈值，整帧压力稳定地变化一次就记一刀；检修窗口设 0/0。40086 演示同理使用 `40086-20261108`（逐刀快照）；压力特征模型 `40108-20261108` 只用于现场 40108。
 - mock 不生成刀号：控制台只打印 UaExpert 形态的点位表，并附原表的刀号/进刀时间/推进距离供对照；正式刀号以识别器/操作员标定为准，刀号对不上时用大屏“设置 → 刀号标定”修正。
 - 历史数据导入完成前，OPC 照常采集但**不产候选刀**（避免和历史撞号）；如果“曲线在动但不出刀”，先检查是否还没导入历史。
 - 需要让其他机器连接时加 `--host 0.0.0.0`。
+
+### 3.2 40086 演示 mock（40086，221 架）
+
+40086 是演示面编号，数据来自现场 40108 的真实总表 `datas/40108工作面矿压数据_左前立柱.xlsx`，
+由 `scripts/split_40086.py` 拆成两个文件（1 行表头，数值原样保留）：
+
+| 文件 | 内容 | 用途 |
+| --- | --- | --- |
+| `datas/40086历史_1-1000刀.xlsx` | 第 1–1000 刀 | 新建 40086 面后“导入历史数据” |
+| `datas/40086mock_1001-1025刀.xlsx` | 第 1001–1025 刀（25 刀） | `opcua_mock_server_40086.bat` 等待 serve 指令后回放 |
+
+40086 mock 与 40109 mock 独立：独立入口 `yyzj/ingest/mock_opcua_40086.py`、独立端口 40086、独立数据文件和进程；不读 `config/yyzj.db`，不由 `serve` 启停。启动后默认**等待 serve 的开始指令**（大屏进入 40086 演示面后自动发送），收到后从面库末刀 + 1（正常为第 1001 刀）开始回放，每刀保持 10 秒；25 刀放完后保持最后一帧，不循环、不退出。
+
+```bat
+opcua_mock_server_40086.bat
+opcua_mock_server_40086.bat --start-cut 1001 --hold-seconds 5
+```
+
+参数：`--port`、`--host`、`--data`、`--start-cut`、`--hold-seconds`、`--print-all`。地址空间仍为 `Alz液压支架/{1–221}/传感器/{左前,右前立柱压力}`，压力值为 String；原表只有左前一路，右前复用左前。可写节点 `demo/start_cut`、`demo/hold_seconds` 接收 serve 指令；只读节点 `demo/cut_index`、`demo/state` 可核对进度（waiting / running / finished / out_of_range）。
+
+业务时间由 serve 的 `demo_pace` 按面的 `demo_cut_seconds` 和历史刀间隔统一推算；mock 的 `SourceTimestamp` 只写当前墙钟，不再自己加速。压力值仍是原表真实值。
+
+不启动 serve 时，mock 会保持 waiting、所有点位为 -1；要独立验证回放，使用 `--start-cut 1001` 跳过等待。新旧 mock 可以同时运行、分别关闭，互不影响；40086 面编号和端口都不占用现场 40108。验证格式时把范围限制在 221 架：
+
+```bat
+.pixi\envs\default\python.exe alz-opc-ua\03-opcua-client-demo.py --url opc.tcp://127.0.0.1:40086 --start 1 --end 221 check
+```
+
+> 40086 mock 默认只是独立数据源，不访问大屏配置；如需接入大屏，另行新建工作面并把 OPC 地址指向 `opc.tcp://127.0.0.1:40086`。
 
 ## 4. 进入大屏
 
@@ -129,5 +158,5 @@ Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/status?face=<id>' | ConvertTo-Js
 
 - `serve`：控制台 `Ctrl+C`；守护重启由 `serve.bat`/`scripts/launch.py` 处理。
 - trainer 子进程随 `serve` 退出；可在“训练任务”对话框中取消任务。
-- mock 是独立窗口，直接关闭 `opcua_mock_server.bat` 窗口即可。
+- mock 是独立窗口，直接关闭 `opcua_mock_server_40109.bat` 或 `opcua_mock_server_40086.bat` 窗口即可；两者互不影响。
 - 现场 OPC UA server 由现场系统管理。

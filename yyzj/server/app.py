@@ -501,7 +501,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
         try:
             state = await send_demo_start(source, int(next_cut), hold)
         except ConnectionError as exc:
-            raise HTTPException(502, f"mock 未连接，请先启动 opcua_mock_server.bat：{exc}") from exc
+            raise HTTPException(502, f"mock 未连接，请先启动对应的 mock 程序（40109 或 40086）：{exc}") from exc
         return {"face": face_id, "start_cut": int(next_cut), "hold_seconds": hold,
                 "mock_state": state,
                 "mock_state_label": demo_pace.STATE_LABELS.get(state or "", state)}

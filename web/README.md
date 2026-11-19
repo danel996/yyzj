@@ -42,15 +42,9 @@ pixi run sim         # 可选：OPC UA mock；默认回放 40109 历史数据
 `/` 是 `views/faces/FaceListView.vue`，采用三段式：顶部栏 → 工作面卡片网格 → 底部运维概览带。
 0 个工作面时显示四步部署引导；卡片展示创建后的三步进度（OPC连接 → 历史数据 → 训练模型）和下一步操作。
 
-> 下图为改版方案示意图；当前实现已移除状态概览条与筛选/搜索栏，界面与交互以本文字说明为准。
-
-![首页 · 有工作面](../docs/homepage-redesign/a-faces.png)
-
-![首页 · 空态引导](../docs/homepage-redesign/a-empty.png)
-
 - **部署流程**：新建工作面（场景预设 / 名称 / 支架数 / 每刀推进 / 检修时间 / 启用算法）→ OPC连接（端点测试 + 详细设置）→ 导入历史 xlsx（保存后自动提交训练）→ 训练模型。
   卡片只展示后三步，因为“新建”在卡片出现时已经完成。检修时间可在新建时关闭（0/0），mock 连续回放不会被检修窗口暂停。
-- **新建场景预设**：`ALZ 现场（221 架 / 1.0 m / 192.168.54.22:60020 / 60 s）` 与 `40109 回放（172 架 / 0.865 m / 127.0.0.1:4890 / 1 s）`；选中后仍可手工改支架数和每刀推进，默认选 ALZ 现场。
+- **新建场景预设**：`40108 现场（221 架 / 1.0 m / 192.168.54.22:60020 / 60 s）`、`40086 演示（221 架 / 1.0 m / 127.0.0.1:40086 / 10 s）` 与 `40109 演示（172 架 / 0.865 m / 127.0.0.1:40109 / 30 s）`；选中后仍可手工改支架数和每刀推进，默认选 40108 现场。
 - **进入大屏**：入口在顶部栏，不放在工作面卡片上；所选算法全部就绪前禁用并提示原因，训练完成后从顶部系统级入口进入。多工作面可从下拉选择，大屏顶栏也能切换工作面。
 - **训练任务**：训练对话框每 2 秒刷新；点“后台运行”只关闭对话框，任务继续。首页在检测到训练中时自动把列表轮询提速到 3 秒，卡片显示“训练中 i/N · 查看 →”，点卡片按钮或更多操作里的“训练模型”可重新打开进度。
 - **训练中断提示**：历史已保存但训练未提交/中断时，卡片持续提示“重新训练”，点击后直接补交任务；训练完成但部分算法未就绪时提示“重试未就绪算法”。
@@ -59,7 +53,7 @@ pixi run sim         # 可选：OPC UA mock；默认回放 40109 历史数据
 - **状态唯一口径**：`src/utils/faceState.ts` 的 `resolveFaceState()` / `resolveFaceSetup()` /
   `entryAllowed()` / `summarizeFaces()`，模板里不再单独拼状态文案。
 - **顶部栏**：serve 健康胶囊 + “重启 serve”文字按钮 + “设置”；重启时整页显示 loading 遮罩，按“请求重启 → 停止服务 → 等待启动 → 刷新数据”提示进度。重启按钮在窄屏自动只显示图标。
-- **设置对话框**：只保留“通用参数”；OPC 模拟已移除，改为独立程序 `opcua_mock_server.bat`，与现场 OPC 服务器一样提前启动。
+- **设置对话框**：只保留“通用参数”；OPC 模拟已移除，改为独立程序 `opcua_mock_server_40109.bat` / `opcua_mock_server_40086.bat`，与现场 OPC 服务器一样提前启动。
 - **新建入口**：空态引导、卡片区“+ 新建工作面”按钮，以及 1–2 个工作面时网格末尾的新建卡片。
 - **删除工作面**：二次确认后同时删除配置、业务库、模型版本、识别 state、上传文件、任务记录和关联日志；
   有排队/运行中任务时先提示取消，不会强制删除。
@@ -97,14 +91,14 @@ src/
   utils/format.ts           数值格式化、等级判断、支架号解析
   utils/faceState.ts        首页工作面状态、入口判定、部署进度与计数
   utils/faceState.spec.ts   Vitest：入口判定与部署进度
-  views/faces/faceDefaults.spec.ts  Vitest：ALZ/40109 预设与 payload
+  views/faces/faceDefaults.spec.ts  Vitest：40108/40086/40109 预设与 payload
   utils/echarts.ts          ECharts 按需注册（折线/散点/组件）
   utils/echarts-gl.ts       echarts-gl 按需注册（grid3D + surface）
   assets/styles/            深色主题变量（index.scss）与 Element Plus 覆写（element.scss）
   components/               ModulePanel / StatBox 通用壳
   views/faces/
     FaceListView.vue        首页：顶部栏 + 三步进度卡片 + 运维带
-    FaceCreateDialog.vue    新建工作面：ALZ/40109 场景预设、名称/支架数/每刀推进/算法/检修窗口
+    FaceCreateDialog.vue    新建工作面：40108/40086/40109 场景预设、名称/支架数/每刀推进/算法/检修窗口
     components/
       PageHeader.vue        品牌、serve 状态、重启 serve 文字按钮、进入大屏、设置
       FaceCard.vue          卡片：身份/三步进度/指标/迷你曲线/OPC 状态/下一步操作

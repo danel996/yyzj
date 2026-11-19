@@ -18,8 +18,8 @@
 - 原表只有“左前立柱压力”一路，右前立柱压力与左前相同（平台要求两个点位都存在）。
 
 启动：
-    opcua_mock_server.bat                    # 等待项目侧的开始指令
-    opcua_mock_server.bat --start-cut 401    # 跳过等待，立即从原表第 401 刀开始
+    opcua_mock_server_40109.bat                    # 等待项目侧的开始指令
+    opcua_mock_server_40109.bat --start-cut 401    # 跳过等待，立即从原表第 401 刀开始
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ from yyzj.ingest import demo_pace
 ROOT_NAME = "Alz液压支架"
 GROUP_NAME = "传感器"
 
-DEMO_PORT = 4890
+DEMO_PORT = 40109
 # 项目侧对 mock 面的轮询间隔（秒）；仅为本地测试加速，不代表现场 60 秒刷新周期。
 MOCK_INTERVAL = 1.0
 # 回放数据：原 40109 总表的后半部分（真实压力值）。

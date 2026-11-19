@@ -14,16 +14,18 @@ from yyzj.ingest.recognizer import plugins, registry
 from yyzj.server.app import create_app
 
 SNAPSHOT = "40109-20261108"
-PRESSURE = "40180-20261108"
+MOCK_SNAPSHOT = "40086-20261108"
+PRESSURE = "40108-20261108"
 
 
 # ---------- 扫描与注册 ----------
 
-def test_scan_finds_both_shipped_recognizers():
+def test_scan_finds_shipped_recognizers():
     specs = plugins.scan()
-    assert {SNAPSHOT, PRESSURE} <= set(specs)
+    assert {SNAPSHOT, MOCK_SNAPSHOT, PRESSURE} <= set(specs)
     assert specs[PRESSURE].trainable and specs[PRESSURE].has_model
-    assert not specs[SNAPSHOT].trainable and not specs[SNAPSHOT].has_model
+    for rec_id in (SNAPSHOT, MOCK_SNAPSHOT):
+        assert not specs[rec_id].trainable and not specs[rec_id].has_model
     assert plugins.DEFAULT_ID == PRESSURE
 
 
@@ -62,20 +64,22 @@ def test_broken_recognizer_dir_is_skipped(tmp_path, monkeypatch):
 
 
 def test_trainer_refuses_non_trainable():
-    with pytest.raises(plugins.NotTrainable):
-        plugins.trainer(SNAPSHOT)
+    for rec_id in (SNAPSHOT, MOCK_SNAPSHOT):
+        with pytest.raises(plugins.NotTrainable):
+            plugins.trainer(rec_id)
     assert plugins.trainer(PRESSURE).train_recognizer
 
 
 # ---------- 模型解析 ----------
 
 def test_snapshot_recognizer_has_no_model(tmp_path):
-    cfg = load_test_config(tmp_path, recognizer_id=SNAPSHOT)
-    path, meta, source = registry.resolve_model(cfg, None)
-    assert path is None and source == "none"
-    info = registry.describe(cfg, None)
-    assert info["recognizer"] == SNAPSHOT and info["trainable"] is False
-    assert info["ready"] is True and info["warning"] == ""
+    for rec_id in (SNAPSHOT, MOCK_SNAPSHOT):
+        cfg = load_test_config(tmp_path / rec_id, recognizer_id=rec_id)
+        path, meta, source = registry.resolve_model(cfg, None)
+        assert path is None and source == "none"
+        info = registry.describe(cfg, None)
+        assert info["recognizer"] == rec_id and info["trainable"] is False
+        assert info["ready"] is True and info["warning"] == ""
 
 
 def test_legacy_face_versions_are_migrated_under_builtin_recognizer(tmp_path):
@@ -280,7 +284,7 @@ def test_recognizers_listing_api(tmp_path):
     with client:
         data = client.get("/api/v1/recognizers").json()
         assert data["default"] == PRESSURE
-        assert {SNAPSHOT, PRESSURE} <= {item["id"] for item in data["items"]}
+        assert {SNAPSHOT, MOCK_SNAPSHOT, PRESSURE} <= {item["id"] for item in data["items"]}
 
 
 def test_non_trainable_recognizer_rejects_training(tmp_path):

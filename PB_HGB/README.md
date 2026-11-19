@@ -105,7 +105,7 @@ info5：数据最后时刻、预测时刻、移架预警的支架、最近2小�
 
 - 首次训练：`python run.py trainer bootstrap --face <id> --algorithm PB_HGB`；训练器守护进程发现该算法没有 active 版本时也会自动补训。
 - 版本包：`var/faces/<id>/models/vNNNN/` 下的 `hgb.joblib`、`low.joblib`、`high.joblib`、`meta.json`；`meta.json` 的 `algorithm` 为 `PB_HGB`。
-- 工作面参数（支架数、推进距离、历史表、OPC 源）由 `configs/faces/<id>.toml` 提供；旧单面模式才使用 `config.toml [face]/[source]`。
+- 工作面参数（支架数、推进距离、历史表、OPC 源）来自中心配置库 `config/yyzj.db` 的 `faces` 表（页面新建/配置 OPC 维护）。
 - 预测：服务通过 `PB_HGB/plugin.py` 的 `make_predictor` 构造 `PbHgbPredictor`，支持下一刀、多步曲面（`predict_horizons`）和 `/predict` 的 `history` 入参。
-- 参数：`config.toml [pb_hgb]`（EWMA 半衰期、HGB 超参、分位与共形常数）；改后需重新训练 PB_HGB 版本。
+- 参数：在“设置 → 通用参数 → PB_HGB”修改（EWMA 半衰期、HGB 超参、分位与共形常数）；改后需重新训练 PB_HGB 版本。
 - 大屏：预测面板可勾选 `PB_HGB`（短名 `PB–HGB`，绿色曲线），曲面面板可单选切换；各算法 MAE 与「高亮最优」按训练留出集 MAE 统一判定。

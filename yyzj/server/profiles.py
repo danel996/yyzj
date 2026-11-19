@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import copy
+import logging
+import time
 from dataclasses import asdict
 from pathlib import Path
 from string import Formatter
@@ -15,6 +17,24 @@ import numpy as np
 from yyzj.config import FACE_ID_RE, Config, FaceProfile, _profile_from_dict
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms
 from yyzj.ingest.recognizer import registry as recognition_registry
+
+log = logging.getLogger("yyzj.profiles")
+
+_WARNED: dict[str, float] = {}
+_WARN_EVERY_SECONDS = 600.0
+
+
+def _warn_throttled(key: str, message: str, *args) -> None:
+    """读面库/模型状态失败：记一条带堆栈的 WARNING，同一 key 每 10 分钟最多一次。
+
+    工作面列表由页面每 5 秒轮询一次；以前这些读取失败被静默吞掉，界面只会显示
+    “未导入历史/未就绪”，大屏门禁也被拦住，现场无从查原因；又不能每次轮询都刷一遍日志。
+    """
+    now = time.monotonic()
+    if now - _WARNED.get(key, -_WARN_EVERY_SECONDS) < _WARN_EVERY_SECONDS:
+        return
+    _WARNED[key] = now
+    log.warning(message, *args, exc_info=True)
 
 POINTS = ["左前立柱压力", "右前立柱压力"]
 OPTIONAL_RECOGNIZER = ("threshold", "min_gap_bins", "valid_ratio_min")
@@ -343,6 +363,7 @@ def validate_payload(cfg: Config, payload: dict, face_id: str | None = None,
         try:
             has_cuts = int(registry.get(face_id).db.max_cut(face_id)) > 0
         except Exception:
+            _warn_throttled(f"{face_id}:validate_max_cut", "face=%s 校验时读取库内刀数失败，按已有刀处理", face_id)
             has_cuts = True
     errors.extend(_state_errors(cfg, profile, has_cuts=has_cuts))
 
@@ -359,6 +380,7 @@ def validate_payload(cfg: Config, payload: dict, face_id: str | None = None,
         try:
             max_cut = rt.db.max_cut(face_id)
         except Exception:
+            _warn_throttled(f"{face_id}:validate_start_cut", "face=%s 校验起始刀号时读取库内刀数失败", face_id)
             max_cut = 0
         if max_cut and int(r.start_cut) <= int(max_cut):
             warnings.append({"field": "recognizer.start_cut",
@@ -403,6 +425,8 @@ def _training_state(store, row: dict, rt, prediction_ready: dict[str, bool],
         try:
             history_cuts = int(rt.db.max_cut(row["id"]))
         except Exception:
+            _warn_throttled(f"{row['id']}:onboarding_max_cut",
+                            "face=%s 读取库内刀数失败，门禁会按“未导入历史”处理", row["id"])
             history_cuts = 0
     history_imported = history_cuts > 0
     total = len(selected)
@@ -471,12 +495,19 @@ def list_faces(cfg: Config, store, registry=None, opc_tasks=None) -> list[dict]:
         spark_pred: list[float | None] = []
         spark_cut = None
         if rt is not None:
+            # 三项互相独立：一项失败不应让另外两项一起丢失（以前同一个 try 里静默吞掉）
             try:
                 history_cuts = rt.db.max_cut(row["id"])
+            except Exception:
+                _warn_throttled(f"{row['id']}:list_max_cut", "face=%s 工作面列表读取库内刀数失败", row["id"])
+            try:
                 prediction_ready = _prediction_ready(rt.cfg, rt.db)
+            except Exception:
+                _warn_throttled(f"{row['id']}:list_ready", "face=%s 工作面列表读取模型就绪状态失败", row["id"])
+            try:
                 pending_count = int(rt.db.count_status(row["id"], "pending"))
             except Exception:
-                pass
+                _warn_throttled(f"{row['id']}:list_pending", "face=%s 工作面列表读取待处理数失败", row["id"])
             try:
                 recent = rt.db.recent_cuts(row["id"], 20)
                 used_cuts: list[int] = []
@@ -496,7 +527,7 @@ def list_faces(cfg: Config, store, registry=None, opc_tasks=None) -> list[dict]:
                     except Exception:
                         spark_pred = []
             except Exception:
-                pass
+                _warn_throttled(f"{row['id']}:list_spark", "face=%s 工作面列表读取迷你曲线失败", row["id"])
         clock = runtime.get("clock") if isinstance(runtime.get("clock"), dict) else {}
         try:
             face_cfg = rt.cfg if loaded else cfg.for_face(row["id"])
@@ -588,10 +619,12 @@ def detail(cfg: Config, store, registry, opc_tasks, face_id: str) -> dict:
         try:
             prediction_ready = _prediction_ready(rt.cfg, rt.db)
         except Exception:
+            _warn_throttled(f"{face_id}:detail_ready", "face=%s 读取模型就绪状态失败", face_id)
             prediction_ready = {}
         try:
             db_max = rt.db.max_cut(face_id)
         except Exception:
+            _warn_throttled(f"{face_id}:detail_max_cut", "face=%s 读取库内刀数失败", face_id)
             db_max = 0
         state_path = cfg.path(profile.recognizer.state) if profile.recognizer else None
         state = {"path": str(state_path) if state_path else None,

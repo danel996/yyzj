@@ -1,4 +1,5 @@
 """评估 P2 修复：演示等待期间时钟、算法顺序误报重启、新版本上线冒烟与回滚。"""
+import sqlite3
 from datetime import datetime
 
 from tests._util import face_payload, load_test_config
@@ -83,3 +84,79 @@ def test_manual_activate_rejects_broken_version_and_keeps_old(cfg, bootstrapped)
             assert db.active_version(cfg.face.id, "RF_LSTM")["version"] == before     # 旧版本继续服务
     finally:
         _cleanup(cfg, db, broken)
+
+
+# ---------- P2-4 目标刀口径统一；跨缺口预测不参与评分 ----------
+
+def test_target_cut_is_the_larger_of_next_cut_and_numbering(tmp_path):
+    from yyzj.server.service import Service
+    from yyzj.storage.db import Db
+    cfg = load_test_config(tmp_path, n_supports=2)
+    svc = Service(cfg, Db(cfg.db_path))
+    assert svc.target_cut_for(900, {"next_cut_no": None}) == 901
+    assert svc.target_cut_for(900, {"next_cut_no": 401}) == 901          # 编号状态落后于末刀：取末刀 + 1
+    assert svc.target_cut_for(900, {"next_cut_no": 951}) == 951          # 跳号标定：编号领先
+
+
+def test_cross_gap_prediction_is_not_scored(tmp_path):
+    """跳号标定后，基准在缺口之前的预测不参与评分，否则缺口里压力的自然变化会被算成模型误差。"""
+    from dataclasses import replace
+    from yyzj.server.service import Service
+    from yyzj.storage.db import Db
+    cfg = load_test_config(tmp_path, n_supports=4)
+    cfg = replace(cfg, review=replace(cfg.review, sample_rate=0, escalate_on_regression=True, dev_supports=1,
+                                      dev_mpa=1.0))
+    db = Db(cfg.db_path)
+    face = cfg.face.id
+    db.insert_cut(face, 1, 1.0, "2026-01-01 01:00:00", [30.0] * 4, "sim", "auto_approved", {})
+    db.save_prediction(face, 3, 1, "v0001", [10.0] * 4)                 # 基准第 1 刀、目标第 3 刀：跨缺口
+    svc = Service(cfg, db)
+    msgs = svc.ingest_cut({"cut_no": 3, "distance_m": 3.0, "cut_time": "2026-01-01 03:00:00",
+                           "values": [30.0] * 4}, "sim")
+    assert not any(t == "evaluation" for t, _ in msgs)                   # 没有评分消息
+    assert db.get_predictions(face, 3)["RF_LSTM"].get("mae") is None      # 预测行未被写入误差
+    assert db.get_cut(face, 3)["status"] != "pending"                     # 40 MPa 的“偏差”没有触发风险升级
+
+
+def test_predict_endpoint_reports_same_target_as_dashboard(cfg, bootstrapped):
+    from fastapi.testclient import TestClient
+    from yyzj.server.app import create_app
+    db, face = bootstrapped, cfg.face.id
+    base = db.max_cut(face)
+    orig = db.get_numbering(face)
+    db.set_numbering(face, next_cut_no=base + 6, next_distance_m=float(base + 6))     # 跳号标定：缺口 5 刀
+    try:
+        with TestClient(create_app(cfg, background=False, store=cfg.store)) as client:
+            body = client.post("/api/v1/predict", json={}).json()
+            latest = client.get("/api/v1/predict/latest").json()
+            assert body["target_cut"] == latest["target_cut"] == base + 6
+            assert body["gap_cuts"] == latest["gap_cuts"] == 5
+    finally:
+        with db.conn() as c:                                              # 还原：set_numbering 不能写回 NULL
+            c.execute("UPDATE numbering_state SET next_cut_no=?, next_distance_m=? WHERE face_id=?",
+                      (orig["next_cut_no"], orig["next_distance_m"], face))
+
+
+# ---------- P2-7 读库失败不再静默 ----------
+
+def test_list_faces_logs_read_failures_once(tmp_path, caplog):
+    import logging
+    from fastapi.testclient import TestClient
+    from yyzj.server import profiles
+    from yyzj.server.app import create_app
+    cfg = load_test_config(tmp_path, fid="40109", n_supports=172)
+    profiles._WARNED.clear()
+    with TestClient(create_app(cfg, background=False, store=cfg.store)) as client:
+        rt = client.app.state.registry.get("40109")
+
+        def broken(*args, **kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        rt.db.max_cut = broken
+        with caplog.at_level(logging.WARNING, logger="yyzj.profiles"):
+            for _ in range(3):                                           # 页面每 5 秒轮询一次
+                assert client.get("/api/v1/faces").status_code == 200
+        messages = [r.getMessage() for r in caplog.records if r.name == "yyzj.profiles"]
+        assert any("工作面列表读取库内刀数失败" in m for m in messages)       # 不再静默
+        assert len(messages) == len(set(messages))                       # 轮询 3 次，每个读取点只记一次，不刷屏
+        assert all(r.exc_info for r in caplog.records if r.name == "yyzj.profiles")   # 带堆栈

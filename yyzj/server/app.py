@@ -330,8 +330,10 @@ def create_app(cfg: Config, source=None, background: bool = True,
             if rec_info.get("warning"):
                 log.warning("face=%s %s", rt.face_id, rec_info["warning"])
             if rt.svc.model is not None and rt.svc.latest_prediction is None:
-                with contextlib.suppress(Exception):
+                try:
                     await run(rt.svc.refresh_prediction)
+                except Exception:
+                    log.exception("face=%s 启动时首次预测失败，等下一刀到来后重试", rt.face_id)
         store.mark_stale_jobs(BOOT_ID)
         for proc in store.list_processes():
             if proc.get("status") in ("running", "starting"):
@@ -1207,8 +1209,11 @@ def create_app(cfg: Config, source=None, background: bool = True,
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409, str(e))
         idx = [s - 1 for s in sup]
+        # 目标刀与大屏推送同一口径（跳号标定后 = 标定的下一刀，gap_cuts 为缺口刀数）
+        target = None if base is None else await run(rt.svc.target_cut_for, base)
         out = {"algorithm": algorithm, "model_version": ver, "base_cut": base,
-               "target_cut": None if base is None else base + 1,
+               "target_cut": target,
+               "gap_cuts": None if base is None else max(0, int(target) - int(base) - 1),
                "supports": sup, "values": to_json_values(y[0][idx])}
         if lo is not None:
             out["lo"] = to_json_values(lo[idx])

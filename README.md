@@ -1056,7 +1056,7 @@ var/                       运行期数据（不入库）
 | `GET /system/config` / `PUT /system/config/{section}` | 全局配置读写；修改后需重启 serve |
 | `POST /system/reset`                             | 清空所有工作面运行数据，保留配置库 |
 | `POST /system/restart`                           | `{confirm:true, reason?}`；仅在 `serve.bat`/守护下优雅重启，否则 409 |
-| `POST /predict?face=<id>&algorithm=RF_LSTM\|LightGBM\|PINN\|PB_HGB` | `{supports?, history?:[{values:[n_supports]}...]}`；不传 history 用库中最新数据，固定预测下一刀。`history` 支持 `RF_LSTM` / `PB_HGB`；LightGBM/PINN/PB_HGB 额外返回 80% 区间 |
+| `POST /predict?face=<id>&algorithm=RF_LSTM\|LightGBM\|PINN\|PB_HGB` | `{supports?, history?:[{values:[n_supports]}...]}`；不传 history 用库中最新数据，固定预测下一刀；返回的 `target_cut` / `gap_cuts` 与大屏推送同一口径（跳号标定后 = 标定的下一刀，`gap_cuts` 为缺口刀数）。`history` 支持 `RF_LSTM` / `PB_HGB`；LightGBM/PINN/PB_HGB 额外返回 80% 区间 |
 | `GET /predict/latest?face=<id>`                  | 新刀到达时预先算好的下一刀预测；`series` 为每个算法的 `n_supports` 值，`missing` 记录未产出曲线的算法及原因，顶层 `values` 取主算法 |
 | `GET /cuts?from_cut=&to_cut=&limit=`             | 历史刀（含审核状态）                                                                                                                                      |
 | `GET /cuts/latest`                               | 最新一刀                                                                                                                                                  |
@@ -1132,7 +1132,7 @@ var/                       运行期数据（不入库）
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
 - OPC UA mock：逐刀回放 40109 第 401–422 刀真实压力，识别、入库、WebSocket、算法预测、审核和训练数据链路均正常（2026-11-18 联调：22 刀刀号连续，每刀四算法预测齐全）；刀号标定可用。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
-- 当前测试：`pytest` **247 passed, 1 skipped**；前端 `npm run check`（typecheck + Vitest 54 例 + build）通过（2026-11-19）。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
+- 当前测试：`pytest` **251 passed, 1 skipped**；前端 `npm run check`（typecheck + Vitest 54 例 + build）通过（2026-11-19）。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面 profile、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
 - 阶段 1–4 已完成；OPC UA 接入与多工作面已完成；现场 OPC UA 地址、点位、模型精度和 Windows 服务化部署仍待现场确认。
 
 > 早期门限为验证 10–20 刀、单轮通过即上线，实测几分钟内连续更替多个版本；因此改为 30 刀触发、30 刀验证、连续两轮通过、至少优于基线 3%。阈值与状态机见 2.6 节。

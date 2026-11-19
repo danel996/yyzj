@@ -292,6 +292,17 @@ class Service:
             log.info("接口预测 %s（history %d 刀）完成，用时 %.0f ms", title(algorithm), len(history), elapsed)
         return out
 
+    def target_cut_for(self, base_cut: int, numbering: dict | None = None) -> int:
+        """基于库内末刀 base_cut 的预测目标刀号：取 max(末刀 + 1, 编号状态的下一刀)。
+
+        大屏推送、曲面预测和 POST /predict 都走这里，保证同一时刻三处的目标刀号一致。
+        编号状态只在标定/历史导入时更新，正常采集期间落后于末刀，所以要取较大值。
+        """
+        if numbering is None:
+            numbering = self.db.get_numbering(self.face)
+        nxt = numbering.get("next_cut_no")
+        return max(int(base_cut) + 1, int(nxt)) if nxt is not None else int(base_cut) + 1
+
     def refresh_prediction(self) -> list:
         """对每个已加载算法各预测一次下一刀，缓存并返回推送消息。
 
@@ -309,7 +320,7 @@ class Service:
         numbering = self.db.get_numbering(self.face)
         db_next = numbering.get("next_cut_no")
         base_cut = int(last["cut_no"])
-        target = max(base_cut + 1, int(db_next)) if db_next is not None else base_cut + 1
+        target = self.target_cut_for(base_cut, numbering)
         # 缺口刀数：标定跳号时 base 与 target 之间没有实测数据的刀数；没有缺口时为 0
         gap_cuts = max(0, int(target) - base_cut - 1)
         # 启用但没有加载的算法（无版本/加载失败）也要在 missing 里给出原因
@@ -466,6 +477,14 @@ class Service:
             base = metrics(real, last_row[0])
             scored: dict[str, dict] = {}
             for alg, pred in preds.items():
+                base_of_pred = pred.get("base_cut")
+                if base_of_pred is not None and int(base_of_pred) != int(cut_no) - 1:
+                    # 跳号标定后的预测：基准是缺口之前的末刀，数值是单步预测，目标刀却在缺口之后。
+                    # 拿它和实测算 MAE/偏差会把“缺口里压力的自然变化”算成模型误差，
+                    # 污染实时 MAE 趋势并误触发回归/偏差升级；只展示，不评分。
+                    log.info("第 %s 刀的 %s 预测基于第 %s 刀（跨缺口），不参与评分与风险升级",
+                             cut_no, alg, base_of_pred)
+                    continue
                 p = np.array([np.nan if v is None else v for v in pred["values"]], dtype=float)
                 m = metrics(real, p)
                 if m["mae"] is None:
@@ -686,9 +705,8 @@ class Service:
         version = rec["version"]
         numbering = self.db.get_numbering(self.face)
         db_next = numbering.get("next_cut_no")
-        # 目标刀（= 当前刀 K + 1），与 refresh_prediction 同一口径
-        target = (max(int(base["cut_no"]) + 1, int(db_next))
-                  if db_next is not None else int(base["cut_no"]) + 1)
+        # 目标刀（= 当前刀 K + 1），与 refresh_prediction、POST /predict 同一口径
+        target = self.target_cut_for(int(base["cut_no"]), numbering)
         key = (algorithm, int(base["cut_no"]), int(target), version, tuple(horizons))
         cached = self._forecast_cache.get(key)
         if cached is not None:

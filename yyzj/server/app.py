@@ -37,6 +37,7 @@ from yyzj.server.hub import Hub, message
 from yyzj.server.jobs import JobManager
 from yyzj.server.opc_tasks import OpcTasks
 from yyzj.job_logs import remove_job_artifacts
+from yyzj.server.opc_tasks import OpcBusy
 from yyzj.server.processes import ProcessSupervisor
 from yyzj.storage.db import to_json_values
 
@@ -852,6 +853,25 @@ def create_app(cfg: Config, source=None, background: bool = True,
             "restart_required": [], "warnings": res["warnings"],
         }
 
+    async def _stop_opc_strict(face_id: str) -> None:
+        try:
+            await opc_tasks.stop(face_id, strict=True)
+        except OpcBusy:
+            raise HTTPException(409, "该工作面的采集任务正在处理数据，请稍后几秒重试") from None
+
+    async def _rmtree(target: Path) -> None:
+        """在线程里删目录（不阻塞事件循环）；Windows 上文件偶尔被占用，重试几次。"""
+        for attempt in range(3):
+            try:
+                await run(shutil.rmtree, target)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(0.5)
+
     @api.delete("/faces/{face_id}")
     async def delete_face(face_id: str, request: Request, confirm: str = Query(...),
                           delete_data: bool = Query(False)):
@@ -864,7 +884,18 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if active is not None:
             raise HTTPException(409, detail={"message": "该工作面还有排队/运行中的任务",
                                              "job_id": active["id"]})
-        await opc_tasks.stop(face_id)
+        await _stop_opc_strict(face_id)
+        # 先删数据目录：失败时（文件被占用）面和任务记录都原样保留，可以重试；
+        # 不会出现面已从配置里删掉、数据却留了一半的状态
+        if delete_data:
+            target = cfg.workspaces_dir / face_id
+            try:
+                if target.exists():
+                    await _rmtree(target)
+            except OSError as exc:
+                if face_id in registry.face_ids:
+                    await opc_tasks.start(face_id)
+                raise HTTPException(409, f"删除数据目录失败，文件可能被占用：{exc}") from exc
         # 任务记录与日志始终随工作面删除，避免留下指向不存在工作面的孤儿任务。
         for job in store.delete_jobs_for_face(face_id):
             log_path = Path(str(job.get("log_path") or ""))
@@ -873,10 +904,6 @@ def create_app(cfg: Config, source=None, background: bool = True,
                     log_path.unlink()
             # <id>-<算法>.log 与 <id>/ 结果目录也一并清掉
             remove_job_artifacts(cfg.var_dir / "logs" / "jobs", job["id"])
-        if delete_data:
-            target = cfg.workspaces_dir / face_id
-            if target.exists():
-                shutil.rmtree(target)
         registry.remove(face_id)
         store.delete_face(face_id)
         store.audit("face.delete", face_id, {"delete_data": delete_data}, _client(request))
@@ -1058,30 +1085,35 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if face_id not in registry.face_ids:
             raise HTTPException(409, "该工作面尚未加载到当前 serve，请先重启 serve 再导入历史")
         rt = registry.get(face_id)
-        db_max = int(await run(rt.db.max_cut, face_id))
-        if db_max > 0:
-            raise HTTPException(
-                409, f"该工作面已有 {db_max} 刀历史数据，不允许重复导入；"
-                     "如需更换历史数据，请删除工作面后重建")
-        numbering = await run(rt.db.get_numbering, face_id)
         body = await request.body()
-        try:
-            summary = await run(profile_service.import_xlsx, rt.cfg, rt.db, body, filename,
-                                face_id, store=store, numbering=numbering, log=log.info)
-        except profile_service.ProfileError as exc:
-            raise _profile_error(exc) from None
-        # 导入后默认以数据文件最后一刀作为当前刀：库里编号状态已推到“末刀+1”，
-        # 这里把已运行的识别器同步过去，并清掉旧预测。
-        try:
-            fresh = await run(rt.db.get_numbering, face_id)
-            if (getattr(rt, "recognizer", None) is not None
-                    and fresh.get("next_cut_no") is not None
-                    and fresh.get("next_distance_m") is not None):
-                await run(rt.recognizer.set_anchor, int(fresh["next_cut_no"]),
-                          float(fresh["next_distance_m"]))
-            rt.svc.latest_prediction = None
-        except Exception:
-            log.exception("face=%s 导入后同步当前刀号失败", face_id)
+        # 整个“检查 → 入库 → 同步刀号”持有采集的 ingest_lock：采集循环的计刀要等导入完成，
+        # 否则库里一有第一刀，“历史已导入”就成立，此时到来的实时刀仍按起始刀号 1 编号，
+        # 和历史第 1 刀互相 INSERT OR IGNORE 丢掉一条；导入后的刀号同步也不会被判刀覆盖。
+        # 同时串行化并发的重复上传（第二个请求在锁内才检查库里有没有刀）。
+        async with (getattr(rt, "ingest_lock", None) or contextlib.nullcontext()):
+            db_max = int(await run(rt.db.max_cut, face_id))
+            if db_max > 0:
+                raise HTTPException(
+                    409, f"该工作面已有 {db_max} 刀历史数据，不允许重复导入；"
+                         "如需更换历史数据，请删除工作面后重建")
+            numbering = await run(rt.db.get_numbering, face_id)
+            try:
+                summary = await run(profile_service.import_xlsx, rt.cfg, rt.db, body, filename,
+                                    face_id, store=store, numbering=numbering, log=log.info)
+            except profile_service.ProfileError as exc:
+                raise _profile_error(exc) from None
+            # 导入后默认以数据文件最后一刀作为当前刀：库里编号状态已推到“末刀+1”，
+            # 这里把已运行的识别器同步过去，并清掉旧预测。
+            try:
+                fresh = await run(rt.db.get_numbering, face_id)
+                if (getattr(rt, "recognizer", None) is not None
+                        and fresh.get("next_cut_no") is not None
+                        and fresh.get("next_distance_m") is not None):
+                    await run(rt.recognizer.set_anchor, int(fresh["next_cut_no"]),
+                              float(fresh["next_distance_m"]))
+                rt.svc.latest_prediction = None
+            except Exception:
+                log.exception("face=%s 导入后同步当前刀号失败", face_id)
         try:
             store.set_onboarding(face_id, "history_ready", "")
         except KeyError:
@@ -1113,12 +1145,14 @@ def create_app(cfg: Config, source=None, background: bool = True,
         if active is not None:
             raise HTTPException(409, detail={"message": "请先取消或等待训练任务",
                                              "job_id": active["id"]})
-        await opc_tasks.stop(face_id)
+        await _stop_opc_strict(face_id)
         target = cfg.workspaces_dir / face_id
         try:
             if target.exists():
-                shutil.rmtree(target)
+                await _rmtree(target)
         except OSError as exc:
+            if face_id in registry.face_ids:
+                await opc_tasks.start(face_id)
             raise HTTPException(409, f"删除失败，文件可能被占用：{exc}") from exc
         # 运行态也移除，避免列表/状态接口重新创建空业务库；重启后重新装配。
         registry.remove(face_id)
@@ -1659,13 +1693,16 @@ def create_app(cfg: Config, source=None, background: bool = True,
     async def system_reset(req: ResetReq, request: Request):
         if req.confirm != "RESET-ALL":
             raise HTTPException(422, "confirm 必须是 RESET-ALL")
-        await opc_tasks.stop_all()
+        try:
+            await opc_tasks.stop_all(strict=True)
+        except OpcBusy:
+            raise HTTPException(409, "有工作面的采集任务正在处理数据，请稍后几秒重试") from None
         trainer_was_running = supervisor.trainer_running()
         await run(supervisor.stop_trainer)
         target = cfg.workspaces_dir
         try:
             if target.exists():
-                shutil.rmtree(target)
+                await _rmtree(target)
         except OSError as exc:
             raise HTTPException(409, f"删除失败，文件可能被占用：{exc}") from exc
         for face_id in list(registry.face_ids):

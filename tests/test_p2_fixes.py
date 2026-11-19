@@ -160,3 +160,115 @@ def test_list_faces_logs_read_failures_once(tmp_path, caplog):
         assert any("工作面列表读取库内刀数失败" in m for m in messages)       # 不再静默
         assert len(messages) == len(set(messages))                       # 轮询 3 次，每个读取点只记一次，不刷屏
         assert all(r.exc_info for r in caplog.records if r.name == "yyzj.profiles")   # 带堆栈
+
+
+# ---------- P2-11 删除/重置前必须能安全停止采集 ----------
+
+def _opc_tasks(face_ids):
+    import asyncio
+    from types import SimpleNamespace
+    from yyzj.server.opc_tasks import OpcTasks
+
+    rts = {fid: SimpleNamespace(ingest_lock=asyncio.Lock(), startup_event=None, cfg=None,
+                                opc_update=lambda **kw: None) for fid in face_ids}
+    registry = SimpleNamespace(get=lambda fid: rts[fid])
+
+    async def forever(rt, registry, hub, publish, run):
+        await asyncio.sleep(3600)
+
+    tasks = OpcTasks(registry, None, None, None, loop_fn=forever)
+    tasks.stop_timeout = 0.1
+    return tasks, rts
+
+
+def test_strict_stop_refuses_while_ingest_is_running():
+    import asyncio
+    import pytest
+    from yyzj.server.opc_tasks import OpcBusy
+
+    async def scenario():
+        tasks, rts = _opc_tasks(["f"])
+        await tasks.start("f")
+        await rts["f"].ingest_lock.acquire()               # 采集线程正在写 state
+        with pytest.raises(OpcBusy):
+            await tasks.stop("f", strict=True)
+        assert tasks.is_running("f")                       # 原状不变：任务仍在运行，没有被硬取消
+        await tasks.stop("f")                              # 非严格模式保持旧行为（超时后仍取消）
+        assert not tasks.is_running("f")
+        rts["f"].ingest_lock.release()
+
+        await tasks.start("f")
+        await tasks.stop("f", strict=True)                 # 空闲时严格停止正常完成
+        assert not tasks.is_running("f")
+
+    asyncio.run(scenario())
+
+
+def test_strict_stop_all_restores_already_stopped_faces():
+    import asyncio
+    import pytest
+    from yyzj.server.opc_tasks import OpcBusy
+
+    async def scenario():
+        tasks, rts = _opc_tasks(["a", "b"])
+        await tasks.start_all(["a", "b"])
+        await rts["b"].ingest_lock.acquire()
+        with pytest.raises(OpcBusy):
+            await tasks.stop_all(strict=True)
+        assert tasks.is_running("a") and tasks.is_running("b")      # 先停掉的 a 被重新拉起
+        rts["b"].ingest_lock.release()
+        await tasks.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_delete_face_keeps_everything_when_data_dir_is_locked(tmp_path, monkeypatch):
+    import shutil
+    from fastapi.testclient import TestClient
+    from yyzj.server.app import create_app
+    cfg = load_test_config(tmp_path, fid="40109", n_supports=172)
+    with TestClient(create_app(cfg, background=False, store=cfg.store)) as client:
+        workspace = cfg.workspaces_dir / "40109"
+        workspace.mkdir(parents=True, exist_ok=True)
+        (workspace / "dummy.txt").write_text("x", encoding="utf-8")
+
+        def locked(*args, **kwargs):
+            raise PermissionError("文件被占用")
+
+        monkeypatch.setattr(shutil, "rmtree", locked)
+        res = client.delete("/api/v1/faces/40109?confirm=40109&delete_data=true")
+        assert res.status_code == 409 and "删除数据目录失败" in res.json()["detail"]
+        assert client.get("/api/v1/faces/40109").status_code == 200       # 面还在，可以重试
+        assert (workspace / "dummy.txt").exists()
+        monkeypatch.undo()
+        assert client.delete("/api/v1/faces/40109?confirm=40109&delete_data=true").status_code == 200
+        assert not workspace.exists()
+
+
+# ---------- P2-10 导入历史期间采集不能计刀 ----------
+
+def test_history_import_holds_ingest_lock(tmp_path, monkeypatch):
+    import pathlib
+    from fastapi.testclient import TestClient
+    from tests._util import DEFAULT_HISTORY
+    from yyzj.server import profiles
+    from yyzj.server.app import create_app
+    cfg = load_test_config(tmp_path, fid="40109", n_supports=172)
+    seen = {}
+    real = profiles.import_xlsx
+
+    with TestClient(create_app(cfg, background=False, store=cfg.store)) as client:
+        rt = client.app.state.registry.get("40109")
+
+        def spy(*args, **kwargs):
+            seen["locked_during_import"] = rt.ingest_lock.locked()      # 导入线程运行时锁必须被持有
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(profiles, "import_xlsx", spy)
+        raw = pathlib.Path(DEFAULT_HISTORY).read_bytes()
+        res = client.post("/api/v1/faces/40109/history?filename=history.xlsx", content=raw,
+                          headers={"Content-Type": "application/octet-stream"})
+        assert res.status_code == 200, res.text
+        assert seen["locked_during_import"] is True
+        assert not rt.ingest_lock.locked()                               # 导入完成后释放
+        assert rt.db.max_cut("40109") > 0

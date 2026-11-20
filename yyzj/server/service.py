@@ -775,6 +775,8 @@ class Service:
                 "version": version,
                 "base_cut": base["cut_no"],
                 "base_distance_m": base["distance_m"],
+                # 刀号标定跳过的刀数：3D 预测面板据此提示缺口，缺口为 0 时不显示
+                "gap_cuts": max(0, int(target) - int(base["cut_no"]) - 1),
                 "items": items,
             }
             # 新刀 / 新版本后旧基准刀的预测已无意义，只保留当前基准刀与目标的缓存

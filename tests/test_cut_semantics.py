@@ -112,6 +112,7 @@ def test_surface_forecast_follows_numbering_and_matches_latest_prediction(tmp_pa
         assert out["items"][0]["distance_m"] == round(5 * 0.865 + 0.865, 3)
         # 第 2 刀起为递推结果
         assert out["items"][1]["values"] == [30.0 + 5 + 2, 40.0 + 5 + 2]
+        assert out["gap_cuts"] == 0
 
         # 标定跳号（当前刀 420）后：曲面从 421 开始编号，第 1 刀仍与预测面板一致
         rt.db.set_numbering("40109", next_cut_no=421, next_distance_m=364.6)
@@ -124,6 +125,8 @@ def test_surface_forecast_follows_numbering_and_matches_latest_prediction(tmp_pa
         assert out["items"][0]["values"] == latest["series"][0]["values"]
         assert out["items"][0]["distance_m"] == 364.6
         assert out["items"][1]["distance_m"] == round(364.6 + 0.865, 3)
+        # 3D 预测面板据此显示「跨缺口 N 刀」，与预测面板同一口径
+        assert out["gap_cuts"] == 415
 
 
 def test_surface_filters_rejected_cuts(tmp_path):

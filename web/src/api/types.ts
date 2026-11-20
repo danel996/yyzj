@@ -265,6 +265,8 @@ export interface SurfaceForecast {
   version?: string;
   base_cut?: number;
   base_distance_m?: number | null;
+  /** 刀号标定跳过的刀数；0 或缺失表示连续推进，不显示缺口 */
+  gap_cuts?: number;
   items: SurfaceForecastCut[];
   /** 无法产出预测时的原因（无模型 / 预测失败） */
   reason?: string;

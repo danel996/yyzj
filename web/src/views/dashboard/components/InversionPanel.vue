@@ -50,7 +50,7 @@ import type { CutValues, SurfaceCut, SurfaceForecast } from '@/api/types';
 /**
  * 工作面压力分布 3D 颜色映射图（参照 Origin 的 3d_color_map）。
  *
- * 坐标：x=工作面距离、y=工作面宽度（支架数 × 架间距，取自面配置）、z=顶板压力。
+ * 坐标：x=推进距离、y=工作面长度（支架数 × 架间距，取自面配置）、z=顶板压力。
  * 实测取服务端 /api/v1/surface 返回的历史 items.values（被驳回的刀不返回；
  * 待处理的刀照常画，悬停提示“待处理”）；预测取 forecast（未来 1–30 刀连续递推，
  * 覆盖 10/20/30 刀），第 h 刀的刀号 = 当前刀 K + h（跳号标定后从 K+1 起算），
@@ -248,9 +248,10 @@ const subText = computed(() => {
   if (!isActual.value) {
     const base = forecast.value?.base_cut;
     const name = algorithmShort(forecast.value?.algorithm ?? selectedAlgorithm.value);
+    const gap = forecast.value?.gap_cuts ?? 0;
     const suffix = switching.value ? ` · 切换至 ${algorithmShort(store.surfaceAlgorithm)} 中…` : '';
     return `连续 ${rows.value.length} 刀 · ${nSupports.value} 支架 · ${name}` +
-      (base ? ` · 基准 #${base}` : '') + suffix;
+      (base ? ` · 基准 #${base}` : '') + (gap > 0 ? ` · 跨缺口 ${gap} 刀` : '') + suffix;
   }
   return `最近 ${rows.value.length} 刀 / ${nSupports.value} 个支架 / 实测 / 第 ${first.cut_no}–${last.cut_no} 刀`;
 });
@@ -285,43 +286,38 @@ function fillValue(values: CutValues, index: number): number {
 }
 
 /** ECharts surface 需要规则网格：dataShape=[刀数, 支架数]，数据按刀号外层、支架内层排列。
- *  实测与预测使用同一坐标原点（最近 300 刀窗口的起点），预测轴从当前推进位置
- *  延伸到最后一个预测刀（第 10/20/30 刀），与实测轴的右端衔接。 */
+ *  x 轴用绝对推进距离；轴范围只由实际绘制的刀决定，标定缺口不占位，曲面铺满盒子。 */
 function surfaceData(): {
   data: [number, number, number][];
   shape: [number, number];
   xMin: number;
   xMax: number;
-  origin: number;
 } {
   const data: [number, number, number][] = [];
   const list = rows.value;
   const n = nSupports.value;
-  // 统一以实测窗口第一刀为原点，预测轴才能与实测轴落在同一条工作面距离坐标上
-  const origin = store.surface?.items?.[0]?.distance_m
-    ?? store.surface?.items?.[0]?.cut_no
-    ?? list[0]?.distance_m
-    ?? list[0]?.cut_no
-    ?? 0;
-  let xMax = 1;
   const width = faceWidth.value;
-  list.forEach((row) => {
-    const x = Math.max(0, (row.distance_m ?? row.cut_no) - origin);
-    xMax = Math.max(xMax, x);
+  let minX = 0;
+  let maxX = 0;
+  list.forEach((row, index) => {
+    const x = row.distance_m ?? row.cut_no;
+    if (index === 0) minX = x;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
     for (let i = 0; i < n; i += 1) {
       const y = ((i + 0.5) / n) * width;
       data.push([x, y, fillValue(row.vals, i)]);
     }
   });
-  if (isActual.value) {
-    // 实测保留至少 50 m 视角
-    return { data, shape: [list.length, n], xMin: 0, xMax: Math.max(50, Math.ceil(xMax)), origin };
-  }
-  // 预测轴左端 = 当前最新一刀（基准刀）所在距离，右端 = 最后一个预测刀；
-  // 随推进距离和预测刀数动态变化，不写死窗口刀数。取整以避免 3 位小数刻度挤在原点。
-  const baseDistance = forecast.value?.base_distance_m ?? list[0]?.distance_m ?? 0;
-  const xMin = Math.max(0, Math.floor(baseDistance - origin));
-  return { data, shape: [list.length, n], xMin, xMax: Math.max(xMin + 1, Math.ceil(xMax)), origin };
+  // 实测保留至少 50 m 视角；预测贴合预测行，10/20/30 刀各自铺满。
+  // 用精确首尾距离，不取整：带小数的刀步（如 0.865 m）取整会在轴端留出空白。
+  // 预测轴跨度不超过 1 刀时至少留 1 m，否则 ECharts 拿不到有效量程。
+  const xMax = isActual.value
+    ? Math.max(minX + 50, maxX)
+    : maxX > minX
+      ? maxX
+      : minX + 1;
+  return { data, shape: [list.length, n], xMin: minX, xMax };
 }
 
 /** 工作推进距离刻度：整数保持整数，带小数时固定保留 3 位（数据精度为 0.001 m）。
@@ -333,7 +329,7 @@ function formatDistanceTick(value: number): string {
 }
 
 function buildOption() {
-  const { data, shape, xMin, xMax, origin } = surfaceData();
+  const { data, shape, xMin, xMax } = surfaceData();
   // 实测固定 0–60 MPa，预测用自适应色标范围（见 zRange）
   const { min: zMin, max: zMax } = zRange.value;
   return {
@@ -351,7 +347,7 @@ function buildOption() {
       formatter: (params: any) => {
         const [x, y, z] = params.value as [number, number, number];
         const row = rows.value.find(
-          (item) => Math.abs(Math.max(0, (item.distance_m ?? item.cut_no) - origin) - x) < 0.01
+          (item) => Math.abs((item.distance_m ?? item.cut_no) - x) < 0.01
         );
         // 待处理的刀照常画，但悬停提示如实标出（T15）
         const pendingMark = row && !row.horizon && row.status === 'pending' ? '（待处理）' : '';
@@ -360,8 +356,14 @@ function buildOption() {
           : row
             ? `第 ${row.cut_no} 刀${pendingMark}`
             : '';
+        // y 是支架中心沿工作面的位置，反解成支架号（1 起）供现场与立柱压力表核对
+        const support = Math.min(
+          nSupports.value,
+          Math.max(1, Math.round((y / faceWidth.value) * nSupports.value - 0.5) + 1)
+        );
         return `${params.seriesName}${cutLabel ? `<br>${cutLabel}` : ''}<br>` +
-          `工作面距离：${x.toFixed(1)} m<br>工作面长度：${y.toFixed(0)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
+          `推进距离：${x.toFixed(1)} m<br>支架 #${support}<br>` +
+          `工作面长度：${faceWidth.value.toFixed(2)} m<br>顶板压力：<b>${z.toFixed(1)} MPa</b>`;
       }
     },
     visualMap: {
@@ -397,7 +399,7 @@ function buildOption() {
     },
     xAxis3D: {
       type: 'value',
-      name: '工作面距离(m)',
+      name: '推进距离(m)',
       nameGap: 30,
       min: xMin,
       max: xMax,

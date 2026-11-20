@@ -28,7 +28,11 @@
 
     <div class="chart-wrap">
       <div ref="chartEl" class="module-chart"></div>
-      <div v-if="!hasData" class="chart-empty">{{ emptyText }}</div>
+      <div v-if="showLoading" class="chart-loading">
+        <span class="chart-spinner" aria-hidden="true"></span>
+        <span>{{ loadingText }}</span>
+      </div>
+      <div v-else-if="!hasData" class="chart-empty">{{ emptyText }}</div>
     </div>
   </ModulePanel>
 </template>
@@ -74,6 +78,11 @@ const forecast = computed<SurfaceForecast | null>(() => store.surface?.forecast 
 const switching = computed(
   () => !isActual.value && !!forecast.value && forecast.value.algorithm !== store.surfaceAlgorithm
 );
+/** 切换算法时的本地 loading：先让遮罩上屏，再触发请求与 3D 重绘，曲面画完后自动收起 */
+const switchLoading = ref(false);
+/** 切换期间先本地记录选择，让分段控件立即切到新算法，不等重活做完 */
+const pendingAlgorithm = ref('');
+let switchSeq = 0;
 const emptyText = computed(() => {
   if (isActual.value) return '等待实测曲面…';
   if (switching.value) return `切换 ${algorithmShort(store.surfaceAlgorithm)} 中…`;
@@ -102,13 +111,50 @@ const algorithmChoices = computed(() =>
 const selectedAlgorithm = computed({
   get: () => {
     const options = store.algorithmOptions;
+    if (pendingAlgorithm.value && options.includes(pendingAlgorithm.value)) return pendingAlgorithm.value;
     if (options.includes(store.surfaceAlgorithm)) return store.surfaceAlgorithm;
     return options[0] ?? store.surfaceAlgorithm ?? 'RF_LSTM';
   },
   set: (value: string) => {
-    void store.loadSurface(SURFACE_WINDOW_CUTS, value);
+    void switchAlgorithm(value);
   }
 });
+
+/** 等浏览器真正画完一帧：3D 曲面重绘是同步重活，loading 必须先上屏才不会被卡住 */
+function afterPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  });
+}
+
+/**
+ * 切换 3D 曲面算法。
+ *
+ * 先更新分段控件并等一帧把 loading 画出来，再请求/重绘；新曲面画完后再收起
+ * loading。快速连续切换时由最后一次负责收尾，旧请求的响应由 store 按序丢弃。
+ */
+async function switchAlgorithm(value: string) {
+  if (value === store.surfaceAlgorithm && !switchLoading.value) {
+    pendingAlgorithm.value = '';
+    return;
+  }
+  const seq = ++switchSeq;
+  pendingAlgorithm.value = value;
+  switchLoading.value = true;
+  await nextTick();
+  await afterPaint();
+  if (seq !== switchSeq) return;
+  try {
+    await store.loadSurface(SURFACE_WINDOW_CUTS, value);
+  } finally {
+    if (seq === switchSeq) {
+      pendingAlgorithm.value = '';
+      await nextTick();
+      await afterPaint();
+      switchLoading.value = false;
+    }
+  }
+}
 
 const isValid = (value: number | null | undefined) => isValidPressure(value, HYDRAULIC.minValid, HYDRAULIC.maxValid);
 
@@ -164,6 +210,13 @@ const stats = computed(() => {
 });
 
 const hasData = computed(() => rows.value.length > 0 && model.value.max !== null);
+
+/** 算法切换/曲面加载时盖住图表的 loading，曲面更新后自动关闭 */
+const showLoading = computed(() => !isActual.value && (switchLoading.value || store.surfaceLoading));
+const loadingText = computed(() => {
+  const name = algorithmShort(selectedAlgorithm.value);
+  return hasData.value ? `正在切换 ${name}…` : `正在加载 ${name} 曲面…`;
+});
 
 /** 色标 / z 轴范围：实测固定 0–60 MPa，便于不同时刻直接对照；
  *  预测按自身数值范围收紧——预测值通常集中在 30 MPa 附近，
@@ -445,6 +498,36 @@ onMounted(() => render());
 
 .chart-wrap .module-chart {
   width: 100%;
+}
+
+.chart-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgba(4, 12, 22, 0.55);
+  color: var(--screen-dim);
+  font-size: 12px;
+  letter-spacing: 0.5px;
+}
+
+.chart-spinner {
+  width: 26px;
+  height: 26px;
+  border: 2px solid rgba(79, 195, 247, 0.2);
+  border-top-color: var(--screen-accent);
+  border-radius: 50%;
+  animation: chart-spin 0.8s linear infinite;
+}
+
+@keyframes chart-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .window-picker {

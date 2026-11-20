@@ -34,6 +34,10 @@ algorithms/pinn/artifacts/cache/preproc_*.npz
 # ===== 工具 / 系统 =====
 # Reasonix 会话元数据
 .reasonix/
+# Agent 工具配置：目录整体入库，但本机路径/个人覆盖不入库
+.claude/settings.local.json
+# CodeGraph 本地索引（约 300 MB，机器本地重建）
+.codegraph/
 .idea/
 .vscode/
 .DS_Store
@@ -49,3 +53,27 @@ algorithms/pb_hgb/*.csv
 
 # 中心配置库（运行时生成）
 config/
+# >>> Comet managed project state >>>
+!/.comet/
+/.comet/*
+!/.comet/config.yaml
+.comet-archive-staging/
+.*.comet-archive-cas-*
+.*.comet-runtime-migration.json*
+.*.comet-runtime-source-*
+.*.comet-runtime-stage-*
+**/comet/changes/*/runtime
+**/comet/archive/*/runtime
+**/.comet/run-state.json
+**/.comet/pending-action.json
+**/.comet/trajectory.jsonl
+**/.comet/context.md
+**/.comet/artifacts.json
+**/.comet/checkpoint.json
+**/.comet/skill-snapshots
+**/.comet/checks
+**/.comet/coordination.json
+**/.comet/subagent-progress.md
+.comet-state.lock
+.comet-state-transaction.json
+# <<< Comet managed project state <<<

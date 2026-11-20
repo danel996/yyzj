@@ -7,27 +7,51 @@ dev    : source package, excludes .pixi/ (root and nested), var/, web/node_modul
 deploy : field package, keeps only the root .pixi/ (bundled runtime); nested .pixi/,
          var/, web/node_modules/ are excluded
 
-Both modes keep PB_HGB/ source only: PB_HGB/shuju/ and PB_HGB/models/*.joblib
-(field exports and pretrained weights) are never packaged. The built-in
-recognizer plugins under recognizers/ (code + built-in models) are always kept whole;
-copy a new recognizer directory into recognizers/ to add or replace one.
+Both modes keep algorithm source only: per-algorithm exclusions are declared in
+``algorithms/registry.py`` (``package_exclude``). The built-in recognizer plugins
+under recognizers/ (code + built-in models) are always kept whole; copy a new
+recognizer directory into recognizers/ to add or replace one.
 
 Output: packages/yyzj-{mode}-YYYYMMDD-HHMMSS.zip
 """
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import shutil
+import sys
 import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from algorithms.registry import ALGORITHM_SPECS
 
 # Directories excluded in both modes (root-level or web/node_modules).
 ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph"}
+
+# (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
+_ALGORITHM_EXCLUDES = [
+    (ROOT / spec.package.replace(".", "/"), spec.package_exclude)
+    for spec in ALGORITHM_SPECS.values() if spec.package_exclude
+]
+
+
+def _excluded_by_algorithm(base: Path, name: str) -> bool:
+    for package_dir, patterns in _ALGORITHM_EXCLUDES:
+        try:
+            relative = (base / name).relative_to(package_dir).as_posix()
+        except ValueError:
+            continue
+        if any(fnmatch.fnmatch(relative, pattern) or fnmatch.fnmatch(name, pattern)
+               for pattern in patterns):
+            return True
+    return False
 
 
 def _ignore_factory(mode: str):
@@ -42,12 +66,10 @@ def _ignore_factory(mode: str):
                 ignored.add(name)
             elif name == "node_modules" and base == ROOT / "web":
                 ignored.add(name)
-            elif name == "shuju" and base == ROOT / "PB_HGB":
-                ignored.add(name)
-            elif name.endswith(".joblib") and base == ROOT / "PB_HGB" / "models":
+            elif _excluded_by_algorithm(base, name):
                 ignored.add(name)
             elif name == ".pixi":
-                # 子目录（如 LightGBM/.pixi）是各算法的开发环境，任何模式都不打包；
+                # 子目录（如 algorithms/lightgbm/.pixi）是各算法的开发环境，任何模式都不打包；
                 # 根目录 .pixi 只在 deploy 中保留，作为现场自带运行时。
                 if mode == "dev" or base != ROOT:
                     ignored.add(name)

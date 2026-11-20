@@ -7,9 +7,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from PINN import adapter
-from PINN import main as pinn
-from PINN.bundle import PinnBundle
+from algorithms.pinn import adapter
+from algorithms.pinn import main as pinn
+from algorithms.pinn.bundle import PinnBundle
 from yyzj.config import PinnCfg
 
 

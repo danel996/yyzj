@@ -25,8 +25,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.gzip import GZipMiddleware
 
-from yyzj.config import (Config, FACE_REVIEW_KEYS, FaceProfile, REMOVED_GLOBAL_KEYS,
-                         SourceCfg, default_global_sections, load_config, portable_path)
+from yyzj.config import (Config, FACE_REVIEW_KEYS, FACE_SECTIONS, GLOBAL_SECTIONS,
+                         FaceProfile, REMOVED_GLOBAL_KEYS, SourceCfg,
+                         default_global_sections, load_config, portable_path)
 from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, primary_algorithm
@@ -703,7 +704,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
             fresh = await run(load_config, store=store)
             face_cfg = fresh.for_face(face_id) if face_id in fresh.face_ids else None
             if face_cfg is not None:
-                for section in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):
+                for section in FACE_SECTIONS:
                     effective[section] = asdict(getattr(face_cfg, section))
         except Exception:
             effective = {}
@@ -713,7 +714,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
     async def update_face_config(face_id: str, section: str, req: FaceConfigReq, request: Request):
         if store.get_face(face_id) is None:
             raise HTTPException(404, f"未知工作面：{face_id}")
-        if section not in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):
+        if section not in FACE_SECTIONS:
             raise HTTPException(422, f"不支持的配置段：{section}")
         if section == "review":
             bad = sorted(set(req.data) - FACE_REVIEW_KEYS)
@@ -1782,9 +1783,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
 
     @api.put("/system/config/{section}")
     async def update_system_config(section: str, req: GlobalConfigReq):
-        if section not in ("app", "paths", "clean", "alerts", "algorithm", "lightgbm",
-                           "pinn", "pb_hgb", "review", "train", "recognizer_train",
-                           "server"):
+        if section not in GLOBAL_SECTIONS:
             raise HTTPException(404, f"未知配置段：{section}")
         if section == "app" and "faces_dir" in req.data:
             raise HTTPException(422, "faces_dir 已移除；工作面配置在数据库 faces 表")

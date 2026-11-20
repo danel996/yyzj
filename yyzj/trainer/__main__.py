@@ -1,7 +1,7 @@
 """训练器：消费配置库中的 jobs，执行 bootstrap / 手动/自动训练。
 
 开发/应急仍可用 CLI：
-    python -m yyzj.trainer bootstrap --face <id> --algorithm RF_LSTM
+    python -m yyzj.trainer bootstrap --face <id> --algorithm <name>
     python -m yyzj.trainer once --face <id> --mode full
     python -m yyzj.trainer daemon
 现场主流程由 serve 在 UI 中启停，不再需要 trainer.bat。

@@ -1,8 +1,8 @@
 """模型版本包的跨算法工具：可用性判断、元数据校验、清理与算法识别。
 
 一个版本目录 `var/faces/<id>/models/vNNNN/` 由哪个算法创建，写在 `meta.json` 的
-`algorithm` 字段里；旧版本没有该字段时按 `RF_LSTM` 兜底。版本文件清单来自
-`yyzj.core.algorithm_spec`，PINN 按 `meta["members"]` 动态生成。
+`algorithm` 字段里；旧版本没有该字段时按 registry 的 `DEFAULT_ALGORITHM` 兜底。
+版本文件清单来自 `algorithms/registry.py`，动态文件按 `meta.json` 数量生成。
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from algorithms.registry import DEFAULT_ALGORITHM
 from yyzj.core.algorithm_spec import ALGORITHM_SPECS
 from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
                                            RECOGNIZER_WARMUP_BINS)
@@ -20,10 +21,33 @@ log = logging.getLogger("yyzj.bundle")
 # 特征口径版本；模型结构/特征列发生不兼容变化时递增，加载时强校验
 FEATURE_VERSION = 1
 
-REQUIRED_FILES = {name: spec.required_files for name, spec in ALGORITHM_SPECS.items()}
-STRIP_FILES = {name: spec.strip_files for name, spec in ALGORITHM_SPECS.items()}
 # 识别模型版本放在 models/recognizer/ 下，预测模型的版本扫描/清理必须跳过。
 RESERVED_VERSION_DIRS = {"recognizer"}
+
+
+def _normalize_algorithm(name: str) -> str:
+    """旧版本 meta 可能写小写（如 rf_lstm）；按注册表大小写不敏感归一化。"""
+    if name in ALGORITHM_SPECS:
+        return name
+    folded = name.casefold()
+    for known in ALGORITHM_SPECS:
+        if known.casefold() == folded:
+            return known
+    upper = name.upper().replace("-", "_")
+    return upper if upper in ALGORITHM_SPECS else name
+
+
+def _algorithm_spec(name: str):
+    return ALGORITHM_SPECS.get(name) or ALGORITHM_SPECS[DEFAULT_ALGORITHM]
+
+
+def _expand_files(files: tuple[str, ...], patterns, meta: dict) -> tuple[str, ...]:
+    """展开静态文件清单和按 meta 数量生成的动态文件（如成员权重 member_*.pt）。"""
+    out = list(files)
+    for rule in patterns:
+        count = int(meta.get(rule.count_key) or rule.default_count)
+        out.extend(rule.template.format(i=index) for index in range(count))
+    return tuple(out)
 
 
 def version_dir(models_dir: Path, version: str) -> Path | None:
@@ -47,19 +71,16 @@ def _meta(models_dir: Path, version: str) -> dict:
 
 
 def algorithm_of(models_dir: Path, version: str) -> str:
-    """读 meta.json 的 algorithm；旧版本没有该字段或写的是 rf_lstm 时归一化为 RF_LSTM。"""
-    name = _meta(models_dir, version).get("algorithm") or "RF_LSTM"
-    return "RF_LSTM" if name == "rf_lstm" else name
+    """读 meta.json 的 algorithm；旧版本没有该字段或写小写时按注册表归一化。"""
+    name = _meta(models_dir, version).get("algorithm") or DEFAULT_ALGORITHM
+    return _normalize_algorithm(str(name))
 
 
 def required_files(models_dir: Path, version: str) -> tuple[str, ...]:
-    """按算法返回必需文件；PINN 的成员数来自 meta.json。"""
+    """按算法返回必需文件；动态成员数来自 meta.json。"""
     alg = algorithm_of(models_dir, version)
-    if alg == "PINN":
-        meta = _meta(models_dir, version)
-        members = int(meta.get("members") or 3)
-        return tuple(f"member_{i}.pt" for i in range(members)) + ("scaler.joblib", "meta.json")
-    return REQUIRED_FILES.get(alg, REQUIRED_FILES["RF_LSTM"])
+    spec = _algorithm_spec(alg)
+    return _expand_files(spec.required_files, spec.file_patterns, _meta(models_dir, version))
 
 
 def available(models_dir: Path, version: str) -> bool:
@@ -82,11 +103,8 @@ def strip(models_dir: Path, version: str) -> bool:
     if d is None or not d.exists():
         return False
     alg = algorithm_of(models_dir, version)
-    files = STRIP_FILES.get(alg, STRIP_FILES["RF_LSTM"])
-    if alg == "PINN":
-        meta = _meta(models_dir, version)
-        members = int(meta.get("members") or 3)
-        files = tuple(f"member_{i}.pt" for i in range(members)) + ("scaler.joblib", "cdf.png")
+    spec = _algorithm_spec(alg)
+    files = _expand_files(spec.strip_files, spec.file_patterns, _meta(models_dir, version))
     gone = False
     for name in files:
         f = d / name
@@ -123,9 +141,7 @@ def validate(models_dir: Path, version: str, cfg, algorithm: str) -> tuple[bool,
     if not meta:
         return False, f"模型缺少 meta.json：{version}"
 
-    meta_alg = meta.get("algorithm") or "RF_LSTM"
-    if meta_alg == "rf_lstm":
-        meta_alg = "RF_LSTM"
+    meta_alg = _normalize_algorithm(str(meta.get("algorithm") or DEFAULT_ALGORITHM))
     if algorithm and meta_alg != algorithm:
         return False, f"模型算法为 {meta_alg}，与请求的 {algorithm} 不一致"
 

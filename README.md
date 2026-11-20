@@ -292,8 +292,8 @@ check.bat
 
 | 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
 | -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
-| `package-dev.bat`    | 开发源码包 | 源码、`web/dist`、配置、文档、测试                       | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、`PB_HGB/shuju/`、`PB_HGB/models/*.joblib`、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip`    |
-| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**根目录 `.pixi/` 完整运行环境（含 `.pyc`）** | 子目录下的 `.pixi/`（如 `LightGBM/.pixi/`）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、`PB_HGB/shuju/`、`PB_HGB/models/*.joblib`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
+| `package-dev.bat`    | 开发源码包 | 源码、`web/dist`、配置、文档、测试                       | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`（PB_HGB 数据/权重/CSV、PINN 输出/预处理缓存）、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip`    |
+| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**根目录 `.pixi/` 完整运行环境（含 `.pyc`）** | 子目录下的 `.pixi/`（如 `algorithms/lightgbm/.pixi/`）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
 `.code-review-graph/`，并跳过外部参考目录的符号链接；开发包还会排除 `*.pyc`。
@@ -320,13 +320,15 @@ package-deploy.bat
 
 | 目录 | 独立环境 | 独立脚本 |
 | --- | --- | --- |
-| `RF_LSTM/` | `pixi install` 或 `pip install -r requirements.txt` | `pixi run` / `python main.py`（支持 `--fast` / `--demo`） |
-| `LightGBM/` | 同上 | `pixi run` / `python main.py` |
-| `PINN/` | 同上（会安装 PyTorch） | `pixi run` / `python main.py` |
-| `PB_HGB/` | 同上 | `pixi run` / `python main.py`（支持 `--fast` / `--demo`） |
+| `algorithms/rf_lstm/` | `pixi install` 或 `pip install -r requirements.txt` | `pixi run` / `python main.py`（支持 `--fast` / `--demo`） |
+| `algorithms/lightgbm/` | 同上 | `pixi run` / `python main.py` |
+| `algorithms/pinn/` | 同上（会安装 PyTorch） | `pixi run` / `python main.py` |
+| `algorithms/pb_hgb/` | 同上 | `pixi run` / `python main.py`（支持 `--fast` / `--demo`） |
 
-每个目录都包含 `pixi.toml`、`requirements.txt` 和带 `if __name__ == "__main__"` 的独立脚本；
-算法与平台之间的唯一契约是 `plugin.py`，新增算法步骤见 [`docs/算法接入指南.md`](docs/算法接入指南.md)。
+每个目录都包含 `pixi.toml`、`requirements.txt` 和带 `if __name__ == "__main__"` 的独立脚本。
+外部研究者只需交付一个自包含的 `main.py`（单文件、不依赖 `yyzj`）；平台开发者再按
+`bundle.py` / `features.py` / `plugin.py` 规范拆解集成，并在 `algorithms/registry.py` 登记。
+算法与平台之间的契约是 `plugin.py` + registry，新增步骤见 [`docs/算法接入指南.md`](docs/算法接入指南.md)。
 
 ---
 
@@ -660,10 +662,10 @@ serve.bat
 
 | 缩写      | 中文名称                             | 代码位置                                               |
 | --------- | ------------------------------------ | ------------------------------------------------------ |
-| `RF_LSTM` | 随机森林–长短期记忆网络堆叠集成回归模型 | `RF_LSTM/models.py`（`Ensemble`）+ `RF_LSTM/features.py` |
-| `LightGBM`| 轻量级梯度提升树                     | `LightGBM/main.py` + `LightGBM/adapter.py`              |
-| `PINN`    | 物理信息神经网络                     | `PINN/main.py` + `PINN/adapter.py`           |
-| `PB_HGB`  | 物理基线+HGB 修正模型                | `PB_HGB/models.py` + `PB_HGB/features.py`               |
+| `RF_LSTM` | 随机森林–长短期记忆网络堆叠集成回归模型 | `algorithms/rf_lstm/models.py`（`Ensemble`）+ `algorithms/rf_lstm/features.py` |
+| `LightGBM`| 轻量级梯度提升树                     | `algorithms/lightgbm/main.py` + `algorithms/lightgbm/adapter.py`              |
+| `PINN`    | 物理信息神经网络                     | `algorithms/pinn/main.py` + `algorithms/pinn/adapter.py`           |
+| `PB_HGB`  | 物理基线+HGB 修正模型                | `algorithms/pb_hgb/models.py` + `algorithms/pb_hgb/features.py`               |
 
 算法注册表与统一推理协议见 `yyzj/core/algorithms.py`（`ALGORITHMS` / `DEFAULT_MAIN` / `Predictor`），具体实现由各目录的 `plugin.py` 提供；新增算法的完整步骤见 [`docs/算法接入指南.md`](docs/算法接入指南.md)。
 
@@ -681,8 +683,8 @@ serve.bat
 - **融合**：RF、LSTM、“沿用上一刀”三路预测做线性融合，在内部验证段（训练段最后 15%）上拟合；之后 RF 在全部训练段重训，LSTM 微调 `refit_epochs=2` 轮。**融合结构保持不变**，已知的系数不稳定问题记录在 `TODO.md` 第 1 条。
 - **评估**：MAE、RMSE、相对误差 <10%/<20% 占比，并与“沿用上一刀”基线对比；离线 CDF 图存入版本目录。
 - **版本包**：`var/faces/<id>/models/vNNNN/` 包含 `rf.joblib`、`lstm.keras`、`meta.json`（融合系数、缩放参数、特征配置、指标）与 `cdf.png`。
-- **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 `n_supports` 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m RF_LSTM.horizon_eval`（或 `pixi run eval-horizon`）。
-- **与旧研究脚本的区别**：当前实现只使用过去信息；旧研究脚本使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力，已从仓库移除。RF_LSTM 的训练/推理共用 `RF_LSTM/features.py`。
+- **多步预测**：`predict_next(horizon=2..5)` 仅作内部研究，不作为对外契约。预测第 t+2 刀时，第 t+1 刀 `n_supports` 个支架值全部是模型生成的，`face`、`face_dev`、邻支架等强特征也随之变成预测值；在单支架相邻两刀相关仅 0.39 的前提下，h≥3 会向工作面均值收敛，误差只增不减。多步误差增长评估见 `python -m algorithms.rf_lstm.horizon_eval`（或 `pixi run eval-horizon`）。
+- **与旧研究脚本的区别**：当前实现只使用过去信息；旧研究脚本使用“距离后 1/2 段”等含未来信息的特征、LSTM 沿支架方向拼接、并把 `-1` 当真实压力，已从仓库移除。RF_LSTM 的训练/推理共用 `algorithms/rf_lstm/features.py`。
 
 **LightGBM（轻量级梯度提升树）**
 
@@ -696,15 +698,15 @@ serve.bat
 - **数据与特征**：把 `cuts` 还原为当前面 `step_m × support_spacing_m` 的推进/工作面网格，取最近 8 个断面 × 5 个支架位置窗口 + 9 个工程特征，预测下一断面压力。
 - **模型**：Modified-MLP 集成，带扩散方程 PDE 残差约束；区间由 conformal/ACI 校准。
 - **训练**：`python run.py trainer bootstrap --face <id> --algorithm PINN` 在当前面历史数据上训练；默认 CPU、1 成员、50 epochs、patience 20（早停）、batch 1024、PDE 128 配点隔步，可按面在“算法参数”中调大。`finetune` 从冠军权重微调 8 轮；训练通过后默认不重复补训（`refit="none"`，可改 `"light"`），训练进度按成员/epoch 写入任务日志。
-- **迁移**：`PINN/artifacts/cache` 的旧 40109 预训练包只允许 172 架 / 1.75 m / 0.865 m 的显式迁移，不作为新面默认路径。
+- **迁移**：`algorithms/pinn/artifacts/cache` 的旧 40109 预训练包只允许 172 架 / 1.75 m / 0.865 m 的显式迁移，不作为新面默认路径。
 - **与 RF_LSTM 的区别**：PINN 是网格输入，推理时边缘 `half_w` 列不参与窗口，平台用最近列补齐到该面 `n_supports` 个支架；版本包为 `member_*.pt / scaler.joblib / meta.json`，成员数按 meta 动态检查。
 
 **PB_HGB（物理基线+HGB 修正模型）**
 
 - **数据与特征**：`cuts` 清洗后按「刀 × 支架」展开；物理基线用每台支架历史压力的 EWMA（半衰期 22 刀，约一个来压周期）外推到下一刀，HGB 只拟合「实测 − 基线」的残差；另用 0.1/0.9 分位回归 + 共形校准给出 80% 区间。
-- **模型**：`HistGradientBoostingRegressor` 点回归 + 两个分位回归，训练与推理共用 `PB_HGB/features.py`；输入只使用当前及以前各刀，无效读数按邻域/支架均值填充。
+- **模型**：`HistGradientBoostingRegressor` 点回归 + 两个分位回归，训练与推理共用 `algorithms/pb_hgb/features.py`；输入只使用当前及以前各刀，无效读数按邻域/支架均值填充。
 - **训练**：`python run.py trainer bootstrap --face <id> --algorithm PB_HGB` 首次训练；之后由训练器按新增审核通过刀数触发重训，版本包为 `hgb.joblib / low.joblib / high.joblib / meta.json`。HGB 不支持增量学习，`finetune` 与 `full` 都从头训练。
-- **与 RF_LSTM 的区别**：只使用审核通过的刀训练；显式建模物理基线，HGB 学残差而不是压力绝对值；`PB_HGB/` 仍保留 `zhijia_5min.py`、`zhijia_forecast.py` 等独立研究脚本。
+- **与 RF_LSTM 的区别**：只使用审核通过的刀训练；显式建模物理基线，HGB 学残差而不是压力绝对值；`algorithms/pb_hgb/` 仍保留 `zhijia_5min.py`、`zhijia_forecast.py` 等独立研究脚本。
 
 ### 2.4 数据接入、切刀识别与 mock
 
@@ -792,36 +794,38 @@ recognizers/               切刀识别器插件（每个子目录一次交付�
   40109-20261108/          逐刀快照（40109 演示：mock 回放真实第 401–422 刀，无模型）
 packages/                  打包输出（package-dev.bat / package-deploy.bat 生成）
 scripts/                   launch.py（守护启动）、package.py（打包）、split_*.py（拆历史数据）
-RF_LSTM/                   算法：随机森林–长短期记忆网络堆叠集成回归模型
-  features.py              特征工程（训练与推理共用）
-  models.py                RF + LSTM + 线性融合，训练/微调/推理
-  bundle.py                版本包读写：rf.joblib / lstm.keras / meta.json
-  horizon_eval.py          多步误差增长离线评估（研究用）
-LightGBM/                  算法：轻量级梯度提升树
-  main.py                  原研究脚本（数据读取、特征、训练、评估）
-  adapter.py               平台适配：cuts→长表特征、训练/评估、下一刀推理
-  bundle.py                版本包读写：point/low/high.joblib + meta.json
-PINN/                      算法：物理信息神经网络
-  main.py                  原单文件训练/预测/评估脚本
-  adapter.py               平台适配：cuts→网格、按面训练/迁移导入、下一刀推理
-  bundle.py                版本包读写：member_*.pt + scaler.joblib + meta.json
-  artifacts/cache/         旧 40109 预训练成员与评估缓存（仅迁移/回归）
-PB_HGB/                    算法：物理基线+HGB 修正模型
-  features.py              物理基线（EWMA）+ 修正特征（训练与推理共用）
-  models.py                残差 HGB + 分位回归 + 共形校准
-  plugin.py                统一算法接口（训练器/服务调用）
-  predictor.py             下一刀与多步曲面推理
-  bundle.py                版本包读写：hgb/low/high.joblib + meta.json
-  main.py                  独立训练/评估脚本（支持 --fast / --demo）
-  zhijia_5min.py           5 分钟头：压力预测、80% 区间、移架预警
-  zhijia_forecast.py       前方压力水平 + 监测系统 Excel 读取
-  models/                  实验一参数与权重（*.joblib 未纳入 git）
-  shuju/                   现场导出的 5 分钟 Excel（未纳入 git；与 models/ 是兄弟目录）
+algorithms/                 算法集成包（外部研究者交付 main.py，平台负责集成）
+  registry.py               算法导出配置：名称/包/配置 section/版本文件/有效口径
+  rf_lstm/                  算法：随机森林–长短期记忆网络堆叠集成回归模型
+    features.py             特征工程（训练与推理共用）
+    models.py               RF + LSTM + 线性融合，训练/微调/推理
+    bundle.py               版本包读写：rf.joblib / lstm.keras / meta.json
+    horizon_eval.py         多步误差增长离线评估（研究用）
+  lightgbm/                 算法：轻量级梯度提升树
+    main.py                 原研究脚本（数据读取、特征、训练、评估）
+    adapter.py              平台适配：cuts→长表特征、训练/评估、下一刀推理
+    bundle.py               版本包读写：point/low/high.joblib + meta.json
+  pinn/                     算法：物理信息神经网络
+    main.py                 原单文件训练/预测/评估脚本
+    adapter.py              平台适配：cuts→网格、按面训练/迁移导入、下一刀推理
+    bundle.py               版本包读写：member_*.pt + scaler.joblib + meta.json
+    artifacts/cache/        旧 40109 预训练成员与评估缓存（仅迁移/回归）
+  pb_hgb/                   算法：物理基线+HGB 修正模型
+    features.py             物理基线（EWMA）+ 修正特征（训练与推理共用）
+    models.py               残差 HGB + 分位回归 + 共形校准
+    plugin.py               统一算法接口（训练器/服务调用）
+    predictor.py            下一刀与多步曲面推理
+    bundle.py               版本包读写：hgb/low/high.joblib + meta.json
+    main.py                 独立训练/评估脚本（支持 --fast / --demo）
+    zhijia_5min.py          5 分钟头：压力预测、80% 区间、移架预警
+    zhijia_forecast.py      前方压力水平 + 监测系统 Excel 读取
+    models/                 实验一参数与权重（*.joblib 未纳入 git）
+    shuju/                  现场导出的 5 分钟 Excel（未纳入 git；与 models/ 是兄弟目录）
 yyzj/
   config.py                从配置库构造 Config + 全部默认值
   config_store.py          中心配置库读写（faces/global_config/jobs/processes/audit_log）
   core/
-    algorithm_spec.py      算法注册表元数据（AlgorithmSpec）
+    algorithm_spec.py      算法注册表门面（实际清单在 algorithms/registry.py）
     algorithms.py          统一推理协议（Predictor）与加载入口
     data.py                按刀宽表读取、清洗、矩阵化
     quality.py             单刀数据检查规则
@@ -879,7 +883,7 @@ var/                       运行期数据（不入库，可删掉重建）
 多工作面部署分两层：
 
 - **中心配置库 `config/yyzj.db`**：
-- `global_config`：`app/paths/clean/alerts/review/algorithm/lightgbm/pinn/pb_hgb/train/recognizer_train/server` 各一段 JSON；
+- `global_config`：`app/paths/clean/alerts/algorithm/review/train/recognizer_train/server/lightgbm/pb_hgb/pinn` 各一段 JSON；
 - `faces`：工作面基本信息、OPC、识别参数、算法开关；
 - `jobs/processes/audit_log`：任务、子进程与高风险操作记录；
 - 页面是唯一编辑入口；首页右上角“设置 → 通用参数”保存后需重启 `serve`。
@@ -983,9 +987,9 @@ var/                       运行期数据（不入库，可删掉重建）
 | `RecognizerCfg` | `id`、`state`、`decision_minutes`、`start_cut`、`base_distance_m`、`maintenance_start_hour/end_hour`、`pressure_min/max`、`fill_value`、`threshold`、`min_gap_bins`、`valid_ratio_min` | 切刀识别内核参数；由 `faces` 表记录覆盖；模型路径由 `recognizer/registry.py` 解析 |
 | `RecognizerTrainCfg` | `min_cuts=50`、`min_days=3`、`warn_below_cuts=100`、`holdout_ratio=0.2`、`n_estimators=300`、`max_depth=18`、`keep_versions=5` | 按面识别模型训练门槛、回放切分与版本保留 |
 | `AlgorithmCfg` | `RF_LSTM=true`、`LightGBM=true`、`PINN=true`、`PB_HGB=true` | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表 |
-| `PbHgbCfg` | `half_life=22.0`、`hgb_max_iter=200`、`hgb_learning_rate=0.08`、`hgb_max_leaf_nodes=31`、`hgb_min_samples_leaf=40`、`hgb_l2=1.0`、`low_quantile=0.1`、`high_quantile=0.9`、`conformal_q=None` | PB_HGB 训练超参（`PB_HGB/models.py`）；在“设置 → 通用参数 → PB_HGB”修改，改后需重训 PB_HGB |
+| `PbHgbCfg` | `half_life=22.0`、`hgb_max_iter=200`、`hgb_learning_rate=0.08`、`hgb_max_leaf_nodes=31`、`hgb_min_samples_leaf=40`、`hgb_l2=1.0`、`low_quantile=0.1`、`high_quantile=0.9`、`conformal_q=None` | PB_HGB 训练超参（`algorithms/pb_hgb/models.py`）；在“设置 → 通用参数 → PB_HGB”修改，改后需重训 PB_HGB |
 | `ReviewCfg` | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50` | 数据检查阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警；在“设置 → 通用参数 → 审核规则”修改 |
-| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、候选版本推荐与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `RF_LSTM/models.py`，`lags` 会随模型包保存，改它需要重训 |
+| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、候选版本推荐与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `algorithms/rf_lstm/models.py`，`lags` 会随模型包保存，改它需要重训 |
 | `ServerCfg` | `allowed_origins=[]` | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加 |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）

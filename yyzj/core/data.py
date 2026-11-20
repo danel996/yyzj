@@ -92,7 +92,7 @@ def _history_info(fmt: str, cut_no, distance, cut_time, values, *,
     v = np.asarray(values, dtype=float)
     total = v.size
     missing = float(np.mean(~np.isfinite(v))) if total else 0.0
-    # 与 PINN/LightGBM 的口径一致：非有限值或 <=0 视为无效/未初撑
+    # 与各算法口径一致：非有限值或 <=0 视为无效/未初撑
     invalid = float(np.mean(~np.isfinite(v) | (v <= 0))) if total else 0.0
     d = np.asarray(distance, dtype=float)
     finite_d = d[np.isfinite(d)]

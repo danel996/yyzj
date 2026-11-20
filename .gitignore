@@ -23,13 +23,13 @@ packages/
 # 日志
 *.log
 
-# 算法包独立开发环境（RF_LSTM/.pixi 等，约 GB 级，设备本地重建）
-*/.pixi/
+# 算法包独立开发环境（algorithms/rf_lstm/.pixi 等，约 GB 级，设备本地重建）
+algorithms/*/.pixi/
 
 # PINN 运行输出（预测结果，可重新生成）
-PINN/outputs/
+algorithms/pinn/outputs/
 # PINN 预处理缓存（键含数据文件 stat，可重新生成）
-PINN/artifacts/cache/preproc_*.npz
+algorithms/pinn/artifacts/cache/preproc_*.npz
 
 # ===== 工具 / 系统 =====
 # Reasonix 会话元数据
@@ -41,11 +41,11 @@ Thumbs.db
 desktop.ini
 
 # ===== PB_HGB 独立代码（源码入库，数据与预训练权重不入库）=====
-PB_HGB/shuju/
-PB_HGB/models/*.joblib
+algorithms/pb_hgb/shuju/
+algorithms/pb_hgb/models/*.joblib
 
 # PB_HGB 演示/导出的中间输出
-PB_HGB/*.csv
+algorithms/pb_hgb/*.csv
 
 # 中心配置库（运行时生成）
 config/

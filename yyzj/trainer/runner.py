@@ -2,7 +2,7 @@
 
 trainer daemon 负责把面级任务分发给线程；每个任务再用这个模块启动
 ``python -m yyzj.trainer worker`` 子进程。算法之间不共享解释器，TensorFlow /
-PyTorch / LightGBM 的全局状态互不影响，取消和崩溃也更可控。
+各算法重型框架的全局状态互不影响，取消和崩溃也更可控。
 """
 from __future__ import annotations
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from PB_HGB import bundle as hb
-from PB_HGB import models
-from PB_HGB.predictor import PbHgbPredictor
+from algorithms.pb_hgb import bundle as hb
+from algorithms.pb_hgb import models
+from algorithms.pb_hgb.predictor import PbHgbPredictor
 from tests._util import load_test_config
 from yyzj.core.algorithm_spec import ALGORITHM_SPECS
 from yyzj.core.algorithms import enabled_algorithms
@@ -46,7 +46,7 @@ def test_pb_hgb_registered_and_enabled(tmp_path):
     cfg = _cfg(tmp_path)
     assert set(enabled_algorithms(cfg)) >= {"RF_LSTM", "LightGBM", "PINN", "PB_HGB"}
     spec = ALGORITHM_SPECS["PB_HGB"]
-    assert spec.package == "PB_HGB"
+    assert spec.package == "algorithms.pb_hgb"
     assert {"hgb.joblib", "low.joblib", "high.joblib", "meta.json"} <= set(spec.required_files)
 
 

@@ -1,0 +1,25 @@
+# 算法包独立开发环境：在 algorithms/pinn/ 目录下运行 pixi install / pixi run
+[workspace]
+name = "yyzj-pinn"
+channels = ["conda-forge"]
+platforms = ["win-64"]
+version = "0.1.0"
+
+[tasks]
+run = { cmd = "python main.py", env = { PYTHONPATH = "../.." } }
+
+[dependencies]
+python = "3.10.9.*"
+
+[pypi-dependencies]
+numpy = "==2.2.6"
+pandas = "==2.3.3"
+scipy = "==1.15.3"
+scikit-learn = "==1.7.2"
+torch = "==2.5.1"
+joblib = ">=1.3"
+tomli = "==2.5.0"
+openpyxl = "==3.1.5"
+
+[pypi-options]
+index-url = "https://pypi.org/simple"

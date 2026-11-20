@@ -20,6 +20,14 @@ def _check_cancel(cancel=None):
         raise Cancelled("任务已请求取消")
 
 
+def _config_value(cfg: Config, dotted: str):
+    """读取 ``pinn.min_cuts`` 这类配置路径；供 registry 声明可调的预检阈值。"""
+    value = cfg
+    for part in dotted.split("."):
+        value = getattr(value, part)
+    return value
+
+
 REVIEW_MODES = ("hybrid", "manual")
 KEEP_VERSIONS = 20
 SYNTHETIC_SOURCES = ("sim", "mock")
@@ -195,31 +203,40 @@ def train_initial(cfg: Config, db: Db, algorithm: str = DEFAULT_MAIN, *,
     """在历史数据已导入的前提下训练一个算法的初始版本。
 
     这个函数不导入历史，可以在独立 worker 子进程中调用；bootstrap 和并行
-    调度共用它。PINN 默认按面训练，只有显式迁移时才导入旧包。
+    调度共用它。支持 bootstrap_import 的算法可自行决定是否导入旧包。
     """
     _check_cancel(cancel)
     face = cfg.face.id
     if db.active_version(face, algorithm) and not force:
         log(f"{title(algorithm)} 已存在 active 模型，跳过（--force 可重新训练）")
         return None
-    if algorithm == "PINN":
+    spec = spec_of(algorithm)
+    min_cuts = int(spec.min_approved_cuts or 0)
+    if spec.min_approved_cuts_config:
+        min_cuts = int(_config_value(cfg, spec.min_approved_cuts_config) or 0)
+    if min_cuts:
         approved = int(db.count_status(face, APPROVED))
-        if approved < int(cfg.pinn.min_cuts):
-            raise RuntimeError(f"PINN 至少需要 {cfg.pinn.min_cuts} 刀审核通过数据，当前 {approved}")
+        if approved < min_cuts:
+            raise RuntimeError(f"{algorithm} 至少需要 {min_cuts} 刀审核通过数据，当前 {approved}")
 
     cuts = _algo_cuts(algorithm, db.all_cuts(face))
     plugin = _plugin(algorithm)
-    if hasattr(plugin, "bootstrap_import") and getattr(cfg.pinn, "migrate_pretrained", False):
+    bootstrap_import = getattr(plugin, "bootstrap_import", None)
+    if bootstrap_import is not None:
         version = db.next_version()
-        bundle, info = plugin.bootstrap_import(cfg, db, cfg.models_dir, version, log=log)
-        metrics = info.get("metrics") or {}
-        span = (int(info["train_from_cut"]), int(info["train_to_cut"]))
-        db.add_version(version, face, "candidate", "full", *span, bool(info.get("includes_sim")),
-                       metrics, info.get("note"), algorithm=algorithm)
-        db.activate_version(face, version)
-        db.add_event("model_updated", {"version": version, "algorithm": algorithm, "metrics": metrics})
-        log(f"{title(algorithm)} 模型 {version} 已上线")
-        return version
+        imported = bootstrap_import(cfg, db, cfg.models_dir, version, log=log)
+        if imported is not None:
+            _model, info = imported
+            metrics = info.get("metrics") or {}
+            span = (int(info["train_from_cut"]), int(info["train_to_cut"]))
+            db.add_version(version, face, "candidate", "full", *span,
+                           bool(info.get("includes_sim")), metrics, info.get("note"),
+                           algorithm=algorithm)
+            db.activate_version(face, version)
+            db.add_event("model_updated", {"version": version, "algorithm": algorithm,
+                                           "metrics": metrics})
+            log(f"{title(algorithm)} 模型 {version} 已上线")
+            return version
 
     ctx = _ctx(cfg, db, algorithm, cuts)
     if progress is not None:

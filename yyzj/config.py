@@ -13,9 +13,10 @@ import json
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass, field, fields, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, make_dataclass
 from pathlib import Path
 
+from algorithms.registry import ALGORITHM_SPECS, DEFAULT_ALGORITHM
 from yyzj.config_store import ConfigStore, default_config_db
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -218,7 +219,7 @@ class FaceProfile:
     source: SourceCfg
     recognizer: RecognizerCfg | None = None
     algorithms: list[str] | None = None
-    # 按面算法参数覆盖：clean/train/lightgbm/pinn/pb_hgb
+    # 按面算法参数覆盖：clean/review/train + registry 声明的算法 section
     overrides: dict[str, dict] = field(default_factory=dict)
     # 创建闭环状态：draft/configuring/history_ready/training/ready/failed
     onboarding: str = "draft"
@@ -227,28 +228,24 @@ class FaceProfile:
     revision: int = 0
 
 
-@dataclass
-class AlgorithmCfg:
-    """算法启用开关（[algorithm]）。
+def _algorithm_cfg_resolved(self) -> list[str]:
+    """按 registry 顺序解析出启用的算法名（未去重、未校验注册表）。"""
+    return [spec.name for spec in ALGORITHM_SPECS.values()
+            if getattr(self, spec.name, False)]
 
-    服务只加载启用集合内的算法，大屏的勾选列表也直接来自这里。
-    """
 
-    # 随机森林–长短期记忆网络堆叠集成回归模型
-    RF_LSTM: bool = True
-    # 轻量级梯度提升树
-    LightGBM: bool = True
-    # 物理信息神经网络
-    PINN: bool = True
-    # 物理基线（EWMA）+ HGB 残差修正模型
-    PB_HGB: bool = True
-    # 顶层预测/告警/评分使用的主算法；未启用时自动回退到第一个启用算法
-    primary: str = "RF_LSTM"
-
-    def resolved(self) -> list[str]:
-        """按固定顺序解析出启用的算法名（未去重、未校验注册表）。"""
-        return [name for name in ("RF_LSTM", "LightGBM", "PB_HGB", "PINN")
-                if getattr(self, name, False)]
+# 开关字段由算法注册表动态生成，保持 global_config.algorithm 的扁平 JSON 形状。
+AlgorithmCfg = make_dataclass(
+    "AlgorithmCfg",
+    [(spec.name, bool, field(default=spec.default_enabled))
+     for spec in ALGORITHM_SPECS.values()]
+    + [("primary", str, field(default=DEFAULT_ALGORITHM))],
+    namespace={
+        "resolved": _algorithm_cfg_resolved,
+        "__doc__": "算法启用开关（[algorithm]）；字段由 algorithms.registry 生成。",
+    },
+)
+AlgorithmCfg.__module__ = __name__
 
 
 @dataclass
@@ -487,10 +484,10 @@ class Config:
         c.source = copy.deepcopy(profile.source)
         c.recognizer = copy.deepcopy(profile.recognizer) if profile.recognizer else None
         if profile.algorithms is not None:
-            for name in ("RF_LSTM", "LightGBM", "PB_HGB", "PINN"):
+            for name in ALGORITHM_SPECS:
                 setattr(c.algorithm, name, name in profile.algorithms)
         # 按面算法参数覆盖：全局默认值 < face_config
-        for section in ("clean", "review", "train", "lightgbm", "pinn", "pb_hgb"):
+        for section in FACE_SECTIONS:
             data = (profile.overrides or {}).get(section)
             if section == "review" and isinstance(data, dict):
                 # 只允许现场噪声/制度类阈值下沉；阻塞类安全阈值保持全局。
@@ -589,7 +586,7 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
     if algorithms is not None:
         if not isinstance(algorithms, list):
             raise ValueError(f"{path}: algorithms 必须是数组")
-        allowed = {"RF_LSTM", "LightGBM", "PINN", "PB_HGB"}
+        allowed = set(ALGORITHM_SPECS)
         bad = [a for a in algorithms if a not in allowed]
         if bad:
             raise ValueError(f"{path}: 未注册的算法 {bad}")
@@ -598,8 +595,13 @@ def _profile_from_dict(data: dict, path: Path) -> tuple[FaceProfile, list[str]]:
     return FaceProfile(face=face, source=source, recognizer=recognizer, algorithms=algorithms), unknown
 
 
-GLOBAL_SECTIONS = ("app", "paths", "clean", "alerts", "algorithm", "lightgbm",
-                   "pinn", "pb_hgb", "review", "train", "recognizer_train", "server")
+ALGORITHM_CONFIG_SECTIONS = tuple(dict.fromkeys(
+    spec.config_section for spec in ALGORITHM_SPECS.values() if spec.config_section))
+BASE_GLOBAL_SECTIONS = ("app", "paths", "clean", "alerts", "algorithm", "review",
+                        "train", "recognizer_train", "server")
+GLOBAL_SECTIONS = tuple(dict.fromkeys(BASE_GLOBAL_SECTIONS + ALGORITHM_CONFIG_SECTIONS))
+# 允许按工作面覆盖的 section：基础 section + 各算法声明的参数 section。
+FACE_SECTIONS = tuple(dict.fromkeys(("clean", "review", "train") + ALGORITHM_CONFIG_SECTIONS))
 
 # 允许按工作面覆盖的审核参数：现场噪声/制度类。
 # max_invalid_ratio / max_over_range / max_excluded_ratio / pending_block_alert

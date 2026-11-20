@@ -22,7 +22,6 @@ from yyzj.core.evaluate import metrics
 from yyzj.core.quality import BLOCKING, check_cut
 from yyzj.storage.db import Db, now, to_json_values
 from yyzj.trainer.core import REVIEW_MODES, load_settings
-from RF_LSTM import features as fe
 
 log = logging.getLogger("yyzj.service")
 
@@ -274,7 +273,7 @@ class Service:
 
     def predict_from_history(self, history: list[dict], algorithm: str | None = None,
                              horizon: int = 1) -> tuple[np.ndarray, str]:
-        """history 入参推理；只有实现了 predict_history 的算法可用（当前 RF_LSTM、PB_HGB）。"""
+        """history 入参推理；只有实现了 predict_history 的算法可用。"""
         algorithm = algorithm or self.primary_alg()
         predictor, ver = self._require_model(algorithm)
         if not hasattr(predictor, "predict_history"):
@@ -684,7 +683,7 @@ class Service:
     # ---------- 状态 ----------
     def surface_forecast(self, algorithm: str | None = None,
                          horizons: tuple[int, ...] = tuple(range(1, 31))) -> dict:
-        """工作面压力分布的未来预测；按 algorithm 选择 RF_LSTM / LightGBM / PINN。
+        """工作面压力分布的未来预测；按 registry 中已加载的 algorithm 选择。
 
         默认返回未来 1–30 刀的连续递推，包含 10/20/30 刀：预测曲面必须从当前
         推进位置紧接实测末端，只给 10/20/30 三条会留下 9 刀的空档。

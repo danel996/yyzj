@@ -108,7 +108,7 @@
 
 **现象：** 内部 `predict_next` 支持 horizon=2..5，但对外接口不再暴露、前端未用，冠军/挑战者评分只覆盖一步预测。
 
-**已实施：** `POST /predict` 不再暴露 `horizon`；新增 `python -m RF_LSTM.horizon_eval`（`pixi run eval-horizon`），
+**已实施：** `POST /predict` 不再暴露 `horizon`；新增 `python -m algorithms.rf_lstm.horizon_eval`（`pixi run eval-horizon`），
 在固定留出段上计算 horizon 1–5 的 MAE，对比沿用上一刀与支架均值两条基线，可导出 CSV。
 
 **待办：** 先执行 `bootstrap.bat` 生成 v0001，再运行：

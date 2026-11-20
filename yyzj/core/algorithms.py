@@ -1,10 +1,10 @@
 """算法注册表与统一推理协议。
 
 算法具体实现留在各自目录的 `plugin.py`：
-    RF_LSTM/plugin.py
-    LightGBM/plugin.py
-    PINN/plugin.py
-    PB_HGB/plugin.py
+    algorithms/rf_lstm/plugin.py
+    algorithms/lightgbm/plugin.py
+    algorithms/pinn/plugin.py
+    algorithms/pb_hgb/plugin.py
 
 统一协议按“目标刀”定义，服务层只按 base_cut 调用 `predict_for_cut`，
 多步曲面调用 `predict_horizons`。新增算法步骤见 `docs/算法接入指南.md`。
@@ -56,7 +56,7 @@ def primary_algorithm(cfg: Config) -> str:
     """顶层预测/告警/评分使用的主算法。
 
     优先使用 `[algorithm].primary`；如果它未注册或未启用，回退到本面第一个
-    启用算法；再没有就回退 DEFAULT_MAIN。这样 RF_LSTM 被关掉时不会静默
+    启用算法；再没有就回退 DEFAULT_MAIN。这样默认算法被关掉时不会静默
     产生空 top-level values。
     """
     enabled = enabled_algorithms(cfg)

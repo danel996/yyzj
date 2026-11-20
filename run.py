@@ -246,7 +246,7 @@ def cmd_reset(argv: list[str]) -> int:
 
 
 def cmd_eval_horizon(argv: list[str]) -> int:
-    from RF_LSTM.horizon_eval import main
+    from algorithms.rf_lstm.horizon_eval import main
     return main(argv) or 0
 
 

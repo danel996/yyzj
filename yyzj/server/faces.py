@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlparse
 
+from algorithms.registry import ALGORITHM_SPECS
 from yyzj.config import Config
 from yyzj.core.algorithms import enabled_algorithms
 from yyzj.maintenance import (clock_warning, in_maintenance, next_maintenance_end,
@@ -230,7 +231,7 @@ class FaceRegistry:
         rt.cfg.source = copy.deepcopy(profile.source)
         rt.cfg.recognizer = copy.deepcopy(profile.recognizer)
         if profile.algorithms is not None:
-            for name in ("RF_LSTM", "LightGBM", "PB_HGB", "PINN"):
+            for name in ALGORITHM_SPECS:
                 setattr(rt.cfg.algorithm, name, name in profile.algorithms)
         if revision is not None:
             rt.revision = int(revision)

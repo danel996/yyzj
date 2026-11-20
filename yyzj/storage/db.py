@@ -12,6 +12,8 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from algorithms.registry import DEFAULT_ALGORITHM
+
 APPROVED = ("approved", "auto_approved")
 
 SCHEMA = """
@@ -35,10 +37,10 @@ CREATE INDEX IF NOT EXISTS ix_gaps_face ON opc_gaps(face_id, started_at);
 CREATE TABLE IF NOT EXISTS model_versions (
     version TEXT PRIMARY KEY, face_id TEXT, status TEXT, mode TEXT, created_at TEXT,
     activated_at TEXT, train_from_cut INTEGER, train_to_cut INTEGER, includes_sim INTEGER,
-    metrics TEXT, note TEXT, algorithm TEXT NOT NULL DEFAULT 'RF_LSTM'
+    metrics TEXT, note TEXT, algorithm TEXT NOT NULL DEFAULT '__DEFAULT_ALGORITHM__'
 );
 CREATE TABLE IF NOT EXISTS predictions (
-    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT 'RF_LSTM',
+    face_id TEXT, target_cut INTEGER, algorithm TEXT NOT NULL DEFAULT '__DEFAULT_ALGORITHM__',
     base_cut INTEGER, model_version TEXT, vals TEXT, created_at TEXT, mae REAL, baseline_mae REAL,
     PRIMARY KEY (face_id, target_cut, algorithm)
 );
@@ -71,6 +73,7 @@ CREATE TABLE IF NOT EXISTS opc_minutes (
 );
 CREATE INDEX IF NOT EXISTS ix_opc_minutes_face ON opc_minutes(face_id, minute DESC);
 """
+SCHEMA = SCHEMA.replace("__DEFAULT_ALGORITHM__", DEFAULT_ALGORITHM)
 
 # 打开库时只比对关键表的列名。结构对不上说明程序与库不是同一次部署的，
 # 直接报错让人删掉工作面重新部署，不做任何自动修复。
@@ -537,7 +540,7 @@ class Db:
             return f"v{value:04d}"
 
     def add_version(self, version, face_id, status, mode, train_from_cut, train_to_cut, includes_sim,
-                    metrics, note=None, algorithm="RF_LSTM"):
+                    metrics, note=None, algorithm=DEFAULT_ALGORITHM):
         with self.conn() as c:
             c.execute("INSERT INTO model_versions (version, face_id, status, mode, created_at, train_from_cut,"
                       " train_to_cut, includes_sim, metrics, note, algorithm) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -554,20 +557,20 @@ class Db:
                           (version, face_id)).fetchone()
             if not r:
                 return False
-            alg = r[0] or "RF_LSTM"
+            alg = r[0] or DEFAULT_ALGORITHM
             # 只归档同一算法的旧 active，另一个算法的冠军不受影响
             c.execute("UPDATE model_versions SET status='archived' WHERE face_id=? AND algorithm=?"
                       " AND status='active'", (face_id, alg))
             c.execute("UPDATE model_versions SET status='active', activated_at=? WHERE version=?", (now(), version))
             return True
 
-    def active_version(self, face_id, algorithm="RF_LSTM") -> dict | None:
+    def active_version(self, face_id, algorithm=DEFAULT_ALGORITHM) -> dict | None:
         with self.conn() as c:
             r = c.execute("SELECT * FROM model_versions WHERE face_id=? AND algorithm=? AND status='active'",
                           (face_id, algorithm)).fetchone()
             return self._ver_row(r) if r else None
 
-    def latest_version(self, face_id, algorithm="RF_LSTM") -> dict | None:
+    def latest_version(self, face_id, algorithm=DEFAULT_ALGORITHM) -> dict | None:
         with self.conn() as c:
             r = c.execute("SELECT * FROM model_versions WHERE face_id=? AND algorithm=? ORDER BY version DESC"
                           " LIMIT 1", (face_id, algorithm)).fetchone()
@@ -588,7 +591,7 @@ class Db:
             c.executemany("DELETE FROM model_versions WHERE version=?", [(v,) for v in versions])
 
     # ---------- predictions ----------
-    def save_prediction(self, face_id, target_cut, base_cut, version, values, algorithm="RF_LSTM"):
+    def save_prediction(self, face_id, target_cut, base_cut, version, values, algorithm=DEFAULT_ALGORITHM):
         with self.conn() as c:
             # 已评分的预测是“当初对该刀做的预测”，属于历史记录，不能再被覆盖：
             # 热加载与新刀接入并发时，晚到的一次重新预测会用 INSERT OR REPLACE 清掉已写入的 mae
@@ -607,7 +610,7 @@ class Db:
         d["values"] = _loads(d.pop("vals"))
         return d
 
-    def get_prediction(self, face_id, target_cut, algorithm="RF_LSTM") -> dict | None:
+    def get_prediction(self, face_id, target_cut, algorithm=DEFAULT_ALGORITHM) -> dict | None:
         with self.conn() as c:
             r = c.execute("SELECT * FROM predictions WHERE face_id=? AND target_cut=? AND algorithm=?",
                           (face_id, int(target_cut), algorithm)).fetchone()
@@ -618,7 +621,7 @@ class Db:
         with self.conn() as c:
             rows = c.execute("SELECT * FROM predictions WHERE face_id=? AND target_cut=?",
                              (face_id, int(target_cut))).fetchall()
-        return {r["algorithm"] or "RF_LSTM": self._pred_row(r) for r in rows}
+        return {r["algorithm"] or DEFAULT_ALGORITHM: self._pred_row(r) for r in rows}
 
     def prediction_peaks(self, face_id, algorithm, from_cut, to_cut) -> dict[int, float]:
         """指定刀号区间内每次预测的峰值压力；首页迷你曲线用，一次查询取全。"""
@@ -635,12 +638,12 @@ class Db:
                 out[int(row["target_cut"])] = round(max(nums), 2)
         return out
 
-    def score_prediction(self, face_id, target_cut, mae, baseline_mae, algorithm="RF_LSTM"):
+    def score_prediction(self, face_id, target_cut, mae, baseline_mae, algorithm=DEFAULT_ALGORITHM):
         with self.conn() as c:
             c.execute("UPDATE predictions SET mae=?, baseline_mae=? WHERE face_id=? AND target_cut=? AND algorithm=?",
                       (mae, baseline_mae, face_id, int(target_cut), algorithm))
 
-    def live_mae(self, face_id, n=30, algorithm="RF_LSTM") -> dict:
+    def live_mae(self, face_id, n=30, algorithm=DEFAULT_ALGORITHM) -> dict:
         """最近 n 次该算法预测的实测 MAE；必须按算法过滤，否则会变成两算法混在一起的均值。"""
         with self.conn() as c:
             r = c.execute("SELECT AVG(mae), AVG(baseline_mae), COUNT(*) FROM (SELECT mae, baseline_mae FROM"

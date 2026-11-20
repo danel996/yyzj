@@ -26,7 +26,7 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 | 解释器   | 项目自带 `.pixi/envs/default/python.exe`（Python 3.10.9，含 TensorFlow 2.20 / scikit-learn / FastAPI 等全部依赖） |
 | 体积     | 整个项目约 **2.3 GB**，其中 `.pixi/` 约 2.0 GB、`web/node_modules` 约 250 MB（可删）                              |
 | 操作系统 | Windows 10 / 11 64 位。运行库（MSVC vcruntime、UCRT）已随 `.pixi` 一并携带                                        |
-| Node.js  | **不需要**。前端产物 `web/dist` 已随项目提供                                                                      |
+| Node.js  | **不需要**（除非开发/修改前端）。前端产物 `web/dist` 已随项目提供，打包脚本会原样带上                            |
 
 **只使用 `.pixi/envs/default/python.exe`**：`.bat` 直接调用它，找不到就报错退出，不会回退到系统 `python`。
 手工执行命令时请写完整路径：
@@ -113,7 +113,7 @@ OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → �
 | `python run.py serve --opc-mode active`            | 只连接当前工作面；切换面时停止旧 OPC 连接、启动新连接                                        |
 | `python run.py sim`  | 启动 OPC UA mock：逐刀回放 40109 第 401–422 刀真实数据；启动后等待 serve 发出开始指令 |
 | `python run.py eval-horizon --csv var/horizon.csv` | 多步预测误差增长评估，仅研究用，不对外                                                      |
-| `python run.py web-build`                          | 构建前端（需 Node.js；首次会自动 `npm install`）                                            |
+| `python run.py web-build`                          | 构建前端（仅开发/修改前端后需要；需 Node.js，首次会自动 `npm install`）                      |
 
 `web/dist` 不存在时 `serve` 只提供 API，并在启动日志中提示先执行 `web-build`（或 `cd web && npm install && npm run build`）。
 
@@ -182,9 +182,9 @@ pixi run sim          # 启动 OPC UA mock（本地演示）
 pixi run serve        # 大屏 + API，http://127.0.0.1:8000/
 pixi run trainer      # 训练器守护进程
 pixi run reset        # 清空 var/
-pixi run web-install  # 安装前端依赖
-pixi run web-dev      # 前端开发服务器
-pixi run web-build    # 构建 web/dist
+pixi run web-install  # 可选：仅开发/修改前端时安装依赖
+pixi run web-dev      # 可选：前端开发服务器
+pixi run web-build    # 可选：仅改前端后重建 web/dist
 ```
 
 需要交互式环境时：
@@ -198,7 +198,7 @@ python run.py check
 
 - 仓库里如果已经带了 `.pixi/`，`pixi install` 会复用它，不会重复下载；只有 `.pixi/` 缺失或 `pixi.lock` 变化时才需要重建。
 - 当前 `pixi.toml` 的 `platforms` 只有 `win-64`。如果要在 Linux/macOS 上用 pixi，需要先在 `pixi.toml` 的 `platforms` 中加入对应平台（如 `linux-64`、`osx-arm64`）再执行 `pixi install`。
-- 前端依赖不由 pixi 管理，需要单独安装 Node.js 20.19+ 后执行 `pixi run web-install` 或 `npm --prefix web install`。
+- 前端依赖安装是**可选的**：只有开发/修改前端时才需要单独安装 Node.js 20.19+ 并执行 `pixi run web-install` 或 `npm --prefix web install`。仅改后端、训练或打包时不需要安装前端依赖，打包脚本会直接带上仓库中已有的 `web/dist`。
 
 #### 1.6.3 方式 B：pip + venv（备用）
 
@@ -230,13 +230,15 @@ python run.py check
 - `requirements.txt` 与 `pixi.toml` 版本一致；如果只改依赖，优先改 `pixi.toml` 并让 pixi 重新锁定，避免两套环境漂移。
 - 首次安装 TensorFlow、PyTorch、scikit-learn 等依赖体积较大，建议使用上面的官方 PyPI 索引。
 
-#### 1.6.4 前端开发
+#### 1.6.4 前端开发（可选）
 
-前端是独立的 Vite + Vue3 工程，不使用 Python 环境：
+前端是独立的 Vite + Vue3 工程，不使用 Python 环境。**只有开发/修改前端时才需要本节**；
+仅改后端、训练逻辑或打包时不需要安装 Node.js 和前端依赖，`package-dev.bat` / `package-deploy.bat`
+会直接带上仓库中已有的 `web/dist`。
 
 ```bash
 cd web
-npm install
+npm install       # 仅首次或依赖变化时
 npm run dev       # http://localhost:5173，/api 与 /ws 代理到 8000
 npm run build     # 产物 web/dist，由 serve 直接托管
 npm run typecheck
@@ -249,6 +251,9 @@ Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
 前端构建产物由 serve 托管，并带有固定的交付策略：`/assets/*` 长缓存、`index.html` 每次校验、
 文本资源 gzip。因此 **重新构建后普通刷新即可生效，不需要强制刷新**；旧页面请求到已删除 chunk 时，
 路由会提示并自动刷新一次。
+
+> 打包脚本只负责收集 `web/dist`，不会自动构建。修改 `web/src` 后请先执行 `npm run build`，
+> 否则打出来的包仍是旧的前端产物。
 
 #### 1.6.5 开发与现场部署对照
 

@@ -12,6 +12,7 @@
           <el-radio value="opcua">40108 现场 OPC</el-radio>
           <el-radio value="40086">40086 演示（221 架，40108 数据）</el-radio>
           <el-radio value="40109">40109 演示（172 架）</el-radio>
+          <el-radio value="40180">40180 演示（221 架，标定验收）</el-radio>
         </el-radio-group>
       </el-form-item>
       <el-form-item label="工作面名称">
@@ -92,7 +93,7 @@ const creating = ref(false);
 const errors = ref<string[]>([]);
 const fieldPreset = facePreset('alz');
 const form = reactive({
-  source_kind: 'opcua' as 'opcua' | '40086' | '40109',
+  source_kind: 'opcua' as 'opcua' | '40086' | '40109' | '40180',
   name: '',
   n_supports: fieldPreset.n_supports,
   step_m: fieldPreset.step_m,
@@ -109,10 +110,11 @@ const demoPreset = computed(() =>
 );
 
 /** 切换数据源时套用对应预设的几何参数；mock 关闭检修窗口（连续回放）。 */
-const autoNames: Record<'opcua' | '40086' | '40109', string> = {
+const autoNames: Record<'opcua' | '40086' | '40109' | '40180', string> = {
   opcua: '40108 现场',
   '40086': '40086 演示',
-  '40109': '40109 演示'
+  '40109': '40109 演示',
+  '40180': '40180 演示'
 };
 
 function onSourceKind() {
@@ -179,7 +181,8 @@ function buildPayload(recognizerId: string): FacePayload {
           tag: demo.tag,
           url: demo.url,
           // 演示出刀间隔取预设默认值，之后在“配置 OPC”里改
-          demo_cut_seconds: demo.demo_cut_seconds
+          demo_cut_seconds: demo.demo_cut_seconds,
+          demo_interval_seconds: demo.demo_interval_seconds
         }
       : {}),
     name: form.name.trim(),

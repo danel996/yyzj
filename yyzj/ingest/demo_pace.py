@@ -37,6 +37,7 @@ STATE_NODE = "demo/state"
 STATE_LABELS = {
     "waiting": "等待开始",
     "running": "回放中",
+    "paused": "已暂停（等待标定）",
     "finished": "已放完",
     "out_of_range": "起始刀超出回放范围",
 }

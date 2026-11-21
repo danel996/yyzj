@@ -93,6 +93,34 @@ describe('face presets', () => {
     expect(payload.recognizer.maintenance_end_hour).toBe(0);
   });
 
+  it('40180 preset accelerates the calibration acceptance run', () => {
+    const preset = facePreset('40180');
+    expect(preset.n_supports).toBe(221);
+    expect(preset.step_m).toBe(1);
+    expect(preset.tag).toBe('mock');
+    expect(preset.url).toBe('opc.tcp://127.0.0.1:40180');
+    expect(preset.demo_cut_seconds).toBe(5);
+    expect(preset.demo_interval_seconds).toBe(3600);
+    expect(preset.refresh_seconds).toBe(Number((5 / 6).toFixed(3)));
+    expect(preset.recognizer_id).toBe('40180-20261121');
+
+    const payload = blankFacePayload({
+      n_supports: preset.n_supports,
+      step_m: preset.step_m,
+      tag: preset.tag,
+      url: preset.url,
+      demo_cut_seconds: preset.demo_cut_seconds,
+      demo_interval_seconds: preset.demo_interval_seconds,
+      recognizer_id: preset.recognizer_id
+    });
+    expect(payload.source.demo_cut_seconds).toBe(5);
+    expect(payload.source.demo_interval_seconds).toBe(3600);
+    expect(payload.source.refresh_seconds).toBe(preset.refresh_seconds);
+    expect(payload.recognizer.id).toBe('40180-20261121');
+    expect(payload.recognizer.maintenance_start_hour).toBe(0);
+    expect(payload.recognizer.maintenance_end_hour).toBe(0);
+  });
+
   it('never puts a demo cut interval on a field face', () => {
     const payload = blankFacePayload({ tag: 'opcua', demo_cut_seconds: 30 });
     expect(payload.source.demo_cut_seconds).toBe(0);
@@ -100,7 +128,7 @@ describe('face presets', () => {
   });
 
   it('exposes all presets in a stable order', () => {
-    expect(FACE_PRESETS.map((item) => item.key)).toEqual(['alz', '40086', '40109']);
+    expect(FACE_PRESETS.map((item) => item.key)).toEqual(['alz', '40086', '40109', '40180']);
   });
 });
 

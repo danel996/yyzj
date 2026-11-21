@@ -1,0 +1,2291 @@
+# comet-execution: managed-run
+change_id: c8b704e4-308a-4881-ba6f-9bfbbbf91878
+workflow: full
+language: zh-CN
+phase: archive
+context_compression: off
+build_mode: autonomous
+build_pause: null
+subagent_dispatch: null
+tdd_mode: tdd
+review_mode: standard
+isolation: current
+verify_mode: null
+auto_transition: true
+base_ref: c161d3aa102f1609aadd750b56ba1eaddbefa907
+design_doc: openspec/changes/archive/2026-11-21-mock-40180-calibration-test/design.md
+plan: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+verify_result: pass
+verify_failures: 0
+verification_report: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+branch_status: pending
+created_at: 2026-11-21
+verified_at: 2026-11-21
+archive_confirmation: confirmed
+archived: true
+bound_branch: master
+run_checkpoint:
+  schema: comet.workflow-run-checkpoint.v2
+  hash: cfa0c5bc69123c7136a16ec9b9c00231939d514a4bf00180c18b578b4371959c
+  run:
+    protocolVersion: 1
+    schemaVersion: 1
+    runId: mock-40180-calibration-test
+    revision: 1
+    workflow:
+      id: comet-classic-full
+      version: "2"
+      hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+    definitionHashes:
+      '["comet-classic-full","2"]': 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+    initialStateHash: 92ff012754169a26b971bd2954acf10f944331e371eb759508f35d72a4b4865d
+    input:
+      change: mock-40180-calibration-test
+      changeDir: openspec/changes/mock-40180-calibration-test
+      workspaceBaseline:
+        ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+    state:
+      archiveConfirmation: confirmed
+      archived: true
+      autoTransition: true
+      baseRef: c161d3aa102f1609aadd750b56ba1eaddbefa907
+      boundBranch: master
+      branchStatus: pending
+      buildMode: autonomous
+      buildPause: null
+      checkEpoch: 6
+      classicMigration: null
+      classicProfile: null
+      contextCompression: off
+      createdAt: 2026-11-21
+      designDoc: openspec/changes/archive/2026-11-21-mock-40180-calibration-test/design.md
+      directOverride: false
+      handoffContext: openspec/changes/archive/2026-11-21-mock-40180-calibration-test/proposal.md
+      handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+      isolation: current
+      language: zh-CN
+      phase: archive
+      plan: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+      reviewMode: standard
+      subagentDispatch: null
+      tddMode: tdd
+      verificationReport: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+      verifiedAt: 2026-11-21
+      verifyFailures: 0
+      verifyMode: null
+      verifyResult: pass
+      workflow: full
+    status: running
+    sequence: 20
+    actions:
+      - attempt: 1
+        claim:
+          executorId: comet-classic-guard
+          token: portable-7dab722d4835d0ed67e7067b9a230676a8ae9f0ca0f877664c0cdbb67b573d11
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:1
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+        outcome:
+          actionId: mock-40180-calibration-test:1
+          attempt: 1
+          claimToken: portable-7dab722d4835d0ed67e7067b9a230676a8ae9f0ca0f877664c0cdbb67b573d11
+          inputHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+          outcomeId: f7ba49dd-b966-4606-abc0-960b6fb1e9ee
+          output:
+            event: open-complete
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 720709352a177506f6928cb59163fc00e9312f1463a88bf3eeeab920777f44ee
+            outcomeId: f7ba49dd-b966-4606-abc0-960b6fb1e9ee
+        reconciliations: []
+        ref: comet-open
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.open
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-open-revalidate
+          token: portable-a128c10c84297258b78eb0117ca758c1ade60d846a2e58227324762fdf2676ed
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:4
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 087762f9b1f289efc2aceea607759f572e23d9bd7614b1abd5aa3bbbc77d9f02
+        outcome:
+          actionId: mock-40180-calibration-test:4
+          attempt: 1
+          claimToken: portable-a128c10c84297258b78eb0117ca758c1ade60d846a2e58227324762fdf2676ed
+          inputHash: 087762f9b1f289efc2aceea607759f572e23d9bd7614b1abd5aa3bbbc77d9f02
+          outcomeId: mock-40180-calibration-test:4:1:executor-result
+          output:
+            contentHash: 087762f9b1f289efc2aceea607759f572e23d9bd7614b1abd5aa3bbbc77d9f02
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: db4e1de347723e3c8edae9db0e662433bc8dc1f2f4b8095339cdb8176a88c920
+            outcomeId: mock-40180-calibration-test:4:1:executor-result
+        reconciliations: []
+        ref: classic-open-revalidate
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.open.revalidate
+        type: call_tool
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          token: portable-dacdb482c9ce32721da841910a993081c9383b16c34103aeb86fc2fa861d2bbb
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:5
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+        outcome:
+          actionId: mock-40180-calibration-test:5
+          attempt: 1
+          claimToken: portable-dacdb482c9ce32721da841910a993081c9383b16c34103aeb86fc2fa861d2bbb
+          inputHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+          outcomeId: 85b724fb-831d-4731-8f21-4af357f1973f
+          output:
+            handoffContext: openspec/changes/mock-40180-calibration-test/proposal.md
+            handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+            proposal: 40180 验收采用独立 mock 与独立识别器：拆分 40108 前 800 刀历史、801-1025 刀回放；mock 墙钟 5
+              秒一刀，先播 801-900 后写 -1 暂停，标定 900 后从 901 恢复，951-1000 固定 2.5 MPa 停机 50
+              个间隔；新快照识别器增加全帧低于 5 MPa 时忽略的门控；40180 预设业务间隔 1 小时/刀；只训练
+              LightGBM，完整验收 30 分钟内完成；热力图保持灰色停机带。放弃改造 40086
+              mock、复用现有面和修改共享识别器，原因是回归风险、历史刀数不符或会改变既有演示行为。Spec Patch 无新增，需求已写入两个
+              delta specs。
+            requirementsEvidence:
+              ref: openspec/changes/mock-40180-calibration-test
+            sourceEvidence:
+              ref: openspec/changes/mock-40180-calibration-test
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: d0a1ad2824e7e0d3007f27df24e107717c3fb9e04803a39210e57a83883650b3
+            outcomeId: 85b724fb-831d-4731-8f21-4af357f1973f
+        reconciliations: []
+        ref: comet-design
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.design.handoff
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          token: portable-0b99be69c22ba5e3d688f2e0a7bb14b933e7ecc438a90ccfb6abc862287c3fa2
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:7
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+        outcome:
+          actionId: mock-40180-calibration-test:7
+          attempt: 1
+          claimToken: portable-0b99be69c22ba5e3d688f2e0a7bb14b933e7ecc438a90ccfb6abc862287c3fa2
+          inputHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+          outcomeId: f6dc306d-eacf-47c2-9f50-04f623975471
+          output:
+            designDoc: openspec/changes/mock-40180-calibration-test/design.md
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 0af5eef15eb0aa928cedbc48ab678b3fbfdad844988a68c7819adb149500c08d
+            outcomeId: f6dc306d-eacf-47c2-9f50-04f623975471
+        reconciliations: []
+        ref: comet-design
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.design.document
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          token: portable-2fb7cf300ff8856cdaa1784270432ab825045adbe3c3d7fe7dfbaf52fc344e56
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:9
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 2f6b22ccbda0d33befcfee0975a6f2c30b59d2ff2bf09462698009153091b1c3
+        outcome:
+          actionId: mock-40180-calibration-test:9
+          attempt: 1
+          claimToken: portable-2fb7cf300ff8856cdaa1784270432ab825045adbe3c3d7fe7dfbaf52fc344e56
+          inputHash: 2f6b22ccbda0d33befcfee0975a6f2c30b59d2ff2bf09462698009153091b1c3
+          outcomeId: 0ea8b190-5329-4b07-ae80-8feb5f6e0e25
+          output:
+            boundBranch: master
+            buildMode: autonomous
+            directOverride: false
+            isolation: current
+            reviewMode: standard
+            subagentDispatch: null
+            tddMode: tdd
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 554f2c254c52f4c5ec849063d245084186dab32814e58903fd0b0e9f06008183
+            outcomeId: 0ea8b190-5329-4b07-ae80-8feb5f6e0e25
+        reconciliations: []
+        ref: comet-build
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.build.configure
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          token: portable-199113bcd6878124ed47da499b2103b61867dbbf0517fa6766ca36755c5e0927
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:11
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+        outcome:
+          actionId: mock-40180-calibration-test:11
+          attempt: 1
+          claimToken: portable-199113bcd6878124ed47da499b2103b61867dbbf0517fa6766ca36755c5e0927
+          inputHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+          outcomeId: ff05a4bb-8366-4676-a543-3da8ccb27b6c
+          output:
+            designEvidence:
+              contentHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+              ref: openspec/changes/mock-40180-calibration-test/design.md
+            plan: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+            planEvidence:
+              contentHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+              ref: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 485be67454b04d3e1c3c3368562b9a5d59bc2f677715154bec7da280f785744e
+            outcomeId: ff05a4bb-8366-4676-a543-3da8ccb27b6c
+        reconciliations: []
+        ref: comet-build
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.build.plan
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          sessionId: classic-builder/mock-40180-calibration-test:13/1
+          token: portable-252d2c5a0127bf667e815c3f609292d5402d0cced889e7c9590aa1714303ed18
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:13
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 7764407a12f87e59d4c7ba8a209eb3bacb504a7608894772533441724ebb0e0f
+        outcome:
+          actionId: mock-40180-calibration-test:13
+          attempt: 1
+          claimToken: portable-252d2c5a0127bf667e815c3f609292d5402d0cced889e7c9590aa1714303ed18
+          inputHash: 7764407a12f87e59d4c7ba8a209eb3bacb504a7608894772533441724ebb0e0f
+          outcomeId: dff41ca4-d290-4b84-a0d8-a1387305d81b
+          output:
+            checks:
+              - name: pytest 40180 focused suite
+                note: "tests/test_split_40180.py tests/test_recognizer_40180.py
+                  tests/test_accept_40180.py tests/test_mock_opcua_40180.py
+                  tests/test_recognizer_plugins.py: 49 passed"
+                result: passed
+              - name: pytest full suite
+                note: "python -m pytest -q: 296 passed, 1 skipped in 77s"
+                result: passed
+              - name: npm web test
+                note: 16 files, 94 tests passed
+                result: passed
+              - name: npm web typecheck
+                note: vue-tsc --noEmit, exit 0
+                result: passed
+              - name: run.py check
+                note: 4 recognizers, 40180 smoke passed, exit 0
+                result: passed
+              - name: scripts/accept_40180.py full scenario
+                note: "PASS, 1083.3s (<30min); face-0029; max_cut=950; 901-950 present; no 951+;
+                  gap 800->900; heatmap stalled=309; serve/mock logs no ERROR
+                  and no mock mismatch. Report:
+                  var/acceptance-40180-20261121-222159/report.md"
+                result: passed
+            event: build-complete
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 8290e4b10c49cecd9d67368a4b29076c0bed15b390e671d40526770e6637aefa
+            outcomeId: dff41ca4-d290-4b84-a0d8-a1387305d81b
+        reconciliations: []
+        ref: comet-build
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.build.execute
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-guard
+          token: portable-14cb01315d8be6960686d335a7655bbec28cdeff4ec5d2a00beac8d7efe0a2c8
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:14
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 40e7ef802215e60b39bcd923c4f9195503b9de1268498f74e121389da1035844
+        outcome:
+          actionId: mock-40180-calibration-test:14
+          attempt: 1
+          claimToken: portable-14cb01315d8be6960686d335a7655bbec28cdeff4ec5d2a00beac8d7efe0a2c8
+          inputHash: 40e7ef802215e60b39bcd923c4f9195503b9de1268498f74e121389da1035844
+          outcomeId: b90fb0a7-a28a-4233-95f4-12fbb18e1cd1
+          output:
+            checks:
+              - name: pytest 40180 focused suite
+                note: "tests/test_split_40180.py tests/test_recognizer_40180.py
+                  tests/test_accept_40180.py tests/test_mock_opcua_40180.py: 28
+                  passed (final); earlier plugin suite 49 passed"
+                result: passed
+              - name: pytest full suite
+                note: "python -m pytest -q: 296 passed, 1 skipped in 77s"
+                result: passed
+              - name: npm web test
+                note: 16 files, 94 tests passed
+                result: passed
+              - name: npm web typecheck
+                note: vue-tsc --noEmit, exit 0
+                result: passed
+              - name: npm web build
+                note: vite build, exit 0
+                result: passed
+              - name: run.py check
+                note: 4 recognizers, 40180 smoke passed, exit 0
+                result: passed
+              - name: scripts/accept_40180.py full scenario
+                note: "PASS, 1083.3s (<30min); face-0029; max_cut=950; 901-950 present; no 951+;
+                  gap 800->900; heatmap stalled=309; serve/mock logs no ERROR
+                  and no mock mismatch. Report:
+                  var/acceptance-40180-20261121-222159/report.md"
+                result: passed
+            event: verification-ready
+            verificationReport: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 8ed6483fe9b8c2ae40759298f6b25c4bbbff5d5ef943df375363920a8b249121
+            outcomeId: b90fb0a7-a28a-4233-95f4-12fbb18e1cd1
+        reconciliations: []
+        ref: comet-verify
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.verify.run
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          token: portable-c3fba0b522045266a612368f31fd6c62d0f12f85eb114243833de2156e3247d5
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:16
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 061b1059171d80c35c9913fbcc8a5468cc80438726b54223264a6ad4d4c12089
+        outcome:
+          actionId: mock-40180-calibration-test:16
+          attempt: 1
+          claimToken: portable-c3fba0b522045266a612368f31fd6c62d0f12f85eb114243833de2156e3247d5
+          inputHash: 061b1059171d80c35c9913fbcc8a5468cc80438726b54223264a6ad4d4c12089
+          outcomeId: 0bde2a3c-7922-47d3-bf5c-5c85f24686bf
+          output:
+            summary: 40180 标定验收 mock 已完成并验证：数据拆分、分阶段 mock、低压停机门控、40180 预设、自动验收脚本；验收
+              face-0029 用时 1083 秒 PASS，末刀 950、缺口 800→900、热力图与日志检查通过。当前分支
+              master，无远端；建议 local 归档并提交，只包含本 change 的实现与文档，不包含 Comet 初始化技能和
+              123.png。
+            targetBranch: master
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 3f3bf3c767bd9c904ffa3a3a24a1e128b94b75be095d4f4ef57ec48242363539
+            outcomeId: 0bde2a3c-7922-47d3-bf5c-5c85f24686bf
+        reconciliations: []
+        ref: comet-archive
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.archive.prepare
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-archive-preflight
+          token: portable-14d3c088127c44d0501f6c7947af661fc36f1b69da3f15737e4bdaf9e0458159
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:18
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: ffba035ab8e2639f9722e6f0919d3e29f72be6482f75951b610eb83a8fb5e72d
+        outcome:
+          actionId: mock-40180-calibration-test:18
+          attempt: 1
+          claimToken: portable-14d3c088127c44d0501f6c7947af661fc36f1b69da3f15737e4bdaf9e0458159
+          inputHash: ffba035ab8e2639f9722e6f0919d3e29f72be6482f75951b610eb83a8fb5e72d
+          outcomeId: 46d99a56-ac66-4b04-ae84-b82188d2f224
+          output:
+            baseCommit: c161d3aa102f1609aadd750b56ba1eaddbefa907
+            deliveryAction: local
+            deliveryPaths:
+              - README.md
+              - datas/40180mock_801-1025刀.xlsx
+              - datas/40180历史_1-800刀.xlsx
+              - docs/仿真节奏与演示配置.md
+              - docs/现场与Mock运行.md
+              - opcua_mock_server_40180.bat
+              - recognizers/40180-20261121/README.md
+              - recognizers/40180-20261121/__init__.py
+              - recognizers/40180-20261121/detector.py
+              - recognizers/40180-20261121/plugin.py
+              - scripts/accept_40180.py
+              - scripts/split_40180.py
+              - tests/test_accept_40180.py
+              - tests/test_mock_opcua_40180.py
+              - tests/test_recognizer_40180.py
+              - tests/test_split_40180.py
+              - web/src/views/faces/FaceCreateDialog.vue
+              - web/src/views/faces/faceDefaults.spec.ts
+              - web/src/views/faces/faceDefaults.ts
+              - yyzj/ingest/demo_pace.py
+              - yyzj/ingest/mock_opcua_40180.py
+            targetBranch: master
+            verifiedBranch: master
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 842eed8d1d472563dfa2e90f52e291b1e6d3208b3bb484a45c74fc4361fd98a7
+            outcomeId: 46d99a56-ac66-4b04-ae84-b82188d2f224
+        reconciliations: []
+        ref: classic-archive-preflight
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.archive.preflight
+        type: call_tool
+      - attempt: 1
+        claim:
+          executorId: comet-classic-archive
+          token: portable-bd24f4df58d4d61424454a371231b8f18effeb2be1518d47644091283f0fae65
+        executionOrigin:
+          workflow:
+            hash: 7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe
+            id: comet-classic-full
+            version: "2"
+        id: mock-40180-calibration-test:19
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: aae8eb217feeb4dc71fc721e4d0e0cc83617fb0e5d860c7c67599e5cf7373fe8
+        outcome:
+          actionId: mock-40180-calibration-test:19
+          artifacts: []
+          attempt: 1
+          claimToken: portable-bd24f4df58d4d61424454a371231b8f18effeb2be1518d47644091283f0fae65
+          inputHash: aae8eb217feeb4dc71fc721e4d0e0cc83617fb0e5d860c7c67599e5cf7373fe8
+          outcomeId: bd61ab53-6961-40b2-a9f2-da462ecb9614
+          output:
+            archiveDirectory: openspec/changes/archive/2026-11-21-mock-40180-calibration-test
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: ad95f2a0fdce9cd5e70e17600db1e3633a70504fe8c763f2a26b01f255a29065
+            outcomeId: bd61ab53-6961-40b2-a9f2-da462ecb9614
+        reconciliations: []
+        ref: classic-archive
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: succeeded
+        stepId: full.archive.execute
+        type: call_tool
+      - attempt: 1
+        id: mock-40180-calibration-test:20
+        input:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs: {}
+        inputHash: 578af55884b45dfc6d66dc2073b4c1695574ea043efd4914da5ee0be76bb16b3
+        protocolVersion: 1
+        receipts: []
+        reconciliations: []
+        ref: comet-archive
+        requiredCapabilities: []
+        retry: manual
+        runId: mock-40180-calibration-test
+        status: pending
+        stepId: full.archive.deliver
+        type: invoke_skill
+    actionContexts:
+      mock-40180-calibration-test:1:
+        results: {}
+        sequence: 1
+      mock-40180-calibration-test:11:
+        results: {}
+        sequence: 11
+      mock-40180-calibration-test:13:
+        results: {}
+        sequence: 13
+      mock-40180-calibration-test:14:
+        results: {}
+        sequence: 14
+      mock-40180-calibration-test:16:
+        results: {}
+        sequence: 16
+      mock-40180-calibration-test:18:
+        results: {}
+        sequence: 18
+      mock-40180-calibration-test:19:
+        results: {}
+        sequence: 19
+      mock-40180-calibration-test:20:
+        results: {}
+        sequence: 20
+      mock-40180-calibration-test:4:
+        results: {}
+        sequence: 4
+      mock-40180-calibration-test:5:
+        results: {}
+        sequence: 5
+      mock-40180-calibration-test:7:
+        results: {}
+        sequence: 7
+      mock-40180-calibration-test:9:
+        results: {}
+        sequence: 9
+    waits:
+      - id: mock-40180-calibration-test:3
+        stepId: full.open.confirm
+        sequence: 3
+        status: resolved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.open:
+              event: open-complete
+            full.open.evidence:
+              contentHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+              ref: openspec/changes/mock-40180-calibration-test
+        proposalHash: bbf1ab876c332cf50e38bc5eb4fbc3d9e525d63c1e3bb1d8a6ce89a77a218d1b
+        choices:
+          - approved
+          - rejected
+        results: {}
+        decision:
+          id: classic-open-b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+          choice: approved
+          proposalHash: bbf1ab876c332cf50e38bc5eb4fbc3d9e525d63c1e3bb1d8a6ce89a77a218d1b
+      - id: mock-40180-calibration-test:6
+        stepId: full.design.confirm
+        sequence: 6
+        status: resolved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.design.handoff:
+              handoffContext: openspec/changes/mock-40180-calibration-test/proposal.md
+              handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+              proposal: 40180 验收采用独立 mock 与独立识别器：拆分 40108 前 800 刀历史、801-1025 刀回放；mock 墙钟 5
+                秒一刀，先播 801-900 后写 -1 暂停，标定 900 后从 901 恢复，951-1000 固定 2.5 MPa 停机
+                50 个间隔；新快照识别器增加全帧低于 5 MPa 时忽略的门控；40180 预设业务间隔 1 小时/刀；只训练
+                LightGBM，完整验收 30 分钟内完成；热力图保持灰色停机带。放弃改造 40086
+                mock、复用现有面和修改共享识别器，原因是回归风险、历史刀数不符或会改变既有演示行为。Spec Patch
+                无新增，需求已写入两个 delta specs。
+              requirementsEvidence:
+                ref: openspec/changes/mock-40180-calibration-test
+              sourceEvidence:
+                ref: openspec/changes/mock-40180-calibration-test
+        proposalHash: aaaf49d16b674dc323c096634b9d101ea29a494c402ae188ec6394ac52060dd0
+        choices:
+          - approved
+          - rejected
+        results: {}
+        decision:
+          id: classic-design-aaaf49d16b674dc323c096634b9d101ea29a494c402ae188ec6394ac52060dd0-approved
+          choice: approved
+          proposalHash: aaaf49d16b674dc323c096634b9d101ea29a494c402ae188ec6394ac52060dd0
+      - id: mock-40180-calibration-test:10
+        stepId: full.build.confirm
+        sequence: 10
+        status: resolved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.build.configure:
+              boundBranch: master
+              buildMode: autonomous
+              directOverride: false
+              isolation: current
+              reviewMode: standard
+              subagentDispatch: null
+              tddMode: tdd
+        proposalHash: 0d9c6590428e62d98d99af78482870411ff43b5dd2f85707f02087085b585fc8
+        choices:
+          - approved
+          - rejected
+        results: {}
+        decision:
+          id: 569f0877-ef04-4858-aa3c-179f3d6b76b7
+          choice: approved
+          proposalHash: 0d9c6590428e62d98d99af78482870411ff43b5dd2f85707f02087085b585fc8
+      - id: mock-40180-calibration-test:17
+        stepId: full.archive.confirm
+        sequence: 17
+        status: resolved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.archive.prepare:
+              summary: 40180 标定验收 mock 已完成并验证：数据拆分、分阶段 mock、低压停机门控、40180 预设、自动验收脚本；验收
+                face-0029 用时 1083 秒 PASS，末刀 950、缺口 800→900、热力图与日志检查通过。当前分支
+                master，无远端；建议 local 归档并提交，只包含本 change 的实现与文档，不包含 Comet 初始化技能和
+                123.png。
+              targetBranch: master
+        proposalHash: 3168399a60bac73177a3788e67424c464f76b96c0bf99ceff3907dc7c498d0ec
+        choices:
+          - local
+          - push
+          - pr
+          - reverify
+          - later
+        results: {}
+        decision:
+          id: classic-archive-3168399a60bac73177a3788e67424c464f76b96c0bf99ceff3907dc7c498d0ec-local
+          choice: local
+          proposalHash: 3168399a60bac73177a3788e67424c464f76b96c0bf99ceff3907dc7c498d0ec
+    evidenceWaits:
+      - id: mock-40180-calibration-test:2
+        stepId: full.open.evidence
+        sequence: 2
+        kind: classic-open-artifacts
+        status: resolved
+        results: {}
+        receipt:
+          ref: openspec/changes/mock-40180-calibration-test
+          contentHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+          submissionId: 1509a9eb-0b5f-4b88-a931-cf7116f35f67
+      - id: mock-40180-calibration-test:8
+        stepId: full.design.evidence
+        sequence: 8
+        kind: classic-design-document
+        status: resolved
+        results: {}
+        receipt:
+          ref: openspec/changes/mock-40180-calibration-test/design.md
+          contentHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+          submissionId: 24824077-d780-4b32-b98b-398ade2ee0a4
+      - id: mock-40180-calibration-test:12
+        stepId: full.build.plan.evidence
+        sequence: 12
+        kind: classic-build-plan
+        status: resolved
+        results: {}
+        receipt:
+          ref: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+          contentHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+          submissionId: 26996613-3c44-4a0a-ba20-d20a98db291c
+      - id: mock-40180-calibration-test:15
+        stepId: full.verify.report.evidence
+        sequence: 15
+        kind: classic-verification-report
+        status: resolved
+        results: {}
+        receipt:
+          ref: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+          contentHash: 40e7ef802215e60b39bcd923c4f9195503b9de1268498f74e121389da1035844
+          submissionId: 2608b2a7-ef5a-43bc-802a-b7e7079babcc
+    ready: []
+    joins: {}
+    outputs: {}
+    children: []
+    lineage: []
+  sourceRevision: 32
+  sourceHash: a15d2e04249cd10f331476fb2dc6a8d9d716c99df6ee5b43fd2e21b3ed6abab6
+  pool:
+    version: 3
+    values:
+      - event: open-complete
+      - choice: approved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.open:
+              event: open-complete
+            full.open.evidence:
+              contentHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+              ref: openspec/changes/mock-40180-calibration-test
+      - contentHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+        ref: openspec/changes/mock-40180-calibration-test
+      - contentHash: 087762f9b1f289efc2aceea607759f572e23d9bd7614b1abd5aa3bbbc77d9f02
+      - choice: approved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.design.handoff:
+              handoffContext: openspec/changes/mock-40180-calibration-test/proposal.md
+              handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+              proposal: 40180 验收采用独立 mock 与独立识别器：拆分 40108 前 800 刀历史、801-1025 刀回放；mock 墙钟 5
+                秒一刀，先播 801-900 后写 -1 暂停，标定 900 后从 901 恢复，951-1000 固定 2.5 MPa 停机
+                50 个间隔；新快照识别器增加全帧低于 5 MPa 时忽略的门控；40180 预设业务间隔 1 小时/刀；只训练
+                LightGBM，完整验收 30 分钟内完成；热力图保持灰色停机带。放弃改造 40086
+                mock、复用现有面和修改共享识别器，原因是回归风险、历史刀数不符或会改变既有演示行为。Spec Patch
+                无新增，需求已写入两个 delta specs。
+              requirementsEvidence:
+                ref: openspec/changes/mock-40180-calibration-test
+              sourceEvidence:
+                ref: openspec/changes/mock-40180-calibration-test
+      - handoffContext: openspec/changes/mock-40180-calibration-test/proposal.md
+        handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+        proposal: 40180 验收采用独立 mock 与独立识别器：拆分 40108 前 800 刀历史、801-1025 刀回放；mock 墙钟 5
+          秒一刀，先播 801-900 后写 -1 暂停，标定 900 后从 901 恢复，951-1000 固定 2.5 MPa 停机 50
+          个间隔；新快照识别器增加全帧低于 5 MPa 时忽略的门控；40180 预设业务间隔 1 小时/刀；只训练 LightGBM，完整验收 30
+          分钟内完成；热力图保持灰色停机带。放弃改造 40086
+          mock、复用现有面和修改共享识别器，原因是回归风险、历史刀数不符或会改变既有演示行为。Spec Patch 无新增，需求已写入两个
+          delta specs。
+        requirementsEvidence:
+          ref: openspec/changes/mock-40180-calibration-test
+        sourceEvidence:
+          ref: openspec/changes/mock-40180-calibration-test
+      - designDoc: openspec/changes/mock-40180-calibration-test/design.md
+      - contentHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+        ref: openspec/changes/mock-40180-calibration-test/design.md
+      - boundBranch: master
+        buildMode: autonomous
+        directOverride: false
+        isolation: current
+        reviewMode: standard
+        subagentDispatch: null
+        tddMode: tdd
+      - choice: approved
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.build.configure:
+              boundBranch: master
+              buildMode: autonomous
+              directOverride: false
+              isolation: current
+              reviewMode: standard
+              subagentDispatch: null
+              tddMode: tdd
+      - designEvidence:
+          contentHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+          ref: openspec/changes/mock-40180-calibration-test/design.md
+        plan: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+        planEvidence:
+          contentHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+          ref: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+      - contentHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+        ref: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+      - checks:
+          - name: pytest 40180 focused suite
+            note: "tests/test_split_40180.py tests/test_recognizer_40180.py
+              tests/test_accept_40180.py tests/test_mock_opcua_40180.py
+              tests/test_recognizer_plugins.py: 49 passed"
+            result: passed
+          - name: pytest full suite
+            note: "python -m pytest -q: 296 passed, 1 skipped in 77s"
+            result: passed
+          - name: npm web test
+            note: 16 files, 94 tests passed
+            result: passed
+          - name: npm web typecheck
+            note: vue-tsc --noEmit, exit 0
+            result: passed
+          - name: run.py check
+            note: 4 recognizers, 40180 smoke passed, exit 0
+            result: passed
+          - name: scripts/accept_40180.py full scenario
+            note: "PASS, 1083.3s (<30min); face-0029; max_cut=950; 901-950 present; no 951+;
+              gap 800->900; heatmap stalled=309; serve/mock logs no ERROR and no
+              mock mismatch. Report:
+              var/acceptance-40180-20261121-222159/report.md"
+            result: passed
+        event: build-complete
+      - contentHash: 40e7ef802215e60b39bcd923c4f9195503b9de1268498f74e121389da1035844
+        ref: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+      - checks:
+          - name: pytest 40180 focused suite
+            note: "tests/test_split_40180.py tests/test_recognizer_40180.py
+              tests/test_accept_40180.py tests/test_mock_opcua_40180.py: 28
+              passed (final); earlier plugin suite 49 passed"
+            result: passed
+          - name: pytest full suite
+            note: "python -m pytest -q: 296 passed, 1 skipped in 77s"
+            result: passed
+          - name: npm web test
+            note: 16 files, 94 tests passed
+            result: passed
+          - name: npm web typecheck
+            note: vue-tsc --noEmit, exit 0
+            result: passed
+          - name: npm web build
+            note: vite build, exit 0
+            result: passed
+          - name: run.py check
+            note: 4 recognizers, 40180 smoke passed, exit 0
+            result: passed
+          - name: scripts/accept_40180.py full scenario
+            note: "PASS, 1083.3s (<30min); face-0029; max_cut=950; 901-950 present; no 951+;
+              gap 800->900; heatmap stalled=309; serve/mock logs no ERROR and no
+              mock mismatch. Report:
+              var/acceptance-40180-20261121-222159/report.md"
+            result: passed
+        event: verification-ready
+        verificationReport: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+      - choice: local
+        proposal:
+          input:
+            change: mock-40180-calibration-test
+            changeDir: openspec/changes/mock-40180-calibration-test
+            workspaceBaseline:
+              ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+          outputs:
+            full.archive.prepare:
+              summary: 40180 标定验收 mock 已完成并验证：数据拆分、分阶段 mock、低压停机门控、40180 预设、自动验收脚本；验收
+                face-0029 用时 1083 秒 PASS，末刀 950、缺口 800→900、热力图与日志检查通过。当前分支
+                master，无远端；建议 local 归档并提交，只包含本 change 的实现与文档，不包含 Comet 初始化技能和
+                123.png。
+              targetBranch: master
+      - summary: 40180 标定验收 mock 已完成并验证：数据拆分、分阶段 mock、低压停机门控、40180 预设、自动验收脚本；验收
+          face-0029 用时 1083 秒 PASS，末刀 950、缺口 800→900、热力图与日志检查通过。当前分支
+          master，无远端；建议 local 归档并提交，只包含本 change 的实现与文档，不包含 Comet 初始化技能和 123.png。
+        targetBranch: master
+      - baseCommit: c161d3aa102f1609aadd750b56ba1eaddbefa907
+        deliveryAction: local
+        deliveryPaths:
+          - README.md
+          - datas/40180mock_801-1025刀.xlsx
+          - datas/40180历史_1-800刀.xlsx
+          - docs/仿真节奏与演示配置.md
+          - docs/现场与Mock运行.md
+          - opcua_mock_server_40180.bat
+          - recognizers/40180-20261121/README.md
+          - recognizers/40180-20261121/__init__.py
+          - recognizers/40180-20261121/detector.py
+          - recognizers/40180-20261121/plugin.py
+          - scripts/accept_40180.py
+          - scripts/split_40180.py
+          - tests/test_accept_40180.py
+          - tests/test_mock_opcua_40180.py
+          - tests/test_recognizer_40180.py
+          - tests/test_split_40180.py
+          - web/src/views/faces/FaceCreateDialog.vue
+          - web/src/views/faces/faceDefaults.spec.ts
+          - web/src/views/faces/faceDefaults.ts
+          - yyzj/ingest/demo_pace.py
+          - yyzj/ingest/mock_opcua_40180.py
+        targetBranch: master
+        verifiedBranch: master
+      - archiveDirectory: openspec/changes/archive/2026-11-21-mock-40180-calibration-test
+      - sequence: 9
+        value:
+          boundBranch: master
+          buildMode: autonomous
+          directOverride: false
+          isolation: current
+          reviewMode: standard
+          subagentDispatch: null
+          tddMode: tdd
+      - sequence: 10
+        value:
+          choice: approved
+          proposal:
+            input:
+              change: mock-40180-calibration-test
+              changeDir: openspec/changes/mock-40180-calibration-test
+              workspaceBaseline:
+                ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+            outputs:
+              full.build.configure:
+                boundBranch: master
+                buildMode: autonomous
+                directOverride: false
+                isolation: current
+                reviewMode: standard
+                subagentDispatch: null
+                tddMode: tdd
+      - sequence: 6
+        value:
+          choice: approved
+          proposal:
+            input:
+              change: mock-40180-calibration-test
+              changeDir: openspec/changes/mock-40180-calibration-test
+              workspaceBaseline:
+                ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+            outputs:
+              full.design.handoff:
+                handoffContext: openspec/changes/mock-40180-calibration-test/proposal.md
+                handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+                proposal: 40180 验收采用独立 mock 与独立识别器：拆分 40108 前 800 刀历史、801-1025 刀回放；mock 墙钟 5
+                  秒一刀，先播 801-900 后写 -1 暂停，标定 900 后从 901 恢复，951-1000 固定 2.5 MPa
+                  停机 50 个间隔；新快照识别器增加全帧低于 5 MPa 时忽略的门控；40180 预设业务间隔 1 小时/刀；只训练
+                  LightGBM，完整验收 30 分钟内完成；热力图保持灰色停机带。放弃改造 40086
+                  mock、复用现有面和修改共享识别器，原因是回归风险、历史刀数不符或会改变既有演示行为。Spec Patch
+                  无新增，需求已写入两个 delta specs。
+                requirementsEvidence:
+                  ref: openspec/changes/mock-40180-calibration-test
+                sourceEvidence:
+                  ref: openspec/changes/mock-40180-calibration-test
+      - sequence: 7
+        value:
+          designDoc: openspec/changes/mock-40180-calibration-test/design.md
+      - sequence: 8
+        value:
+          contentHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+          ref: openspec/changes/mock-40180-calibration-test/design.md
+      - sequence: 5
+        value:
+          handoffContext: openspec/changes/mock-40180-calibration-test/proposal.md
+          handoffHash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+          proposal: 40180 验收采用独立 mock 与独立识别器：拆分 40108 前 800 刀历史、801-1025 刀回放；mock 墙钟 5
+            秒一刀，先播 801-900 后写 -1 暂停，标定 900 后从 901 恢复，951-1000 固定 2.5 MPa 停机 50
+            个间隔；新快照识别器增加全帧低于 5 MPa 时忽略的门控；40180 预设业务间隔 1 小时/刀；只训练 LightGBM，完整验收
+            30 分钟内完成；热力图保持灰色停机带。放弃改造 40086
+            mock、复用现有面和修改共享识别器，原因是回归风险、历史刀数不符或会改变既有演示行为。Spec Patch 无新增，需求已写入两个
+            delta specs。
+          requirementsEvidence:
+            ref: openspec/changes/mock-40180-calibration-test
+          sourceEvidence:
+            ref: openspec/changes/mock-40180-calibration-test
+      - sequence: 1
+        value:
+          event: open-complete
+      - sequence: 3
+        value:
+          choice: approved
+          proposal:
+            input:
+              change: mock-40180-calibration-test
+              changeDir: openspec/changes/mock-40180-calibration-test
+              workspaceBaseline:
+                ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+            outputs:
+              full.open:
+                event: open-complete
+              full.open.evidence:
+                contentHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+                ref: openspec/changes/mock-40180-calibration-test
+      - sequence: 2
+        value:
+          contentHash: b1c014b0d21ab8cc169ab1eafa83cbd3df7c58be6a09b1237ac1a856811b64dd
+          ref: openspec/changes/mock-40180-calibration-test
+      - sequence: 4
+        value:
+          contentHash: 087762f9b1f289efc2aceea607759f572e23d9bd7614b1abd5aa3bbbc77d9f02
+      - sequence: 11
+        value:
+          designEvidence:
+            contentHash: f48f2d1d739169bedb336b1665c034a9274f6fc933eb5e7d8721f1ec1da926a5
+            ref: openspec/changes/mock-40180-calibration-test/design.md
+          plan: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+          planEvidence:
+            contentHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+            ref: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+      - sequence: 12
+        value:
+          contentHash: 3f328c4172703eefa147c8d538ba78a430d579c5b98e05dd07fda867d90cfce6
+          ref: docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md
+      - sequence: 13
+        value:
+          checks:
+            - name: pytest 40180 focused suite
+              note: "tests/test_split_40180.py tests/test_recognizer_40180.py
+                tests/test_accept_40180.py tests/test_mock_opcua_40180.py
+                tests/test_recognizer_plugins.py: 49 passed"
+              result: passed
+            - name: pytest full suite
+              note: "python -m pytest -q: 296 passed, 1 skipped in 77s"
+              result: passed
+            - name: npm web test
+              note: 16 files, 94 tests passed
+              result: passed
+            - name: npm web typecheck
+              note: vue-tsc --noEmit, exit 0
+              result: passed
+            - name: run.py check
+              note: 4 recognizers, 40180 smoke passed, exit 0
+              result: passed
+            - name: scripts/accept_40180.py full scenario
+              note: "PASS, 1083.3s (<30min); face-0029; max_cut=950; 901-950 present; no 951+;
+                gap 800->900; heatmap stalled=309; serve/mock logs no ERROR and
+                no mock mismatch. Report:
+                var/acceptance-40180-20261121-222159/report.md"
+              result: passed
+          event: build-complete
+      - sequence: 15
+        value:
+          contentHash: 40e7ef802215e60b39bcd923c4f9195503b9de1268498f74e121389da1035844
+          ref: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+      - sequence: 14
+        value:
+          checks:
+            - name: pytest 40180 focused suite
+              note: "tests/test_split_40180.py tests/test_recognizer_40180.py
+                tests/test_accept_40180.py tests/test_mock_opcua_40180.py: 28
+                passed (final); earlier plugin suite 49 passed"
+              result: passed
+            - name: pytest full suite
+              note: "python -m pytest -q: 296 passed, 1 skipped in 77s"
+              result: passed
+            - name: npm web test
+              note: 16 files, 94 tests passed
+              result: passed
+            - name: npm web typecheck
+              note: vue-tsc --noEmit, exit 0
+              result: passed
+            - name: npm web build
+              note: vite build, exit 0
+              result: passed
+            - name: run.py check
+              note: 4 recognizers, 40180 smoke passed, exit 0
+              result: passed
+            - name: scripts/accept_40180.py full scenario
+              note: "PASS, 1083.3s (<30min); face-0029; max_cut=950; 901-950 present; no 951+;
+                gap 800->900; heatmap stalled=309; serve/mock logs no ERROR and
+                no mock mismatch. Report:
+                var/acceptance-40180-20261121-222159/report.md"
+              result: passed
+          event: verification-ready
+          verificationReport: docs/superpowers/reports/2026-11-21-mock-40180-calibration-test-verify.md
+      - sequence: 17
+        value:
+          choice: local
+          proposal:
+            input:
+              change: mock-40180-calibration-test
+              changeDir: openspec/changes/mock-40180-calibration-test
+              workspaceBaseline:
+                ref: 3fa53ee6-c99f-4248-be1f-474a99e1feda
+            outputs:
+              full.archive.prepare:
+                summary: 40180 标定验收 mock 已完成并验证：数据拆分、分阶段 mock、低压停机门控、40180 预设、自动验收脚本；验收
+                  face-0029 用时 1083 秒 PASS，末刀 950、缺口 800→900、热力图与日志检查通过。当前分支
+                  master，无远端；建议 local 归档并提交，只包含本 change 的实现与文档，不包含 Comet 初始化技能和
+                  123.png。
+                targetBranch: master
+      - sequence: 16
+        value:
+          summary: 40180 标定验收 mock 已完成并验证：数据拆分、分阶段 mock、低压停机门控、40180 预设、自动验收脚本；验收
+            face-0029 用时 1083 秒 PASS，末刀 950、缺口 800→900、热力图与日志检查通过。当前分支
+            master，无远端；建议 local 归档并提交，只包含本 change 的实现与文档，不包含 Comet 初始化技能和
+            123.png。
+          targetBranch: master
+      - sequence: 18
+        value:
+          baseCommit: c161d3aa102f1609aadd750b56ba1eaddbefa907
+          deliveryAction: local
+          deliveryPaths:
+            - README.md
+            - datas/40180mock_801-1025刀.xlsx
+            - datas/40180历史_1-800刀.xlsx
+            - docs/仿真节奏与演示配置.md
+            - docs/现场与Mock运行.md
+            - opcua_mock_server_40180.bat
+            - recognizers/40180-20261121/README.md
+            - recognizers/40180-20261121/__init__.py
+            - recognizers/40180-20261121/detector.py
+            - recognizers/40180-20261121/plugin.py
+            - scripts/accept_40180.py
+            - scripts/split_40180.py
+            - tests/test_accept_40180.py
+            - tests/test_mock_opcua_40180.py
+            - tests/test_recognizer_40180.py
+            - tests/test_split_40180.py
+            - web/src/views/faces/FaceCreateDialog.vue
+            - web/src/views/faces/faceDefaults.spec.ts
+            - web/src/views/faces/faceDefaults.ts
+            - yyzj/ingest/demo_pace.py
+            - yyzj/ingest/mock_opcua_40180.py
+          targetBranch: master
+          verifiedBranch: master
+      - sequence: 19
+        value:
+          archiveDirectory: openspec/changes/archive/2026-11-21-mock-40180-calibration-test
+    nodes:
+      - key: full.open
+        value: 0
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 2
+        left: null
+        right: null
+        height: 1
+      - key: full.open.confirm
+        value: 1
+        left: 0
+        right: 1
+        height: 2
+      - key: full.open.revalidate
+        value: 3
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 2
+        left: null
+        right: 3
+        height: 2
+      - key: full.open.confirm
+        value: 1
+        left: 0
+        right: 4
+        height: 3
+      - key: full.design.confirm
+        value: 4
+        left: null
+        right: null
+        height: 1
+      - key: full.open
+        value: 0
+        left: null
+        right: null
+        height: 1
+      - key: full.design.handoff
+        value: 5
+        left: 6
+        right: 7
+        height: 2
+      - key: full.open.confirm
+        value: 1
+        left: 8
+        right: 4
+        height: 3
+      - key: full.design.confirm
+        value: 4
+        left: null
+        right: null
+        height: 1
+      - key: full.design.evidence
+        value: 7
+        left: null
+        right: null
+        height: 1
+      - key: full.design.document
+        value: 6
+        left: 10
+        right: 11
+        height: 2
+      - key: full.design.handoff
+        value: 5
+        left: 12
+        right: 7
+        height: 3
+      - key: full.open.confirm
+        value: 1
+        left: 13
+        right: 4
+        height: 4
+      - key: full.build.configure
+        value: 8
+        left: null
+        right: null
+        height: 1
+      - key: full.design.confirm
+        value: 4
+        left: null
+        right: null
+        height: 1
+      - key: full.build.confirm
+        value: 9
+        left: 15
+        right: 16
+        height: 2
+      - key: full.design.handoff
+        value: 5
+        left: 11
+        right: 7
+        height: 2
+      - key: full.design.document
+        value: 6
+        left: 17
+        right: 18
+        height: 3
+      - key: full.open.confirm
+        value: 1
+        left: 19
+        right: 4
+        height: 4
+      - key: full.build.plan
+        value: 10
+        left: null
+        right: null
+        height: 1
+      - key: full.design.confirm
+        value: 4
+        left: null
+        right: null
+        height: 1
+      - key: full.build.plan.evidence
+        value: 11
+        left: 21
+        right: 22
+        height: 2
+      - key: full.build.confirm
+        value: 9
+        left: 15
+        right: 23
+        height: 3
+      - key: full.open.confirm
+        value: 1
+        left: 18
+        right: 4
+        height: 3
+      - key: full.design.document
+        value: 6
+        left: 24
+        right: 25
+        height: 4
+      - key: full.build.execute
+        value: 12
+        left: null
+        right: null
+        height: 1
+      - key: full.build.confirm
+        value: 9
+        left: 15
+        right: 27
+        height: 2
+      - key: full.build.plan.evidence
+        value: 11
+        left: null
+        right: 22
+        height: 2
+      - key: full.build.plan
+        value: 10
+        left: 28
+        right: 29
+        height: 3
+      - key: full.design.document
+        value: 6
+        left: 30
+        right: 25
+        height: 4
+      - key: full.open.evidence
+        value: 2
+        left: null
+        right: null
+        height: 1
+      - key: full.verify.run
+        value: 14
+        left: null
+        right: null
+        height: 1
+      - key: full.verify.report.evidence
+        value: 13
+        left: null
+        right: 33
+        height: 2
+      - key: full.open.revalidate
+        value: 3
+        left: 32
+        right: 34
+        height: 3
+      - key: full.open.confirm
+        value: 1
+        left: 18
+        right: 35
+        height: 4
+      - key: full.design.document
+        value: 6
+        left: 30
+        right: 36
+        height: 5
+      - key: full.archive.confirm
+        value: 15
+        left: null
+        right: null
+        height: 1
+      - key: full.build.configure
+        value: 8
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.prepare
+        value: 16
+        left: 38
+        right: 39
+        height: 2
+      - key: full.build.confirm
+        value: 9
+        left: 40
+        right: 27
+        height: 3
+      - key: full.build.plan
+        value: 10
+        left: 41
+        right: 29
+        height: 4
+      - key: full.design.document
+        value: 6
+        left: 42
+        right: 36
+        height: 5
+      - key: full.archive.preflight
+        value: 17
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.confirm
+        value: 15
+        left: null
+        right: 44
+        height: 2
+      - key: full.build.confirm
+        value: 9
+        left: 39
+        right: 27
+        height: 2
+      - key: full.archive.prepare
+        value: 16
+        left: 45
+        right: 46
+        height: 3
+      - key: full.build.plan
+        value: 10
+        left: 47
+        right: 29
+        height: 4
+      - key: full.design.document
+        value: 6
+        left: 48
+        right: 36
+        height: 5
+      - key: full.archive.confirm
+        value: 15
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.preflight
+        value: 17
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.execute
+        value: 18
+        left: 50
+        right: 51
+        height: 2
+      - key: full.archive.prepare
+        value: 16
+        left: 52
+        right: 46
+        height: 3
+      - key: full.build.plan
+        value: 10
+        left: 53
+        right: 29
+        height: 4
+      - key: full.design.document
+        value: 6
+        left: 54
+        right: 36
+        height: 5
+      - key: full.build.configure
+        value: 19
+        left: null
+        right: null
+        height: 1
+      - key: full.design.confirm
+        value: 21
+        left: null
+        right: null
+        height: 1
+      - key: full.build.confirm
+        value: 20
+        left: 56
+        right: 57
+        height: 2
+      - key: full.design.evidence
+        value: 23
+        left: null
+        right: null
+        height: 1
+      - key: full.open
+        value: 25
+        left: null
+        right: null
+        height: 1
+      - key: full.design.handoff
+        value: 24
+        left: 59
+        right: 60
+        height: 2
+      - key: full.open.revalidate
+        value: 28
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 27
+        left: null
+        right: 62
+        height: 2
+      - key: full.open.confirm
+        value: 26
+        left: 61
+        right: 63
+        height: 3
+      - key: full.design.document
+        value: 22
+        left: 58
+        right: 64
+        height: 4
+      - key: full.build.plan
+        value: 29
+        left: null
+        right: null
+        height: 1
+      - key: full.design.confirm
+        value: 21
+        left: null
+        right: null
+        height: 1
+      - key: full.build.plan.evidence
+        value: 30
+        left: 66
+        right: 67
+        height: 2
+      - key: full.build.confirm
+        value: 20
+        left: 56
+        right: 68
+        height: 3
+      - key: full.design.document
+        value: 22
+        left: 69
+        right: 64
+        height: 4
+      - key: full.build.execute
+        value: 31
+        left: null
+        right: null
+        height: 1
+      - key: full.build.confirm
+        value: 20
+        left: 56
+        right: 71
+        height: 2
+      - key: full.build.plan.evidence
+        value: 30
+        left: null
+        right: 67
+        height: 2
+      - key: full.build.plan
+        value: 29
+        left: 72
+        right: 73
+        height: 3
+      - key: full.design.document
+        value: 22
+        left: 74
+        right: 64
+        height: 4
+      - key: full.open.evidence
+        value: 27
+        left: null
+        right: null
+        height: 1
+      - key: full.verify.run
+        value: 33
+        left: null
+        right: null
+        height: 1
+      - key: full.verify.report.evidence
+        value: 32
+        left: null
+        right: 77
+        height: 2
+      - key: full.open.revalidate
+        value: 28
+        left: 76
+        right: 78
+        height: 3
+      - key: full.open.confirm
+        value: 26
+        left: 61
+        right: 79
+        height: 4
+      - key: full.design.document
+        value: 22
+        left: 74
+        right: 80
+        height: 5
+      - key: full.archive.confirm
+        value: 34
+        left: null
+        right: null
+        height: 1
+      - key: full.build.configure
+        value: 19
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.prepare
+        value: 35
+        left: 82
+        right: 83
+        height: 2
+      - key: full.build.confirm
+        value: 20
+        left: 84
+        right: 71
+        height: 3
+      - key: full.build.plan
+        value: 29
+        left: 85
+        right: 73
+        height: 4
+      - key: full.design.document
+        value: 22
+        left: 86
+        right: 80
+        height: 5
+      - key: full.archive.preflight
+        value: 36
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.confirm
+        value: 34
+        left: null
+        right: 88
+        height: 2
+      - key: full.build.confirm
+        value: 20
+        left: 83
+        right: 71
+        height: 2
+      - key: full.archive.prepare
+        value: 35
+        left: 89
+        right: 90
+        height: 3
+      - key: full.build.plan
+        value: 29
+        left: 91
+        right: 73
+        height: 4
+      - key: full.design.document
+        value: 22
+        left: 92
+        right: 80
+        height: 5
+      - key: full.archive.confirm
+        value: 34
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.preflight
+        value: 36
+        left: null
+        right: null
+        height: 1
+      - key: full.archive.execute
+        value: 37
+        left: 94
+        right: 95
+        height: 2
+      - key: full.archive.prepare
+        value: 35
+        left: 96
+        right: 90
+        height: 3
+      - key: full.build.plan
+        value: 29
+        left: 97
+        right: 73
+        height: 4
+      - key: full.design.document
+        value: 22
+        left: 98
+        right: 80
+        height: 5
+      - key: full.open
+        value: 25
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 27
+        left: null
+        right: null
+        height: 1
+      - key: full.open.confirm
+        value: 26
+        left: 100
+        right: 101
+        height: 2
+      - key: full.open.revalidate
+        value: 28
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 27
+        left: null
+        right: 103
+        height: 2
+      - key: full.open.confirm
+        value: 26
+        left: 100
+        right: 104
+        height: 3
+      - key: full.design.confirm
+        value: 21
+        left: null
+        right: null
+        height: 1
+      - key: full.open
+        value: 25
+        left: null
+        right: null
+        height: 1
+      - key: full.design.handoff
+        value: 24
+        left: 106
+        right: 107
+        height: 2
+      - key: full.open.confirm
+        value: 26
+        left: 108
+        right: 104
+        height: 3
+      - key: full.design.confirm
+        value: 21
+        left: null
+        right: null
+        height: 1
+      - key: full.design.evidence
+        value: 23
+        left: null
+        right: null
+        height: 1
+      - key: full.design.document
+        value: 22
+        left: 110
+        right: 111
+        height: 2
+      - key: full.design.handoff
+        value: 24
+        left: 112
+        right: 107
+        height: 3
+      - key: full.open.confirm
+        value: 26
+        left: 113
+        right: 104
+        height: 4
+      - key: full.open.evidence
+        value: 27
+        left: null
+        right: null
+        height: 1
+      - key: full.open
+        value: 25
+        left: null
+        right: 115
+        height: 2
+      - key: full.design.handoff
+        value: 24
+        left: null
+        right: null
+        height: 1
+      - key: full.open.confirm
+        value: 26
+        left: null
+        right: null
+        height: 1
+      - key: full.open.revalidate
+        value: 28
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 27
+        left: 118
+        right: 119
+        height: 2
+      - key: full.open
+        value: 25
+        left: 117
+        right: 120
+        height: 3
+      - key: full.build.configure
+        value: 19
+        left: null
+        right: null
+        height: 1
+      - key: full.design.document
+        value: 22
+        left: null
+        right: null
+        height: 1
+      - key: full.design.handoff
+        value: 24
+        left: null
+        right: null
+        height: 1
+      - key: full.design.evidence
+        value: 23
+        left: 123
+        right: 124
+        height: 2
+      - key: full.design.confirm
+        value: 21
+        left: 122
+        right: 125
+        height: 3
+      - key: full.open
+        value: 25
+        left: 126
+        right: 120
+        height: 4
+      - key: full.archive.prepare
+        value: 35
+        left: null
+        right: null
+        height: 1
+      - key: full.build.confirm
+        value: 20
+        left: null
+        right: null
+        height: 1
+      - key: full.build.configure
+        value: 19
+        left: 128
+        right: 129
+        height: 2
+      - key: full.build.plan.evidence
+        value: 30
+        left: null
+        right: null
+        height: 1
+      - key: full.build.plan
+        value: 29
+        left: null
+        right: 131
+        height: 2
+      - key: full.build.execute
+        value: 31
+        left: 130
+        right: 132
+        height: 3
+      - key: full.open.revalidate
+        value: 28
+        left: null
+        right: null
+        height: 1
+      - key: full.verify.run
+        value: 33
+        left: null
+        right: null
+        height: 1
+      - key: full.verify.report.evidence
+        value: 32
+        left: 134
+        right: 135
+        height: 2
+      - key: full.open.evidence
+        value: 27
+        left: 118
+        right: 136
+        height: 3
+      - key: full.open
+        value: 25
+        left: 125
+        right: 137
+        height: 4
+      - key: full.design.confirm
+        value: 21
+        left: 133
+        right: 138
+        height: 5
+      - key: full.open
+        value: 25
+        left: null
+        right: null
+        height: 1
+      - key: full.design.confirm
+        value: 21
+        left: null
+        right: null
+        height: 1
+      - key: full.design.handoff
+        value: 24
+        left: null
+        right: null
+        height: 1
+      - key: full.design.document
+        value: 22
+        left: 141
+        right: 142
+        height: 2
+      - key: full.open.confirm
+        value: 26
+        left: null
+        right: null
+        height: 1
+      - key: full.open.revalidate
+        value: 28
+        left: null
+        right: null
+        height: 1
+      - key: full.open.evidence
+        value: 27
+        left: 144
+        right: 145
+        height: 2
+      - key: full.open
+        value: 25
+        left: 143
+        right: 146
+        height: 3
+      - key: full.build.configure
+        value: 19
+        left: null
+        right: null
+        height: 1
+      - key: full.build.plan
+        value: 29
+        left: null
+        right: null
+        height: 1
+      - key: full.build.confirm
+        value: 20
+        left: 148
+        right: 149
+        height: 2
+      - key: full.design.document
+        value: 22
+        left: null
+        right: null
+        height: 1
+      - key: full.design.handoff
+        value: 24
+        left: null
+        right: null
+        height: 1
+      - key: full.design.evidence
+        value: 23
+        left: 151
+        right: 152
+        height: 2
+      - key: full.design.confirm
+        value: 21
+        left: 150
+        right: 153
+        height: 3
+      - key: full.open
+        value: 25
+        left: 154
+        right: 146
+        height: 4
+      - key: full.build.execute
+        value: 31
+        left: null
+        right: null
+        height: 1
+      - key: full.build.plan.evidence
+        value: 30
+        left: null
+        right: null
+        height: 1
+      - key: full.build.plan
+        value: 29
+        left: 156
+        right: 157
+        height: 2
+      - key: full.build.confirm
+        value: 20
+        left: 148
+        right: 158
+        height: 3
+      - key: full.verify.run
+        value: 33
+        left: null
+        right: null
+        height: 1
+      - key: full.open.revalidate
+        value: 28
+        left: null
+        right: 160
+        height: 2
+      - key: full.open.evidence
+        value: 27
+        left: 144
+        right: 161
+        height: 3
+      - key: full.open
+        value: 25
+        left: 153
+        right: 162
+        height: 4
+      - key: full.design.confirm
+        value: 21
+        left: 159
+        right: 163
+        height: 5
+    maps:
+      - null
+      - 2
+      - 5
+      - 9
+      - 14
+      - 20
+      - 26
+      - 31
+      - 37
+      - 43
+      - 49
+      - 55
+      - 65
+      - 70
+      - 75
+      - 81
+      - 87
+      - 93
+      - 99
+      - 102
+      - 105
+      - 109
+      - 114
+      - 116
+      - 121
+      - 127
+      - 139
+      - 140
+      - 147
+      - 155
+      - 164
+    bindings:
+      - path:
+          - actions
+          - "0"
+          - input
+          - outputs
+        map: 0
+      - path:
+          - actions
+          - "1"
+          - input
+          - outputs
+        map: 1
+      - path:
+          - actions
+          - "2"
+          - input
+          - outputs
+        map: 2
+      - path:
+          - actions
+          - "3"
+          - input
+          - outputs
+        map: 3
+      - path:
+          - actions
+          - "4"
+          - input
+          - outputs
+        map: 4
+      - path:
+          - actions
+          - "5"
+          - input
+          - outputs
+        map: 5
+      - path:
+          - actions
+          - "6"
+          - input
+          - outputs
+        map: 6
+      - path:
+          - actions
+          - "7"
+          - input
+          - outputs
+        map: 7
+      - path:
+          - actions
+          - "8"
+          - input
+          - outputs
+        map: 8
+      - path:
+          - actions
+          - "9"
+          - input
+          - outputs
+        map: 9
+      - path:
+          - actions
+          - "10"
+          - input
+          - outputs
+        map: 10
+      - path:
+          - actions
+          - "11"
+          - input
+          - outputs
+        map: 11
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:1
+          - results
+        map: 0
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:11
+          - results
+        map: 12
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:13
+          - results
+        map: 13
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:14
+          - results
+        map: 14
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:16
+          - results
+        map: 15
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:18
+          - results
+        map: 16
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:19
+          - results
+        map: 17
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:20
+          - results
+        map: 18
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:4
+          - results
+        map: 19
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:5
+          - results
+        map: 20
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:7
+          - results
+        map: 21
+      - path:
+          - actionContexts
+          - mock-40180-calibration-test:9
+          - results
+        map: 22
+      - path:
+          - outputs
+        map: 18
+      - path:
+          - waits
+          - "0"
+          - results
+        map: 23
+      - path:
+          - waits
+          - "1"
+          - results
+        map: 24
+      - path:
+          - waits
+          - "2"
+          - results
+        map: 25
+      - path:
+          - waits
+          - "3"
+          - results
+        map: 26
+      - path:
+          - evidenceWaits
+          - "0"
+          - results
+        map: 27
+      - path:
+          - evidenceWaits
+          - "1"
+          - results
+        map: 28
+      - path:
+          - evidenceWaits
+          - "2"
+          - results
+        map: 29
+      - path:
+          - evidenceWaits
+          - "3"
+          - results
+        map: 30
+  storageHash: d05c33fbbd44e5fab605db52a20f30e2a479338954890c15bd5d14e3413f9cce
+direct_override: false
+handoff_context: openspec/changes/archive/2026-11-21-mock-40180-calibration-test/proposal.md
+handoff_hash: f8cb183c632b7c161934c028668ca27398866fb84fee5c10188ce69eab5c85bc
+classic_profile: null
+classic_migration: null
+check_epoch: 6

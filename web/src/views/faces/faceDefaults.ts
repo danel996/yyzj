@@ -15,6 +15,8 @@ export interface FaceDefaults {
   time_step_seconds?: number;
   /** 仅 mock 演示面：演示出刀间隔（秒）；采集周期与业务时钟由后端推算 */
   demo_cut_seconds?: number;
+  /** 仅 mock 演示面：业务刀间隔覆盖值（秒）；0 表示取历史中位数 */
+  demo_interval_seconds?: number;
   algorithms?: string[];
   /** 识别器 ID（recognizers/ 目录名）；缺省用默认识别器 */
   recognizer_id?: string;
@@ -37,12 +39,15 @@ export interface FacePreset {
   recognizer_id: string;
   /** 演示出刀间隔（秒）；只有 mock 演示预设有，现场为 0 */
   demo_cut_seconds: number;
+  /** 业务刀间隔覆盖值（秒）；0 表示取历史中位数 */
+  demo_interval_seconds: number;
 }
 
 /** 现场默认识别器：40108 压力特征 + 模型；40086/40109 演示各用快照识别器。 */
 export const DEFAULT_RECOGNIZER_ID = '40108-20261108';
 export const DEMO_RECOGNIZER_ID = '40109-20261108';
 export const MOCK_40086_RECOGNIZER_ID = '40086-20261108';
+export const MOCK_40180_RECOGNIZER_ID = '40180-20261121';
 
 /** 演示出刀间隔：默认 30 秒一刀，范围与后端 demo_pace 一致。 */
 export const DEMO_CUT_SECONDS_DEFAULT = 30;
@@ -67,7 +72,8 @@ export const FACE_PRESETS: FacePreset[] = [
     url: 'opc.tcp://192.168.54.22:60020',
     refresh_seconds: 60,
     recognizer_id: DEFAULT_RECOGNIZER_ID,
-    demo_cut_seconds: 0
+    demo_cut_seconds: 0,
+    demo_interval_seconds: 0
   },
   {
     key: '40086',
@@ -80,7 +86,8 @@ export const FACE_PRESETS: FacePreset[] = [
     url: 'opc.tcp://127.0.0.1:40086',
     refresh_seconds: demoRefreshSeconds(10),
     recognizer_id: MOCK_40086_RECOGNIZER_ID,
-    demo_cut_seconds: 10
+    demo_cut_seconds: 10,
+    demo_interval_seconds: 0
   },
   {
     key: '40109',
@@ -93,7 +100,22 @@ export const FACE_PRESETS: FacePreset[] = [
     url: 'opc.tcp://127.0.0.1:40109',
     refresh_seconds: demoRefreshSeconds(DEMO_CUT_SECONDS_DEFAULT),
     recognizer_id: DEMO_RECOGNIZER_ID,
-    demo_cut_seconds: DEMO_CUT_SECONDS_DEFAULT
+    demo_cut_seconds: DEMO_CUT_SECONDS_DEFAULT,
+    demo_interval_seconds: 0
+  },
+  {
+    key: '40180',
+    label: '40180 演示（221 架，40108 数据，标定验收）',
+    hint: 'opc.tcp://127.0.0.1:40180 · 每刀 1.0 m · 回放第 801–1000 刀 · 5 s 一刀 · 业务间隔 1 h · 逐刀快照识别',
+    n_supports: 221,
+    step_m: 1,
+    support_spacing_m: 1.75,
+    tag: 'mock',
+    url: 'opc.tcp://127.0.0.1:40180',
+    refresh_seconds: demoRefreshSeconds(5),
+    recognizer_id: MOCK_40180_RECOGNIZER_ID,
+    demo_cut_seconds: 5,
+    demo_interval_seconds: 3600
   }
 ];
 
@@ -150,7 +172,9 @@ export function blankFacePayload(defaults: FaceDefaults = {}): FacePayload {
       minutes_keep_days: 90,
       time_step_seconds: timeStep,
       demo_cut_seconds: demoCut,
-      demo_interval_seconds: 0,
+      demo_interval_seconds: demoCut > 0
+        ? Number(defaults.demo_interval_seconds ?? 0)
+        : 0,
       tag,
       enabled: true,
       security_policy: 'None',

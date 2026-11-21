@@ -1,0 +1,43 @@
+{
+  "schema": "comet.classic.archive-manifest.v2",
+  "execution": {
+    "workflow": {
+      "id": "comet-classic-full",
+      "version": "2",
+      "hash": "7ce8fdaf0677ac46e6ccb70901eeb1f45a032d4eac90d4af3ffd9a5d906f5bbe"
+    },
+    "runId": "mock-40180-calibration-test",
+    "actionId": "mock-40180-calibration-test:19",
+    "attempt": 1,
+    "inputHash": "aae8eb217feeb4dc71fc721e4d0e0cc83617fb0e5d860c7c67599e5cf7373fe8",
+    "claimToken": "portable-bd24f4df58d4d61424454a371231b8f18effeb2be1518d47644091283f0fae65"
+  },
+  "activeRef": "openspec/changes/mock-40180-calibration-test",
+  "archiveRef": "openspec/changes/archive/2026-11-21-mock-40180-calibration-test",
+  "stateRef": "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/comet-state.yaml",
+  "paths": [
+    "docs/superpowers/plans/2026-11-21-mock-40180-calibration-test.md",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/.comet/archive-requirements.json",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/.comet/build-config.json",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/.comet/handoff/brainstorm-summary.md",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/.openspec.yaml",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/design.md",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/proposal.md",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/specs/cut-numbering-calibration/spec.md",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/specs/opc-mock-replay/spec.md",
+    "openspec/changes/archive/2026-11-21-mock-40180-calibration-test/tasks.md",
+    "openspec/specs/cut-numbering-calibration/spec.md",
+    "openspec/specs/opc-mock-replay/spec.md"
+  ],
+  "sourcePaths": [
+    "openspec/changes/mock-40180-calibration-test/.comet/archive-requirements.json",
+    "openspec/changes/mock-40180-calibration-test/.comet/build-config.json",
+    "openspec/changes/mock-40180-calibration-test/.comet/handoff/brainstorm-summary.md",
+    "openspec/changes/mock-40180-calibration-test/.openspec.yaml",
+    "openspec/changes/mock-40180-calibration-test/design.md",
+    "openspec/changes/mock-40180-calibration-test/proposal.md",
+    "openspec/changes/mock-40180-calibration-test/specs/cut-numbering-calibration/spec.md",
+    "openspec/changes/mock-40180-calibration-test/specs/opc-mock-replay/spec.md",
+    "openspec/changes/mock-40180-calibration-test/tasks.md"
+  ]
+}

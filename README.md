@@ -60,7 +60,7 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 现场启动 `serve.bat`。首次配置：
 
 1. 浏览器打开 `http://127.0.0.1:8000/`，看到**工作面列表**（首次为空）。
-2. 点“新建工作面”，先选“数据源”：`40108 现场 OPC（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）`、`40086 演示（221 架 / 每刀 1.0 m / 127.0.0.1:40086 / 演示出刀间隔 10 s）` 或 `40109 演示（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:40109 / 演示出刀间隔 30 s、采集周期自动推算为 5 s）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，mock 预设已自动关闭），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
+2. 点“新建工作面”，先选“数据源”：`40108 现场 OPC（221 架 / 每刀 1.0 m / 支架间距 1.75 m / 192.168.54.22:60020 / 60 s）`、`40086 演示（221 架 / 每刀 1.0 m / 127.0.0.1:40086 / 演示出刀间隔 10 s）`、`40109 演示（172 架 / 每刀 0.865 m / 支架间距 1.75 m / 127.0.0.1:40109 / 演示出刀间隔 30 s、采集周期自动推算为 5 s）` 或 `40180 演示（221 架 / 每刀 1.0 m / 127.0.0.1:40180 / 5 s 一刀 / 业务间隔 1 h / 标定验收）`；选择后可手工改支架数、每刀推进和支架间距。填写名称、检修时间（可关闭，关闭即 0/0 无检修窗口，mock 预设已自动关闭），并选择启用算法（默认四算法全选 RF–LSTM / LightGBM / PINN / PB–HGB）；创建后支架数、间距等几何参数不可修改。
 3. 继续“配置 OPC 服务器”：预设已带出地址和范围；测试连接会抽查首/中/尾支架，并显示命名空间、数据类型、源时间和逐点结果。
 4. 保存 OPC 后点顶部“重启 serve”加载工作面；这是首次部署唯一一次整机重启。
 5. 按引导“导入历史数据”上传 xlsx 并点“导入并入库”；支架数必须一致，间距/步距超过容差会阻塞，缺失/重复/非单调会显示在体检结果中。历史直接写进本地库，**每个工作面只能导入一次**，xlsx 不保留副本。
@@ -69,8 +69,9 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 
 本地 mock：先双击 `opcua_mock_server_40109.bat` 启动独立 OPC UA mock（默认 `opc.tcp://127.0.0.1:40109`、40109 172 架），
 或双击 `opcua_mock_server_40086.bat` 启动 40086 演示 mock（默认 `opc.tcp://127.0.0.1:40086`、221 架，数据取自 40108 总表），
-再在“配置 OPC 服务器”里填写对应地址并测试。两个 mock 都等待 serve 开始指令后才回放，相互独立、可同时运行，均不随 serve 启动或停止。
-两个 mock 各自固定对应一份真实数据（40109 / 40086，后者取自现场 40108 总表）；40108 现场直接连真实 OPC 服务器，不需要用 mock 模拟。
+40180 标定验收使用 `opcua_mock_server_40180.bat --start-cut 801`（默认 `opc.tcp://127.0.0.1:40180`、221 架，先于 serve 回放 801–900 后暂停），
+再在“配置 OPC 服务器”里填写对应地址并测试。40109 / 40086 mock 等待 serve 开始指令后才回放，40180 按 `--start-cut` 直接回放；三者相互独立、可同时运行，均不随 serve 启动或停止。
+三个 mock 各自固定对应一份真实数据（40109 / 40086 / 40180，后两者取自现场 40108 总表）；40108 现场直接连真实 OPC 服务器，不需要用 mock 模拟。
 
 OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → 重连 OPC”中提供立即重试；连接类错误每 5 秒自动重连，前端在未连接时每 5 秒刷新一次状态，不需要重启 serve。
 
@@ -85,12 +86,14 @@ OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → �
 | `check.bat` | 环境、依赖、配置库、工作面与前端产物自检 |
 | `opcua_mock_server_40109.bat` | 独立 OPC UA mock 服务器（40109，40109）；和现场 OPC 服务器一样需提前启动 |
 | `opcua_mock_server_40086.bat` | 独立 OPC UA mock 服务器（40086 演示面/40086 端口，221 架，等待 serve 开始指令，数据取自 40108 总表）；与 40109 mock 互不影响 |
+| `opcua_mock_server_40180.bat` | 40180 标定验收 mock（40180 端口，221 架；`--start-cut 801` 先回放 801–900 后暂停，`demo/resume` 后 901–1000，951–1000 为停机段） |
+| `scripts\accept_40180.py` | 40180 自动验收：建面、训练 LightGBM、标定 900、检查数据库/热力图/日志，30 分钟总时限 |
 | `python run.py serve` | 不开守护时手工启动（不会自动重启） |
 | `python run.py trainer ...` | 开发/应急 CLI；现场请用页面训练步骤 |
 | `python run.py sim ...` | 独立 mock / replay CLI；不依赖 serve |
 
 旧 `bootstrap.bat`、`reset.bat`、`trainer.bat` 已删除；
-旧 `config.toml`、`configs/faces/*.toml` 不再读取。`opcua_mock_server_40109.bat`、`opcua_mock_server_40086.bat` 作为独立测试程序保留。
+旧 `config.toml`、`configs/faces/*.toml` 不再读取。`opcua_mock_server_40109.bat`、`opcua_mock_server_40086.bat`、`opcua_mock_server_40180.bat` 作为独立测试程序保留。
 
 > 配置与运行以 `config/yyzj.db` 和页面为准；现场步骤与页面入口的细节见
 > [`docs/现场与Mock运行.md`](docs/现场与Mock运行.md)。
@@ -536,7 +539,7 @@ OPC UA → 切刀识别 → 入库/WebSocket → 预测 → 审核 → 训练数
 | `recognizer.start_cut` | 新建面固定为 `1`；导入历史后由 `numbering_state.next_cut_no` 和库内末刀接管，不需要手工改；已有候选刀时改它会被拒绝 |
 | `recognizer.base_distance_m` | 新建面固定为 `0`；导入历史后距离从末刀推进距离接续 |
 | `recognizer.maintenance_*` | mock 必须设 `0/0`（否则模拟时间落在检修窗内不会出刀）；现场必须恢复真实检修窗口 |
-| `threshold` / `min_gap_bins` / `valid_ratio_min` | 现场留空用模型内置值，**不要为了出刀调低**；40109/40086 逐刀快照识别器没有阈值，mock 预设也不再覆盖 `threshold` |
+| `threshold` / `min_gap_bins` / `valid_ratio_min` | 现场留空用模型内置值，**不要为了出刀调低**；40109/40086/40180 逐刀快照识别器没有阈值，mock 预设也不再覆盖 `threshold` |
 
 **操作顺序**
 
@@ -728,7 +731,7 @@ serve.bat
 
 - `yyzj/ingest/opcua/client.py` 按工作面配置的 `source.url`、`namespace_index`、`node_id_template`、支架范围和点位批量读取；
 - `yyzj/ingest/opcua/loop.py` 把每轮快照交给工作面所选识别器（`recognizers/<id>/plugin.py` 的 `create_service`）创建的服务；它继承平台层 `yyzj/ingest/recognizer/tracker.py` 的 `CutTracker`，只覆盖“判刀”，刀号/距离编号、锚点、重编号、投递与重放状态、检修暂停、state 文件都由 `CutTracker` 统一负责；
-- `40108-20261108`（压力特征 + 模型）按 `decision_minutes`（默认 5 分钟）判断；`40109-20261108`、`40086-20261108`（逐刀快照）逐帧比较；产生候选刀后直接调用 `Service.ingest_cut`；
+- `40108-20261108`（压力特征 + 模型）按 `decision_minutes`（默认 5 分钟）判断；`40109-20261108`、`40086-20261108`、`40180-20261121`（逐刀快照）逐帧比较；产生候选刀后直接调用 `Service.ingest_cut`；
 - 候选刀进入数据库、WebSocket、预测和训练数据；
 - 连接失败会自动重连，并在 `serve.log` 中记录 `face=<id>` 和重连间隔。
 
@@ -736,7 +739,8 @@ serve.bat
 
 - `opcua_mock_server_40109.bat` 是**独立的 OPC UA mock 程序**：双击即可；逐刀回放 `datas/40109mock_401-422刀.xlsx`（原 40109 总表第 401–422 刀的真实压力，172 台支架），监听 `opc.tcp://127.0.0.1:40109`；不加噪声、不做随机游走，放完 22 刀后保持最后一帧；
 - `opcua_mock_server_40086.bat` 是 40086 演示面的 mock：逐刀回放 `datas/40086mock_1001-1025刀.xlsx`（取自 40108 总表第 1001–1025 刀的真实压力，221 台支架），监听 `opc.tcp://127.0.0.1:40086`；启动后等待 serve 开始指令，默认每刀 10 秒，放完 25 刀后保持最后一帧；
-- 两个 mock 都支持 `demo/reset` 复位节点：放完后点大屏顶栏 OPC 状态旁或工作面卡片菜单的“重新演示”，服务端回滚本轮演示数据并让 mock 回到 waiting，再从第 401 / 1001 刀重放；不需要重启 mock 窗口或重新训练；
+- `opcua_mock_server_40180.bat` 是 40180 标定验收 mock：`--start-cut 801` 先回放 `datas/40180mock_801-1025刀.xlsx` 的 801–900，随后压力写 -1 等待 `demo/resume`；恢复后回放 901–950，951–1000 每 5 秒写 2.5 MPa 停机段 50 个间隔；`demo/cut_index` 在停机段保持 950；
+- 40109/40086 mock 支持 `demo/reset` 复位节点：放完后点大屏顶栏 OPC 状态旁或工作面卡片菜单的“重新演示”，服务端回滚本轮演示数据并让 mock 回到 waiting，再从第 401 / 1001 刀重放；不需要重启 mock 窗口或重新训练；40180 通过 `demo/resume` 继续；
 - 用法与现场 OPC 服务器一致：启动 mock（先后不限），在首次“配置 OPC”里填对应地址并测试连接；serve 不启动/停止 mock，设置页也没有“OPC 模拟”；
 - 每刀保持时间取演示面的“演示出刀间隔”（40109 默认 30 秒、40086 默认 10 秒，建面时取默认值，首次“配置 OPC”时可改，运行中不调速）；控制台按 UaExpert 的表格形态打印 `NodeId / DisplayName / Value / DataType / SourceTimestamp`，并附原表的刀号/进刀时间/推进距离供人工对照；
 - 参数：`--port`、`--host`、`--data`、`--start-cut`（跳过等待）、`--hold-seconds`、`--print-all`；节奏与配方见 `docs/仿真节奏与演示配置.md`；
@@ -989,7 +993,7 @@ var/                       运行期数据（不入库，可删掉重建）
 | `[source] demo_interval_seconds` | `0` | 仅 mock 演示面：业务刀间隔覆盖（秒）；0 = 历史刀间隔中位数 |
 | `[source] minutes_keep_days` | `90` | 原始分钟证据（`opc_minutes`）保留天数；已有面不会自动改，按需手动调整 |
 | `[source] tag` | `opcua` | 写入 `cuts.source`；mock 用 `mock` |
-| `[recognizer] id` | `40108-20261108` | 识别器 ID，对应 `recognizers/<id>/`；40109/40086 演示分别用快照识别器 |
+| `[recognizer] id` | `40108-20261108` | 识别器 ID，对应 `recognizers/<id>/`；40109/40086/40180 演示分别用快照识别器 |
 | `[recognizer] state` | `var/faces/<id>/recognizer_state.json` | 识别状态；不同面不能共用，存相对路径 |
 | `[recognizer] decision_minutes` | `5` | 判断周期（分钟），必须能整除 60，并与模型训练周期一致 |
 | `[recognizer] start_cut` | `1` | 新建面的首刀相对编号；导入历史后由编号状态接管，不需要手工改 |
@@ -1199,7 +1203,7 @@ var/                       运行期数据（不入库，可删掉重建）
 
 - v0001 使用 40109 前 337 刀训练、后 85 刀测试：MAE **3.30 MPa**、RMSE 4.57 MPa，相对误差 <10% 占 61.4%、<20% 占 89.3%；“沿用上一刀”基线 MAE 3.87，支架均值基线 3.51。
 - 单次训练约 30 s，推理 3 刀约 0.2 s；训练与预测分离，训练期间预测照常输出。
-- 旧 SQL 仿真器已移除；本地验收统一使用 OPC UA mock（40109 / 40086），mock 只回放真实数据。
+- 旧 SQL 仿真器已移除；本地验收统一使用 OPC UA mock（40109 / 40086 / 40180），mock 只回放真实数据（40180 的 951–1000 停机段是唯一合成数据）。
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
 - OPC UA mock：逐刀回放 40109 第 401–422 刀真实压力，识别、入库、WebSocket、算法预测、审核和训练数据链路均正常（2026-11-18 联调：22 刀刀号连续，每刀四算法预测齐全）；刀号标定可用。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。

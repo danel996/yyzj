@@ -32,11 +32,11 @@ if str(ROOT) not in sys.path:
 from algorithms.registry import ALGORITHM_SPECS
 
 # Directories excluded in both modes (root-level or web/node_modules).
-# Agent 工具配置与本地索引不属于交付内容：`.claude` / `.opencode` / `.agents` / `.comet`
-# 是本机工作流数据，`.codegraph` 是本机代码索引（约 300 MB）。
+# Agent 工具配置与本地索引不属于交付内容：`.claude` / `.opencode` / `.agents` / `.comet` /
+# `.codex` / `.dsh` / `.omp` 是本机工作流数据，`.codegraph` 是本机代码索引（约 300 MB）。
 ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
-                  ".comet", ".codegraph", ".codex", ".worktrees"}
+                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp"}
 
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
 _ALGORITHM_EXCLUDES = [

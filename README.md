@@ -302,9 +302,12 @@ check.bat
 | `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**根目录 `.pixi/` 完整运行环境（含 `.pyc`）** | 子目录下的 `.pixi/`（如 `algorithms/lightgbm/.pixi/`）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
-`.code-review-graph/`，以及本机 Agent 工具与工作流目录 `.claude/`、`.opencode/`、`.agents/`、
-`.comet/`、`.codex/`、`.worktrees/`、本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
+`.code-review-graph/`，以及运行时生成的 `var/`、`config/`、`packages/`、本机 Agent 工具与工作流
+目录 `.claude/`、`.opencode/`、`.agents/`、`.comet/`、`.codex/`、`.dsh/`、`.omp/`、`.worktrees/`、
+本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
 开发包还会排除 `*.pyc`。
+表中“配置”指 `pixi.toml`、`pixi.lock` 等随源码分发的项目配置文件；运行时生成的中心配置库在
+`config/` 目录下，不会随包交付。
 部署包保留根目录 `.pixi/` 内的全部文件，避免破坏自带解释器；各算法子目录下的
 `.pixi/` 是开发环境，两种包都不会打包。
 

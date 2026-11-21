@@ -69,6 +69,10 @@
           <div v-if="opc.last_error" class="opc-error">
             最近错误：{{ opc.last_error }}<small v-if="opc.last_error_at">（{{ opc.last_error_at }}）</small>
           </div>
+          <div v-if="opc.recognizer_error" class="opc-error">
+            识别器判刀失败（不计刀，采集照常）：{{ opc.recognizer_error.message }}
+            <small v-if="opc.recognizer_error.at">（{{ opc.recognizer_error.at }}）</small>
+          </div>
           <div v-if="store.opcStatusError" class="opc-error">刷新失败：{{ store.opcStatusError }}</div>
 
           <div v-if="maintenanceAction" class="opc-actions">

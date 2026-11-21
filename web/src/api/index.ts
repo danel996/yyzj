@@ -281,9 +281,10 @@ export const fetchOpcHeatmap = (
     .get<OpcHeatmap>('/opc/heatmap', { params: { face: faceId, ...params } })
     .then((r) => r.data);
 
-export const fetchOpcDecisions = (limit = 500) =>
+/** 每个判断周期的判刀状态（为什么这一刀没跳号，看这里） */
+export const fetchOpcDecisions = (faceId: string, limit = 50) =>
   http.get<{ face: string; items: Array<Record<string, unknown>> }>('/opc/decisions', {
-    params: { limit }
+    params: { face: faceId, limit }
   }).then((r) => r.data);
 
 // ---------- 任务 / 训练器 / 系统 ----------

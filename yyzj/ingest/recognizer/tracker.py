@@ -6,6 +6,7 @@
 检修暂停、state 文件读写都在这里，与判刀方式无关；替换识别器时不会弄乱编号。
 """
 import json
+import logging
 import os
 from pathlib import Path
 import numpy as np
@@ -13,6 +14,8 @@ import pandas as pd
 from yyzj.core.recognizer_contract import (RECOGNIZER_BINS_WINDOW,
                                            RECOGNIZER_MIN_WARMUP_BINS,
                                            RECOGNIZER_WARMUP_BINS)
+
+log = logging.getLogger("yyzj.recognizer")
 
 BAD = {'异常','是','true','1','断网','未采集','网络中断','离线','缺采','通信中断'}
 COLUMNS = ['采集时间','轮次','支架编号','左前立柱压力','右前立柱压力','异常']
@@ -157,7 +160,8 @@ class CutTracker:
                                      maintenance_start_hour=8, maintenance_end_hour=16,
                                      pressure_min=0.0, pressure_max=85.0, fill_value=30.0,
                                      warmup_bins=self.warmup, bins_window=self.bins_window,
-                                     maintenance_gap=False, maintenance_paused_at=None).items():
+                                     maintenance_gap=False, maintenance_paused_at=None,
+                                     decision_error=None, decision_error_at=None).items():
                 self.st.setdefault(key, default)
             if self.st['supports'] != self.n or float(self.st['advance']) != self.advance:
                 raise ValueError('已有 state 文件的支架数量或单刀推进距离不同，禁止混用')
@@ -516,7 +520,43 @@ class CutTracker:
             # 每个判断周期取同步时刻压力快照，不使用窗口平均改变模型输入分布
             self.st['bins'].append(rec)
             del self.st['bins'][:-self.bins_window]
+            self._decide(rec)
+
+    def _decide(self, rec):
+        """跑一次判刀；识别器自己的异常只影响本周期，不能打断编号、落盘和采集链。
+
+        2026-11-21 现场事故：40108 插件少导入 `nanarr`，判刀每个周期都抛 NameError，
+        异常一路冒到 OPC 采集循环被当成“采集失败”断开重连，14 小时一条候选刀都没出，
+        界面却只显示网络类报错。这里把识别器异常兜住并落成可读状态（见
+        `decision_error_status`），采集与分钟证据照常继续。
+        """
+        try:
             self._decision(rec)
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            if self.st.get('decision_error') == detail:
+                # 同一个错误反复出现时只留一行，避免每个周期刷一份堆栈
+                log.warning("识别器判刀仍然失败，本周期不计刀（采集继续）：%s", detail)
+            else:
+                log.exception("识别器判刀失败，本周期不计刀（采集继续）：%s", detail)
+            self.st['decision_error'] = detail
+            self.st['decision_error_at'] = rec.get('t')
+            self.st['decisions'].append(dict(
+                判断时间=rec['t'], 活动概率=None,
+                状态=f'判刀异常，本周期未计刀：{detail}',
+                候选累计刀数=self.event_count()))
+        else:
+            if self.st.get('decision_error'):
+                # 恢复正常后清掉，避免界面一直挂着旧错误
+                self.st['decision_error'] = None
+                self.st['decision_error_at'] = None
+
+    def decision_error_status(self) -> dict | None:
+        """最近一次判刀异常（下一次判刀成功后清空）；没有异常返回 None。"""
+        detail = self.st.get('decision_error')
+        if not detail:
+            return None
+        return {"message": str(detail), "at": self.st.get('decision_error_at')}
 
     def _in_maintenance(self, tm):
         if self.external_gate is not None:

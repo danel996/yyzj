@@ -143,6 +143,34 @@ def test_opc_heatmap_takes_min_per_bin_and_marks_cuts(tmp_path):
         assert right["values"][i0 + 1][:2] == [10.0, 10.0]
 
 
+def test_opc_heatmap_marks_stalled_and_interrupted_bins(tmp_path):
+    """/opc/heatmap：整片压力都低于 low_mpa → 停机/无有效读数（不当作 0–5 MPa 白格）；
+    整片一个读数都没有 → 未采集区间，供前端提示“中间有洞”。"""
+    client, cfg = _client(tmp_path)
+    with client:
+        db = Db(cfg.db_path)
+        n = 172
+
+        def row(values):
+            return values + [30.0] * (n - len(values))
+
+        db.upsert_minute("40109", "2026-11-10 08:00:00", row([40.0]), row([40.0]))
+        # 08:05 整面读数都是 0（现场停机或网关给 0）
+        db.upsert_minute("40109", "2026-11-10 08:05:00", [0.0] * n, [0.0] * n)
+        # 08:10 没有任何读数（未采集）
+        db.upsert_minute("40109", "2026-11-10 08:15:00", row([42.0]), row([42.0]))
+
+        res = client.get("/api/v1/opc/heatmap?face=40109"
+                         "&start=2026-11-10 08:00:00&end=2026-11-10 08:15:00")
+        assert res.status_code == 200, res.text
+        data = res.json()
+        assert data["low_mpa"] == 5.0
+        assert [data["times"][i] for i in data["stalled"]] == ["2026-11-10 08:05:00"]
+        assert data["interruptions"] == [{"from": 2, "to": 2}]
+        # 原始读数仍然回传：前端才知道这一片是被判成“停机”而不是“没采到”
+        assert data["values"][1][0] == 0.0
+
+
 def test_opc_heatmap_bin_grows_with_window_and_caps_at_7_days(tmp_path):
     client, _ = _client(tmp_path)
     with client:

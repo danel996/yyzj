@@ -747,8 +747,21 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                         if demo:
                             _demo_update(rt, mock_state=getattr(reader, "last_demo_state", None))
                         recognizer.external_gate = paused      # 含手动“恢复计刀”，识别器不再自行判断
-                        added = await _ingest_cycle(rt, cfg, run, recognizer, publish, frame,
-                                                    mock_cut=mock_cut)
+                        try:
+                            added = await _ingest_cycle(rt, cfg, run, recognizer, publish, frame,
+                                                        mock_cut=mock_cut)
+                        except Exception as exc:
+                            # 识别器自己的逻辑异常不再拖垮采集链：分钟证据已经落盘，
+                            # 本周期不计刀，错误写进状态给界面看（2026-11-21 事故复盘）。
+                            added = 0
+                            rt.opc_update(recognizer_error={
+                                "message": f"{type(exc).__name__}: {exc}", "at": _now()})
+                            log.exception("face=%s 识别器判刀失败，本周期不计刀（采集继续）",
+                                          rt.face_id)
+                        else:
+                            status_fn = getattr(recognizer, "decision_error_status", None)
+                            rt.opc_update(recognizer_error=(
+                                status_fn() if callable(status_fn) else None))
                         _warmup_alert(rt, publish, recognizer, warm_state)
                         if sticky_error is not None or consecutive_errors:
                             sticky_error, consecutive_errors = None, 0

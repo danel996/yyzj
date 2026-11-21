@@ -16,6 +16,11 @@ MAX_HOURS = 7 * 24
 DEFAULT_HOURS = 48
 # 有效压力范围（MPa）：-1、空值、超量程都不参与取最小值
 VALID_MIN, VALID_MAX = 0.0, 100.0
+# 低于该值视为移架/未初撑，与配置 clean.min_valid_mpa 同一口径（接口会传入实际配置值）。
+# 一个时间片里**所有**读数都低于它，说明整面没有正常压力（现场停机、网关给 0 等），
+# 这种片子按 0–5 MPa 画成白色会糊成一大片白墙，看起来像渲染故障；改由前端画成
+# “停机/无有效读数”灰带，并在提示里写清楚。
+DEFAULT_LOW_MPA = 5.0
 
 FMT = "%Y-%m-%d %H:%M:%S"
 
@@ -57,9 +62,25 @@ def _valid(raw) -> float | None:
     return v
 
 
+def _ranges(flags: list[bool]) -> list[dict]:
+    """把布尔序列压成连续区间 [{from, to}]（时间片下标，闭区间）。"""
+    out: list[dict] = []
+    start = -1
+    for i, flag in enumerate(flags):
+        if flag and start < 0:
+            start = i
+        elif not flag and start >= 0:
+            out.append({"from": start, "to": i - 1})
+            start = -1
+    if start >= 0:
+        out.append({"from": start, "to": len(flags) - 1})
+    return out
+
+
 def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_supports: int,
                   side: str = "left", cuts: list[dict] | None = None,
-                  anchors: list[dict] | None = None) -> dict:
+                  anchors: list[dict] | None = None,
+                  low_mpa: float = DEFAULT_LOW_MPA) -> dict:
     """rows 为 list_minutes 的结果（minute/left/right）；cuts 含 cut_no/cut_time/distance_m；
     anchors 是标定跳号记录（at/from_cut/to_cut）。返回可直接给前端画图的结构。"""
     span = max(1.0, (end - start).total_seconds() / 60.0)
@@ -93,6 +114,13 @@ def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_support
             if v is not None:
                 col[j] = round(v, 1)
 
+    # 整片没有正常压力（最高值都低于 low_mpa）= 停机/无有效读数，不当作 0–5 MPa 的
+    # 移架低压画成白格；整片一个读数都没有 = 未采集（时间轴上留空洞）。
+    has_value = [any(v is not None for v in col) for col in values]
+    stalled = [i for i, col in enumerate(values)
+               if has_value[i] and max(v for v in col if v is not None) < float(low_mpa)]
+    interruptions = _ranges([not flag for flag in has_value])
+
     cut_marks = []
     for cut in cuts or []:
         i = bin_index(parse_time(cut.get("cut_time")))
@@ -119,6 +147,10 @@ def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_support
         "minute_count": minute_count,
         # 有数据的分钟占窗口分钟数的比例；前端低于阈值时提示“分钟数据不足”
         "coverage": round(min(1.0, minute_count / span), 4),
+        # 停机/无有效读数的时间片下标（整片压力都低于 low_mpa），以及整片无读数的区间
+        "low_mpa": float(low_mpa),
+        "stalled": stalled,
+        "interruptions": interruptions,
         "cuts": cut_marks,
         "anchors": anchor_marks,
     }

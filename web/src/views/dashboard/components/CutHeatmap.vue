@@ -31,8 +31,10 @@
       <div v-else-if="hint === 'empty'" class="overlay">该时段无 OPC 分钟数据</div>
     </div>
     <div v-if="!error && notice" class="notice">{{ notice }}</div>
+    <div v-if="!error && decisionText" class="decision">{{ decisionText }}</div>
     <div class="legend-note">
       低压（白/蓝）格沿工作面连成的往返轨迹即一刀；长时间红色为检修或停采。
+      灰色底带 = 整面压力都低于 {{ lowMpaText }} MPa（停机或无有效读数），不是一刀。
       黑色竖线是系统识别的刀号，橙色虚线是标定跳号。
     </div>
   </div>
@@ -42,7 +44,18 @@
 import * as api from '@/api';
 import type { OpcHeatmap } from '@/api/types';
 import { useECharts } from '@/composables/useECharts';
-import { addMinutesText, buildHeatmapOption, heatmapExtent, heatmapHint, shortTime } from '@/utils/cutHeatmap';
+import {
+  addMinutesText,
+  buildHeatmapOption,
+  durationText,
+  heatmapExtent,
+  heatmapHint,
+  interruptionRanges,
+  lowMpa,
+  rangesMinutes,
+  shortTime,
+  stalledRanges
+} from '@/utils/cutHeatmap';
 
 /**
  * 刀号标定辅助热力图：时间 × 支架号的压力云图，帮助操作人员数往返轨迹、核对刀号。
@@ -57,6 +70,7 @@ const range = ref<string>('48');
 const customRange = ref<[string, string] | null>(null);
 const side = ref<'left' | 'right'>('left');
 const data = ref<OpcHeatmap | null>(null);
+const decisions = ref<Array<Record<string, any>>>([]);
 const loading = ref(false);
 const error = ref('');
 const chartEl = ref<HTMLDivElement>();
@@ -77,13 +91,40 @@ const dataRange = computed(() => {
   const end = addMinutesText(data.value.times[to], data.value.bin_minutes);
   return `${shortTime(data.value.times[from])} – ${shortTime(end)}`;
 });
+const lowMpaText = computed(() => (data.value ? lowMpa(data.value) : 5));
+const stoppedBands = computed(() => (data.value ? stalledRanges(data.value) : []));
+const interruptedBands = computed(() => (data.value ? interruptionRanges(data.value) : []));
 const notice = computed(() => {
   const parts: string[] = [];
   if (cropped.value) {
     parts.push(`所选时段只有 ${dataRange.value} 有 OPC 分钟数据，其余时间未采集，横轴已缩到这段，不是压力异常。`);
   }
+  if (data.value && stoppedBands.value.length) {
+    const minutes = rangesMinutes(stoppedBands.value, data.value.bin_minutes);
+    parts.push(`其中 ${stoppedBands.value.length} 段（${durationText(minutes)}）整面压力都低于 `
+      + `${lowMpaText.value} MPa，按“停机或无有效读数”画成灰色底带，不是低压轨迹。`);
+  }
+  if (data.value && interruptedBands.value.length) {
+    const minutes = rangesMinutes(interruptedBands.value, data.value.bin_minutes);
+    parts.push(`另有 ${interruptedBands.value.length} 段（${durationText(minutes)}）没有采到分钟数据，图中留空。`);
+  }
   if (hint.value === 'sparse') parts.push('分钟数据不足，轨迹仅供参考。');
   return parts.join(' ');
+});
+/** 最近一次判刀状态：解释“为什么刀号不动”，比只显示一个刀号有用 */
+const decisionText = computed(() => {
+  const last = decisions.value[decisions.value.length - 1];
+  if (!last) return '';
+  const parts: string[] = [];
+  if (last['判断时间']) parts.push(`最近一次判刀 ${shortTime(String(last['判断时间']))}`);
+  if (last['活动概率'] !== null && last['活动概率'] !== undefined) {
+    parts.push(`活动概率 ${Number(last['活动概率']).toFixed(2)}`);
+  }
+  if (last['有效支架比例'] !== null && last['有效支架比例'] !== undefined) {
+    parts.push(`有效支架 ${(Number(last['有效支架比例']) * 100).toFixed(0)}%`);
+  }
+  if (last['状态']) parts.push(`状态：${last['状态']}`);
+  return parts.join(' · ');
 });
 
 function parseLocal(text: string): number {
@@ -118,12 +159,24 @@ async function load() {
     data.value = result;
     await nextTick();
     draw();
+    await loadDecisions(mine);
   } catch (err) {
     if (mine !== seq) return;
     data.value = null;
     error.value = err instanceof Error ? err.message : '分钟数据读取失败';
   } finally {
     if (mine === seq) loading.value = false;
+  }
+}
+
+/** 判刀状态只用于解释“为什么不跳刀”，取不到不影响看图 */
+async function loadDecisions(mine: number) {
+  try {
+    const result = await api.fetchOpcDecisions(props.faceId, 20);
+    if (mine !== seq) return;
+    decisions.value = (result.items ?? []) as Array<Record<string, any>>;
+  } catch {
+    decisions.value = [];
   }
 }
 
@@ -210,6 +263,12 @@ defineExpose({ load });
   background: rgba(255, 179, 0, 0.12);
   color: #ffcc80;
   font-size: 12px;
+}
+
+.decision {
+  color: #90caf9;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .legend-note {

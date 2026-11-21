@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { OpcHeatmap } from '@/api/types';
-import { addMinutesText, buildHeatmapOption, heatmapCells, heatmapExtent, heatmapHint, shortTime } from './cutHeatmap';
+import {
+  addMinutesText,
+  buildHeatmapOption,
+  durationText,
+  heatmapCells,
+  heatmapExtent,
+  heatmapHint,
+  interruptionRanges,
+  rangesMinutes,
+  shortTime,
+  stalledRanges
+} from './cutHeatmap';
 
 function data(overrides: Partial<OpcHeatmap> = {}): OpcHeatmap {
   return {
@@ -78,5 +89,44 @@ describe('cutHeatmap', () => {
     const lines = option.series[1].markLine.data;
     expect(lines.map((l: any) => l.name)).toEqual(['第 8 刀', '标定 7→20', '标定 20→21']);
     expect(lines.map((l: any) => l.xAxis)).toEqual([1, 0, 2]);
+  });
+
+  it('停机片不画 0–5 MPa 的白格，改成灰色底带', () => {
+    const option = buildHeatmapOption(data({
+      values: [[40, 45], [0.2, 0.4], [38, 39]],
+      stalled: [1]
+    }));
+    // 中间那片所有读数都低于 5 MPa → 不画格子
+    expect(option.series[0].data).toEqual([[0, 0, 40], [0, 1, 45], [2, 0, 38], [2, 1, 39]]);
+    // 灰带用 custom 系列按整格画（markArea 在 category 轴上会差半格）
+    expect(option.series[2].name).toBe('停机');
+    expect(option.series[2].data).toEqual([[1, 1]]);
+    // 相邻停机片合成一条，宽度按格数
+    const merged = buildHeatmapOption(data({
+      values: [[40, 45], [0.2, 0.4], [0.1, 0.3], [38, 39]],
+      stalled: [1, 2]
+    }));
+    expect(merged.series[2].data).toEqual([[1, 2]]);
+  });
+
+  it('停机 / 未采集区间只保留横轴可见范围，并能折成时长', () => {
+    const d = data({
+      times: [
+        '2026-11-10 08:00:00', '2026-11-10 08:05:00', '2026-11-10 08:10:00',
+        '2026-11-10 08:15:00', '2026-11-10 08:20:00'
+      ],
+      values: [[40, 45], [null, null], [0.3, 0.2], [38, 39], [null, null]],
+      stalled: [0, 2],
+      interruptions: [{ from: 1, to: 1 }, { from: 4, to: 4 }]
+    });
+    // 可见范围 0–3：停机片 0 和 2 都在范围内
+    expect(stalledRanges(d)).toEqual([{ from: 0, to: 0 }, { from: 2, to: 2 }]);
+    // 第 4 片是尾部的空白，横轴已经裁掉，不再提示
+    expect(interruptionRanges(d)).toEqual([{ from: 1, to: 1 }]);
+    expect(rangesMinutes([{ from: 2, to: 3 }], 5)).toBe(10);
+    expect(durationText(10)).toBe('约 10 分钟');
+    expect(durationText(150)).toBe('约 2.5 小时');
+    // heatmapCells 同样跳过停机片
+    expect(heatmapCells(d)).not.toContainEqual([2, 0, 0.3]);
   });
 });

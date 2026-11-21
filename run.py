@@ -131,6 +131,17 @@ def cmd_check(argv: list[str] | None = None) -> int:
         for rec_id, reason in plugins.load_errors().items():
             print(f"× 识别器 {rec_id} 加载失败，已跳过：{reason}")
             ok = False
+        # 冒烟：真喂一段合成分钟数据把判刀函数跑一遍。插件能导入不代表判刀能执行
+        # （2026-11-21 现场 40108 少导入 nanarr，判刀每周期抛 NameError，14 小时没出刀）。
+        from yyzj.ingest.recognizer import smoke
+        passed, failed = smoke.check_all()
+        for item in passed:
+            print(f"√ 识别器 {item['id']} 冒烟通过：" + (
+                f"{item['decisions']} 次判刀、候选刀 {item['events']} 条"
+                if item["warmup"] else f"逐刀快照，候选刀 {item['events']} 条"))
+        for rec_id, reason in failed.items():
+            print(f"× 识别器 {rec_id} 冒烟失败（判刀跑不通）：{reason}")
+            ok = False
         if not cfg.face_ids:
             print("· 还没有工作面；启动 serve 后打开页面新建第一个工作面")
         for fid in cfg.face_ids:

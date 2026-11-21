@@ -1177,7 +1177,9 @@ def create_app(cfg: Config, source=None, background: bool = True,
         anchors = await run(rt.db.anchor_jumps_between, face, s_text, e_text)
         data = await run(lambda: heatmap.build_heatmap(
             rows, start=t_start, end=t_end, n_supports=int(rt.cfg.face.n_supports),
-            side=side, cuts=cuts, anchors=anchors))
+            side=side, cuts=cuts, anchors=anchors,
+            # 与“低于该值视为移架/未初撑”的清洗口径一致，不另立阈值
+            low_mpa=float(getattr(rt.cfg.clean, "min_valid_mpa", heatmap.DEFAULT_LOW_MPA))))
         return {"face": face, **data}
 
     @api.get("/opc/decisions")

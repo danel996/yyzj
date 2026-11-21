@@ -128,6 +128,9 @@ class FaceRuntime:
             "last_read_at": runtime_state.get("last_read_at"),
             "last_error": runtime_state.get("last_error"),
             "last_error_at": runtime_state.get("last_error_at"),
+            # 识别器判刀异常（插件代码/模型问题）：与 OPC 连接错误分开显示，
+            # 避免像 2026-11-21 那样把“判刀函数抛错”误读成网络故障
+            "recognizer_error": runtime_state.get("recognizer_error") or None,
             "paused_at": runtime_state.get("paused_at"),
             "maintenance": {
                 "enabled": enabled,

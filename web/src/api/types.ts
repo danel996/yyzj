@@ -345,6 +345,8 @@ export interface OpcStatus {
   last_read_at: string | null;
   last_error: string | null;
   last_error_at: string | null;
+  /** 识别器判刀异常（插件代码/模型问题），与 OPC 连接错误分开显示 */
+  recognizer_error: { message: string; at: string | null } | null;
   paused_at: string | null;
   maintenance: {
     enabled: boolean;
@@ -865,6 +867,12 @@ export interface OpcHeatmap {
   minute_count: number;
   /** 有数据的分钟占窗口的比例 */
   coverage: number;
+  /** 低于该值（MPa）视为移架/未初撑；整片都低于它判为停机/无有效读数 */
+  low_mpa?: number;
+  /** 停机/无有效读数的时间片下标：整片压力都低于 low_mpa（现场停机、网关给 0 等） */
+  stalled?: number[];
+  /** 整片一个读数都没有的时间片区间（未采集），仓库里给的是全量，前端按可见范围裁剪 */
+  interruptions?: Array<{ from: number; to: number }>;
   cuts: HeatmapCut[];
   anchors: HeatmapAnchor[];
 }

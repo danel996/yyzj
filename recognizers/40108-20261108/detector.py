@@ -9,7 +9,7 @@ from joblib import load
 from scipy.stats import spearmanr
 
 from yyzj.ingest.recognizer.registry import check_meta_owner
-from yyzj.ingest.recognizer.tracker import CutTracker
+from yyzj.ingest.recognizer.tracker import CutTracker, nanarr
 
 from .pressure_features import features
 from .spatial_features import add_features

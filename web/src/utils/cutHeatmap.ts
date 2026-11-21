@@ -1,11 +1,11 @@
 import type { OpcHeatmap } from '@/api/types';
 
 /**
- * 刀号标定辅助热力图的 ECharts 配置（纯函数，便于单测）。
- *
  * 横轴时间片、纵轴支架号（1 号在上），格子是时间片内最小压力。降柱移架的低压格
  * （白/蓝）沿工作面连成往返轨迹，往返一次是一刀；长时间红色是检修或停采。
- * 系统识别出的每一刀画实线“第 N 刀”，标定跳号画虚线“标定 M→N”。
+ * 整面压力都低于 low_mpa 的时间片（现场停机、网关给 0）不画成 0–5 MPa 的白格，
+ * 改画成灰色底带“停机/无有效读数”，否则几小时的白墙看起来像渲染故障、还会被
+ * 误读成一刀。系统识别出的每一刀画实线“第 N 刀”，标定跳号画虚线“标定 M→N”。
  */
 
 /** 固定色阶（MPa）：与现场压力云图一致 */
@@ -51,6 +51,18 @@ export interface HeatmapExtent {
   to: number;
 }
 
+export interface HeatmapRange {
+  /** 起始时间片下标（闭区间） */
+  from: number;
+  /** 结束时间片下标（闭区间） */
+  to: number;
+}
+
+/** 停机/无有效读数时画的灰带颜色 */
+export const STALLED_COLOR = 'rgba(150, 160, 178, 0.32)';
+/** 后端未给 low_mpa 时的兜底（与 clean.min_valid_mpa 默认值一致） */
+export const DEFAULT_LOW_MPA = 5;
+
 /**
  * 横轴上有数据的时间片范围（任一支架有压力即算有数据）；整窗无数据返回 null。
  * 窗口取得比实际采集时间长时，首尾全空的时间片会让图面出现大片空白，
@@ -68,9 +80,68 @@ export function heatmapExtent(data: OpcHeatmap): HeatmapExtent | null {
   return from < 0 ? null : { from, to };
 }
 
-function cellsOf(values: Array<Array<number | null>>): Array<[number, number, number]> {
+/** 整片压力都低于 low_mpa 的时间片：停机/无有效读数，不能当成 0–5 MPa 的低压轨迹 */
+export function heatmapStalled(data: OpcHeatmap): number[] {
+  return Array.isArray(data.stalled) ? data.stalled : [];
+}
+
+export function lowMpa(data: OpcHeatmap): number {
+  return Number(data.low_mpa ?? DEFAULT_LOW_MPA);
+}
+
+function toRanges(indexes: number[]): HeatmapRange[] {
+  const out: HeatmapRange[] = [];
+  [...indexes].sort((a, b) => a - b).forEach((i) => {
+    const last = out[out.length - 1];
+    if (last && i <= last.to + 1) last.to = Math.max(last.to, i);
+    else out.push({ from: i, to: i });
+  });
+  return out;
+}
+
+function clipRanges(ranges: HeatmapRange[], extent: HeatmapExtent | null): HeatmapRange[] {
+  if (!extent) return ranges;
+  return ranges
+    .map((r) => ({ from: Math.max(r.from, extent.from), to: Math.min(r.to, extent.to) }))
+    .filter((r) => r.to >= r.from);
+}
+
+/** 停机/无有效读数的连续区间，只保留横轴可见范围 */
+export function stalledRanges(data: OpcHeatmap): HeatmapRange[] {
+  return clipRanges(toRanges(heatmapStalled(data)), heatmapExtent(data));
+}
+
+/** 未采集（整片没有任何读数）的连续区间，只保留横轴可见范围 */
+export function interruptionRanges(data: OpcHeatmap): HeatmapRange[] {
+  const list = Array.isArray(data.interruptions) ? data.interruptions : [];
+  return clipRanges(toRanges(list.flatMap((r) => rangeIndexes(r.from, r.to))),
+    heatmapExtent(data));
+}
+
+function rangeIndexes(from: number, to: number): number[] {
+  const out: number[] = [];
+  for (let i = from; i <= to; i += 1) out.push(i);
+  return out;
+}
+
+/** 区间合计时长文案：`约 35 分钟` / `约 4.5 小时` */
+export function durationText(minutes: number): string {
+  const value = Math.max(0, Number(minutes) || 0);
+  if (value < 60) return `约 ${Math.round(value)} 分钟`;
+  return `约 ${(value / 60).toFixed(1)} 小时`;
+}
+
+/** 区间合计分钟数（按时间片个数 × 每片分钟） */
+export function rangesMinutes(ranges: HeatmapRange[], binMinutes: number): number {
+  return ranges.reduce((sum, r) => sum + (r.to - r.from + 1), 0) * Number(binMinutes || 0);
+}
+
+function cellsOf(values: Array<Array<number | null>>, offset = 0,
+                 skip?: (index: number) => boolean): Array<[number, number, number]> {
   const cells: Array<[number, number, number]> = [];
   values.forEach((col, x) => {
+    const index = offset + x;
+    if (skip?.(index)) return;
     col.forEach((v, y) => {
       if (v !== null && v !== undefined) cells.push([x, y, v]);
     });
@@ -78,9 +149,10 @@ function cellsOf(values: Array<Array<number | null>>): Array<[number, number, nu
   return cells;
 }
 
-/** 稀疏的 [时间片, 支架下标, 压力] 三元组；null 格不画 */
+/** 稀疏的 [时间片, 支架下标, 压力] 三元组；null 格与停机片不画 */
 export function heatmapCells(data: OpcHeatmap): Array<[number, number, number]> {
-  return cellsOf(data.values);
+  const stalled = new Set(heatmapStalled(data));
+  return cellsOf(data.values, 0, (index) => stalled.has(index));
 }
 
 export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
@@ -90,6 +162,9 @@ export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
   const to = extent?.to ?? Math.max(0, data.times.length - 1);
   const times = data.times.slice(from, to + 1);
   const values = data.values.slice(from, to + 1);
+  const stalled = new Set(heatmapStalled(data));
+  // 停机底带按裁剪后的下标给（custom 系列按整格画矩形）
+  const stallBands = stalledRanges(data).map((range) => [range.from - from, range.to - from]);
   const supports = Array.from({ length: data.n_supports }, (_, i) => String(i + 1));
   const cutLines = data.cuts
     .filter((cut) => cut.bin >= from && cut.bin <= to)
@@ -172,7 +247,8 @@ export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
       {
         name: '压力',
         type: 'heatmap',
-        data: cellsOf(values),
+        // 停机片不画格子（交给下面的灰色底带），其余按时间片内最小值
+        data: cellsOf(values, from, (index) => stalled.has(index)),
         // 48 小时 × 221 架约 13 万格，一次画完约 200 ms；渐进渲染反而会半截停住
         progressive: 0,
         emphasis: { disabled: true }
@@ -189,6 +265,33 @@ export function buildHeatmapOption(data: OpcHeatmap): Record<string, any> {
           // 支架号轴倒置（1 号在上），start 端在图顶，刀号不和时间轴标签打架
           label: { position: 'start' },
           data: [...cutLines, ...anchorLines]
+        }
+      },
+      {
+        // 停机/无有效读数时段：灰色底带。用 custom 矩形而不是 markArea：
+        // category 轴上 markArea 按“格中心”取坐标，画出来会左右各差半格。
+        name: '停机',
+        type: 'custom',
+        silent: true,
+        z: 1,
+        data: stallBands,
+        renderItem: (params: any, api: any) => {
+          const start = Number(api.value(0));
+          const end = Number(api.value(1));
+          const bandWidth = api.size([1, 0])[0];
+          const bandHeight = api.size([0, 1])[1];
+          const topLeft = api.coord([start, 0]);
+          const bottom = api.coord([end, supports.length - 1]);
+          return {
+            type: 'rect',
+            shape: {
+              x: topLeft[0] - bandWidth / 2,
+              y: topLeft[1] - bandHeight / 2,
+              width: bandWidth * (end - start + 1),
+              height: bottom[1] - topLeft[1] + bandHeight
+            },
+            style: { fill: STALLED_COLOR }
+          };
         }
       }
     ]

@@ -7,7 +7,8 @@ import type { CutAnchorInfo, OpcHeatmap } from '@/api/types';
 const state = vi.hoisted(() => ({
   info: null as unknown as CutAnchorInfo,
   heatmap: null as unknown as OpcHeatmap,
-  heatmapError: ''
+  heatmapError: '',
+  decisions: [] as Array<Record<string, unknown>>
 }));
 
 const api = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const api = vi.hoisted(() => ({
     if (state.heatmapError) throw new Error(state.heatmapError);
     return state.heatmap;
   }),
+  fetchOpcDecisions: vi.fn(async () => ({ face: '40109', items: state.decisions })),
   setCutAnchor: vi.fn(async (faceId: string, body: { anchor_cut: number }) => ({
     face: faceId, anchor_cut: body.anchor_cut,
     next_cut_no: body.anchor_cut + 1, next_distance_m: 6.055, applied_live: true
@@ -68,6 +70,7 @@ describe('CutAnchorDialog', () => {
     state.info = info();
     state.heatmap = heatmap();
     state.heatmapError = '';
+    state.decisions = [];
     api.setCutAnchor.mockClear();
     api.fetchOpcHeatmap.mockClear();
     chart.setOption.mockClear();
@@ -202,6 +205,56 @@ describe('CutAnchorDialog', () => {
     await open(wrapper);
     expect(document.body.textContent).toContain('服务端错误');
     expect(button('保存').disabled).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('停机片画成灰带并在提示里说明，不是 0–5 MPa 的白色低压轨迹', async () => {
+    state.heatmap = heatmap({
+      times: [
+        '2026-11-18 10:00:00', '2026-11-18 10:05:00',
+        '2026-11-18 10:10:00', '2026-11-18 10:15:00'
+      ],
+      values: [[40, 39, 38], [0.2, 0.3, 0.1], [null, null, null], [38, 39, 40]],
+      minute_count: 20,
+      coverage: 0.05,
+      low_mpa: 5,
+      stalled: [1],
+      interruptions: [{ from: 2, to: 2 }]
+    });
+    const wrapper = mountDialog();
+    await open(wrapper);
+    const option = chart.setOption.mock.calls.at(-1)![0];
+    expect(option.series[2].data).toEqual([[1, 1]]);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('整面压力都低于 5 MPa');
+    expect(text).toContain('停机或无有效读数');
+    expect(text).toContain('没有采到分钟数据');
+    wrapper.unmount();
+  });
+
+  it('显示最近一次判刀状态，解释为什么刀号不动', async () => {
+    state.decisions = [{
+      判断时间: '2026-11-21 10:25:00',
+      活动概率: 0.32,
+      有效支架比例: 0.95,
+      状态: '未满足新的候选进刀触发条件'
+    }];
+    const wrapper = mountDialog();
+    await open(wrapper);
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('最近一次判刀 11-21 10:25');
+    expect(text).toContain('活动概率 0.32');
+    expect(text).toContain('有效支架 95%');
+    expect(text).toContain('未满足新的候选进刀触发条件');
+    wrapper.unmount();
+  });
+
+  it('判刀状态取不到时不影响看图', async () => {
+    api.fetchOpcDecisions.mockRejectedValueOnce(new Error('404'));
+    const wrapper = mountDialog();
+    await open(wrapper);
+    expect(chart.setOption).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain('最近一次判刀');
     wrapper.unmount();
   });
 });

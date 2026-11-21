@@ -1,136 +1,136 @@
-# Classic SDK 执行方法
+# Classic SDK execution methods
 
-按[普通命令与检查](../../comet/reference/platform-execution.md)使用平台工具执行普通命令、核对原任务与副作用、判断结果是否适用，并提交实际报告。Comet 不重复执行检查，不维护普通命令的内容快照、进程监管或恢复机制。 用户选择的方法、批准、计划和完整验收要求继续有效。
+Follow [ordinary commands and checks](../../comet/reference/platform-execution.md): use platform tools, inspect original tasks and side effects, judge result applicability, and submit actual reports. Comet does not repeat checks or maintain ordinary-command content snapshots, process supervision, or recovery. Preserve chosen methods, approvals, plans, and complete acceptance.
 
-仅在 `runtimeFormat: sdk` 时读取当前阶段的章节。阶段命令、Action、Wait 和输入模板以主 Skill 与最新 continuation 为准；本参考说明实际工作和完成条件。
+Read only the current phase when `runtimeFormat: sdk`. The main Skill and latest continuation supply commands, Actions, Waits, and templates; this reference defines the work and completion conditions.
 
-所有产物与外部 Skill 输入使用当前 configuration.language。每次阶段入口、接收新 Agent 和上下文恢复，先按 [任务上下文协议](scripts.md#任务上下文与产物语言) 使用当前 continuation 或已领取 Action 的 `contextRequest`；派发子任务时一并交付阶段、任务范围、实际工作区和有效配置。保留已有事实与有效证据。
+Use current configuration.language for artifacts and external Skill inputs. At phase entry, when receiving work as a new Agent, or after context recovery, first follow the [task context protocol](scripts.md#task-context-and-artifact-language) using the current continuation or claimed Action's `contextRequest`. Pass the phase, task scope, actual workspace and valid configuration when dispatching child tasks. Preserve saved facts and valid evidence.
 
-## 阶段入口与恢复
+## Phase entry and recovery
 
-复用同一 change、工作区和 Run 的最新 continuation、配置、phase、revision 与路径；只有冷恢复、外部变化、响应过期或字段缺失时，才用 `comet state next <change-name> --json` 补读。阶段入口不重复获取同一快照；写入仍由 Runtime 校验版本和证据。
+Reuse the latest continuation, configuration, phase, revision, and paths for the same change, workspace, and Run. Query `comet state next <change-name> --json` only on cold recovery, after external changes, when the response is stale, or when required fields are missing. Do not fetch the same snapshot again at phase entry; Runtime still validates versions and evidence on writes.
 
-SDK 新 change 使用 `comet-state.yaml`，历史 `.comet.yaml` 原地保留。两文件共存（包括失效符号链接）时停止并保留现场，不自动改名或覆盖。路径、Runtime 归属和 layout 以当前响应为准。
+New SDK changes use `comet-state.yaml`; historical `.comet.yaml` files stay in place. If both exist, including a dangling symlink, stop and preserve the files without renaming or overwriting either. Use the current response for paths, Runtime ownership, and layout.
 
-响应含 `agent.continuation.mode` 时按[自动衔接](auto-transition.md)执行；mode 优先于旧 `nextAction.kind`。区分手动衔接、原执行者等待与结果核对，完成实际工作后才提交 `completion`。无 mode 的旧响应才按各阶段的 kind 路由；结果未明时核对原 Action，不重发外部工作。
+When the response includes `agent.continuation.mode`, follow [automatic handoff](auto-transition.md); mode takes precedence over the old `nextAction.kind`. Distinguish manual handoff, waiting for the original executor, and outcome reconciliation. Submit `completion` only after completing the actual work. Use each phase's kind-based routing only for older responses without mode. Reconcile the original Action when its outcome is unknown; do not dispatch external work again.
 
-编辑后需要判断实际影响，或 continuation 指向内容判断时读取[编辑后续行](../../comet/reference/edit-review.md)。只读取当前阶段与实际发生的异常所需参考，不展开其余阶段。
+When an edit needs an actual-impact judgement or a continuation points to a content judgement, read [edit continuation](../../comet/reference/edit-review.md). Load only the references needed for the current phase and an actual exception.
 
-## 开始与产物
+## Entry and artifacts
 
-新建 full、hotfix 或 tweak 时，先按[宿主能力核对](../../comet/reference/host-check.md)检查当前所需能力，再按 workspace.md 确定隔离方式并进入返回的 projectRoot。三种流程统一使用以下顺序：
+For a new full, hotfix, or tweak change, first check required capabilities under [host capability check](../../comet/reference/host-check.md), choose isolation under workspace.md, and enter the returned projectRoot. All three flows use this order:
 
-1. 先核对当前目录、Runtime 归属和已有 OpenSpec change。已有 SDK Run 时直接恢复其当前 Action，补齐缺失产物，不再执行 OpenSpec `new change` 或 `state init`。
-2. 真正的新 change 先创建 OpenSpec 基础目录；仅在此分支加载下面的新建 Skill。已有基础目录但初始化中断时，用 OpenSpec `status --change <name> --json` 核对实际产物，确认属于当前需求后补做初始化，保留文件。
-3. 基础目录创建成功后，立即运行 `comet state init <name> <full|hotfix|tweak> --isolation <selected-isolation>`，再运行 `comet state select <name>`。不要先初始化 Runtime 再调用 OpenSpec `new change`，后者会拒绝已存在的目录。初始化失败时保留 OpenSpec 目录，恢复时只补未完成步骤。
-4. SDK Run 已存在后，通过 `status` 和 `instructions` 填充当前需要的产物，再按阶段入口预览 Open 并取得用户批准。已有目录无法确认归属时先停止核对，不覆盖或新建第二份 Run。
+1. Check the current directory, Runtime ownership, and existing OpenSpec change. If an SDK Run exists, resume its current Action and fill missing artifacts; do not repeat OpenSpec `new change` or `state init`.
+2. For a genuinely new change, create the OpenSpec base directory first; load the creation Skill below only in this case. If that directory exists after interrupted initialization, inspect its actual artifacts with OpenSpec `status --change <name> --json`, confirm ownership, and finish initialization while preserving files.
+3. After base creation succeeds, immediately run `comet state init <name> <full|hotfix|tweak> --isolation <selected-isolation>`, then `comet state select <name>`. Do not initialize Runtime before OpenSpec `new change`, which rejects an existing directory. Preserve the OpenSpec directory on failure and resume only unfinished steps.
+4. Once the SDK Run exists, fill the currently required artifacts through `status` and `instructions`, then preview Open and obtain approval through the phase entry. Stop to establish ownership if unclear; do not overwrite files or create a second Run.
 
-真正的新 change 创建基础目录时：
+When creating the base directory for a genuinely new change:
 
-**立即执行：** 使用 Skill 工具加载 openspec-new-change 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the openspec-new-change skill. Skipping this step is prohibited.
 
 <!-- external-openspec-skill-override -->
 
-技能加载后，通过 `comet classic openspec -- <args...>` 执行命令，使用 `<classic-*>` 路径。基础目录创建后返回上面的初始化步骤，再填充产物。hotfix 的 proposal 记录问题、根因和修复目标；tweak 记录动机、目标和范围。两者保存简短 design.md 与 tasks.md；影响已有验收时创建所需 delta spec，tweak 不因 delta spec 升级。
+After the skill loads, run commands through `comet classic openspec -- <args...>` using bound `<classic-*>` paths. After base creation, return to initialization above before filling artifacts. Hotfix proposals describe the defect, root cause, and repair goal; tweak proposals describe motivation, goal, and scope. Both keep a concise design.md and tasks.md. Create delta specs when acceptance changes; a delta spec alone does not escalate tweak.
 
 ## Design
 
-读取当前 proposal、tasks、delta specs 和已有设计中与本轮有关的内容；摘要被截断或缺少验收正文时补读原文。行为需求以 OpenSpec 为准，技术设计引用需求，不创建第二份规格。已确认需求不重新询问。
+Read the current proposal, tasks, delta specs, and relevant existing design. Expand source text when summaries omit acceptance requirements. OpenSpec remains the behavior authority; technical design references it rather than creating another specification. Reuse confirmed requirements.
 
-**立即执行：** 使用 Skill 工具加载 Superpowers brainstorming 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the Superpowers brainstorming skill. Skipping this step is prohibited.
 
-技能加载后，只采用探索与设计方法；传入当前 change、已绑定工作区、已知事实、约束和源文件引用。遇到无法推断且会改变结果的决定时，按 decision-point.md 提供问题、推荐理由、选项及影响。信息充分时直接形成方案，不设最低问答轮数；真实存在取舍时比较方案，高风险接口、迁移、安全和并发说明失败路径与验证策略。
+After the skill loads, use its exploration and design methods with the bound change, workspace, facts, constraints, and source references. For decisions that cannot be inferred and affect the result, use decision-point.md to present a question, recommendation with reasons, options, and effects. Proceed when information is sufficient, without a minimum question count. Compare alternatives only for real tradeoffs; explain failure paths and verification for risky interfaces, migrations, security, and concurrency.
 
-使用文件工具确保 `<classic-change-dir>/.comet/handoff/` 存在，持续保存 `<classic-change-dir>/.comet/handoff/brainstorm-summary.md`，区分候选与已确认内容；恢复讨论时读取同一文件，保存摘要不推进阶段。Spec Patch 先说明具体改动并取得用户同意，再修改 delta spec；大幅改变范围时重新澄清。需要重新确认时，按[需求变化后的重新确认](decision-point.md#需求变化后的重新确认)说明变化及影响。最终方案统一通过主 Skill 的 Design Wait 确认，仍绑定当前 Design 提案哈希；不再追加整份设计文档批准，也不让外部 Skill 自动进入规划、实施或切换工作区。
+Use file tools to ensure `<classic-change-dir>/.comet/handoff/` exists and keep `<classic-change-dir>/.comet/handoff/brainstorm-summary.md` current, marking candidates separately from confirmed facts; read the same file when resuming the discussion. Saving the summary does not advance the phase. Explain specific Spec Patches and obtain agreement before editing delta specs; clarify substantial scope changes again. When reconfirmation is needed, explain changes and effects under [reconfirmation after requirement changes](decision-point.md#reconfirmation-after-requirement-changes). Confirm the final design once through the main Skill's Design Wait, retaining the current Design proposal hash. External Skills must not add document approval, start planning or implementation, or change workspaces.
 
-批准后完善唯一 Design Doc：已有引用优先沿用，否则使用当前 change 的 design.md；项目明确要求独立文档时，OpenSpec design.md 仅保存摘要和链接。frontmatter 仅含 `comet_change: <change-name>`、`role: technical-design`、`canonical_spec: openspec`。设计覆盖方案、取舍、风险和测试策略，正文与已批准提案一致后提交。中断后读取已保存摘要、源文件与当前 Wait，只补未完成工作。
+After approval, update the single Design Doc: reuse its recorded reference, otherwise prefer the change's design.md. If project convention requires a separate document, the OpenSpec design contains only a summary and link. Frontmatter contains only `comet_change: <change-name>`, `role: technical-design`, and `canonical_spec: openspec`. Cover the solution, tradeoffs, risks, and testing, matching the approved proposal before submission. Resume from saved summaries, sources, and the current Wait; complete only missing work.
 
 ## Build
 
-Build 的 TDD、调试和最终检查均使用平台工具，保留可复核的结果。
+Use platform tools for TDD, debugging, and final checks, retaining verifiable results.
 
-已选配置要求的实施、TDD 或审查能力，按[宿主能力核对](../../comet/reference/host-check.md) 在开始实现前确认；已有仍有效的核对直接复用。
+Before implementing with the chosen strategy, check its planning, implementation, TDD, and review capabilities under [host capability check](../../comet/reference/host-check.md). Reuse known available capabilities; do not defer discovering a missing required method until implementation.
 
-工作区沿用 Open 的绑定；需要展示、补齐或更改配置时，读取[执行配置展示](decision-point.md#执行配置展示)，按当前 change 的值、含义和确认状态呈现。各字段的选择与要求如下：
+Reuse the workspace bound during Open. When configuration needs to be presented, completed, or changed, read [presenting execution configuration](decision-point.md#presenting-execution-configuration) and show the current change's values, meanings, and approval status. Field choices and requirements are:
 
-| 配置        | 选择与要求                                                                                                                                         |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| build_mode  | autonomous 自行规划与实施；executing-plans 按固定计划实施；subagent-driven-development 由实现代理实施、主会话协调；direct 由当前会话按计划直接实施 |
-| tdd_mode    | tdd 保留真实 RED/GREEN；direct 不要求 RED/GREEN，仍做相关检查与缺陷回归                                                                            |
-| review_mode | off 跳过自动审查；standard 审查风险任务与最终集成；thorough 做任务或分段审查及最终集成                                                             |
+| Setting     | Choices and requirements                                                                                                                                                                                                |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| build_mode  | autonomous plans and implements freely; executing-plans follows a fixed plan; subagent-driven-development uses implementers coordinated by the main session; direct has the current session implement the plan directly |
+| tdd_mode    | tdd records real RED/GREEN; direct does not require RED/GREEN but still runs relevant checks and defect regressions                                                                                                     |
+| review_mode | off skips automatic review; standard reviews risky tasks and final integration; thorough reviews tasks or segments and final integration                                                                                |
 
-full autonomous 必须采用 standard 或 thorough。full direct 需要用户明确选择并记录 `direct_override: true`，仍完成设计、计划和验证。subagent-driven-development 对应 `subagent_dispatch: confirmed`，其他方式为 null。
+Full autonomous requires standard or thorough. Full direct requires explicit selection and `direct_override: true`, retaining design, planning, and verification. Set `subagent_dispatch: confirmed` only for subagent-driven-development, otherwise null.
 
-已有待决定 Wait 复用原提案，提案改变后按现有机制重新确认，不沿用过期批准。用户明确选择完整配置后，使用主 Skill 的 `propose-build --confirmed` 保存提案与批准；缺少决定时保留 Wait。
+Reuse an existing pending Wait's proposal; when the proposal changes, reconfirm through the existing mechanism instead of reusing stale approval. After the user explicitly chooses the complete configuration, use the main Skill's `propose-build --confirmed` to save the proposal and approval. Retain the Wait when a decision is missing.
 
-任务正文与完成状态以 tasks.md 为准。保留任务 ID；计划引用设计和当前任务权威，写入 `<!-- comet-task-authority: <classic-task-authority-ref> -->` 和每项 `<!-- comet-task-ref:<task-id> -->`，不复制 checkbox。计划列出任务范围、依赖、约束和验收方式；高风险部分补充理由、失败处理和回退。frontmatter 保留 `change`、`design-doc` 和实施前的 `base-ref`，恢复时不重写旧 base-ref。已有有效计划直接复用。
+Tasks and completion belong in tasks.md. Preserve IDs. The plan references design and task authority through `<!-- comet-task-authority: <classic-task-authority-ref> -->` and each `<!-- comet-task-ref:<task-id> -->`, without duplicate checkboxes. Describe scope, dependencies, constraints, and acceptance; explain risky choices, failure handling, and rollback. Preserve frontmatter change, design-doc, and the original pre-implementation base-ref on recovery. Reuse a valid plan.
 
-autonomous 直接制定计划。其他策略需要编写计划时：
+Autonomous writes the plan directly. When another strategy needs planning:
 
-**立即执行：** 使用 Skill 工具加载 writing-plans 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the writing-plans skill. Skipping this step is prohibited.
 
-技能加载后，只采用编写与自检方法，完成后返回当前 Run。实施时，executing-plans 策略：
+After the skill loads, use only its writing and inspection methods, then return to the current Run. For executing-plans implementation:
 
-**立即执行：** 使用 Skill 工具加载 executing-plans 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the executing-plans skill. Skipping this step is prohibited.
 
-技能加载后，使用当前配置与固定计划实施。subagent-driven-development 策略：
+After the skill loads, implement the fixed plan under current configuration. For subagent-driven-development:
 
-**立即执行：** 使用 Skill 工具加载 subagent-driven-development 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the subagent-driven-development skill. Skipping this step is prohibited.
 
-技能加载后，主会话协调、实现代理实施；委派前读取 subagent-dispatch.md，按工作包逐 ID 验收。外部 Skill 不新建工作区、不改变配置、不执行最终收尾。派发失败时保存原因，不擅自更换策略。
+After the skill loads, the main session coordinates implementers. Read subagent-dispatch.md before delegation and accept work packages by task ID. External Skills do not create workspaces, change configuration, or finish delivery. Preserve dispatch failures rather than silently changing strategy.
 
-非 autonomous 的 tdd 策略首次实施时，由实施者加载：
+For non-autonomous tdd, the implementer loads this once before implementation:
 
-**立即执行：** 使用 Skill 工具加载 test-driven-development 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the test-driven-development skill. Skipping this step is prohibited.
 
-技能加载后，按当前已确认任务执行。tdd 先确认测试因待实现行为而失败，再实施并记录转绿结果。已有有效证据无需重演，不回退代码伪造 RED。按风险运行相关检查；Build 做任务级或分段审查，Verify 做唯一最终集成审查。必须解决 CRITICAL/IMPORTANT 问题；无法完成所需独立审查时报告阻塞，不用实现者自评代替。任务实际完成后勾选同一 tasks.md，由 Run 提交实现结果和检查证据。
+After the skill loads, follow the confirmed tasks. For tdd, demonstrate failure caused by the missing behavior, implement, and record GREEN. Reuse valid evidence without reenacting implementation or reverting code to fabricate RED. Run checks according to risk. Build reviews tasks or segments; Verify owns the single final integration review. Resolve CRITICAL/IMPORTANT findings. If required independent review is unavailable, report the block rather than substituting implementer self-review. Check off tasks after actual completion, then submit implementation and checks through the Run.
 
-需求变化时判断实际范围、公开行为、验收和风险；原范围内遗漏直接修复，实质扩大范围或需要重新设计时，按[需求变化后的重新确认](decision-point.md#需求变化后的重新确认)请用户决定。任务数和文件数不单独触发 full 流程重启。异常先复现、定位根因，再修复并验证；需要外部方法时按 debug-gate.md 加载相应 Skill，仍沿用当前 Run。
+Evaluate changed goals, public behavior, acceptance, and risk. Repair omissions within confirmed scope directly; for material scope expansion or redesign, ask the user under [reconfirmation after requirement changes](decision-point.md#reconfirmation-after-requirement-changes). Task and file counts alone do not restart the full workflow. Reproduce failures and establish their cause before repair and verification; consult debug-gate.md when external debugging methods are needed, retaining the current Run.
 
 ## Verify
 
-核对任务完成、实际改动范围、构建与相关测试、安全问题、目标及全部验收场景，并检查实现与当前规格和技术设计一致。风险决定深度，不以文件数直接决定全量测试；tweak 的 delta spec 是正常产物，存在时必须验证规格一致性。
+Inspect completed tasks, actual diff scope, compilation and relevant tests, security, goals, every acceptance scenario, and agreement with current specifications and technical design. Risk determines depth; file count alone does not require the full repository suite. Tweak delta specs are normal artifacts whose consistency must be verified.
 
-review_mode 为 standard 或 thorough 时，由独立 reviewer 对最终 diff 完成唯一最终集成审查；覆盖当前输入的有效审查可以复用，输入变化只补受影响部分。off 时记录跳过原因；full autonomous 仍要求独立审查。autonomous 不依赖外部验证或审查 Skill，其他策略进入实际验证时：
+Standard or thorough review requires an independent reviewer for the final diff and the single final integration review. Reuse a valid review covering current inputs; supplement affected parts after changes. Record off-mode omissions; full autonomous still requires independence. Autonomous does not depend on external verification or review Skills. When other strategies begin actual verification:
 
-**立即执行：** 使用 Skill 工具加载 verification-before-completion 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the verification-before-completion skill. Skipping this step is prohibited.
 
-技能加载后，只采用验证方法，使用当前候选和有效证据。非 autonomous 且 review_mode 为 standard 或 thorough 的最终集成审查：
+After the skill loads, use its verification methods with current candidates and valid evidence. For non-autonomous standard or thorough final integration review:
 
-**立即执行：** 使用 Skill 工具加载 requesting-code-review 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the requesting-code-review skill. Skipping this step is prohibited.
 
-技能加载后，审查当前最终 diff，复用仍有效的独立结论，不追加第二次最终审查。完整规格验证时：
+After the skill loads, review the current final diff, reuse valid independent results, and do not append a second final review. For full specification verification:
 
-**立即执行：** 使用 Skill 工具加载 openspec-verify-change 技能。禁止跳过此步骤。
-
-<!-- external-openspec-skill-override -->
-
-技能加载后，OpenSpec 命令通过 `comet classic openspec -- <args...>`，路径使用已绑定的 `<classic-*>` 根目录。核对 tasks、proposal、能力场景、高层与技术设计，以及 delta spec 与设计的一致性。
-
-将实际结果、证据、独立审查结论、未执行项和已接受偏差写入报告。明确可修复的失败在前三次内按主 Skill 回 Build；CRITICAL/IMPORTANT 不可豁免。WARNING/SUGGESTION 涉及行为、范围或风险取舍时由用户决定；安全局部修复直接处理。已有 verify_failures >= 3 时，先让用户选择继续修复或停止流程寻求外部决定。失败、超时、阻塞和未执行均不算通过。
-
-## 检查复用
-
-按[普通命令与检查](../../comet/reference/platform-execution.md)使用平台工具执行普通命令、核对原任务与副作用、判断结果是否适用，并提交实际报告。Comet 不重复执行检查，不维护普通命令的内容快照、进程监管或恢复机制。 TDD 的 RED 与局部调试照常执行。结果复用不改变用户选择的审查要求，也不代替全部验收项。
-
-## 预设范围复核
-
-hotfix/tweak 的 Build、Verify 和 Archive 都核对已批准需求。完成任务的 checkbox 和 `state tasks --assign-ids` 添加的任务标识不改变需求；proposal、设计、规格或任务正文发生变化时，恢复已批准内容，或在 Build 使用主 Skill 的 `propose-escalation` 提交当前范围，再按[需求变化后的重新确认](decision-point.md#需求变化后的重新确认)取得同一预设继续或升级 full 的新决定。继续批准绑定提案时的实际内容；提案后再次改动时先恢复提案内容，或选择升级 full 并重新确认设计，不沿用旧批准。
-
-hotfix 先复现根因，保留真实失败证据；可自动化时先运行失败回归，再修复并确认转绿，最后检查根因已消除。hotfix 使用 direct/direct/off 默认配置，任务数不决定是否升级。
-
-tweak 使用 direct，并采用 OpenSpec apply 方法：
-
-**立即执行：** 使用 Skill 工具加载 openspec-apply-change 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the openspec-verify-change skill. Skipping this step is prohibited.
 
 <!-- external-openspec-skill-override -->
 
-技能加载后，通过 `comet classic openspec -- status --change <name> --json` 和 `comet classic openspec -- instructions apply --change <name> --json` 获取或复用有效结果，读取列出的 contextFiles 与全部 apply 指令，逐项实现并勾选同一 tasks.md，保留格式检查、相关测试与回归结果。路径使用 `<classic-*>` 根目录。full 不使用此预设 apply 路径。
+After the skill loads, use `comet classic openspec -- <args...>` and bound `<classic-*>` paths. Check tasks, proposal, capability scenarios, high-level and technical design, and consistency between delta specs and design.
 
-新增功能、公共 API、schema、跨模块协调或深层架构变化时，请用户决定继续预设或升级 full。hotfix 超过 4 个、tweak 超过 6 个交付文件只触发范围复核，不自动升级。仅文件数超限且范围、验收与风险不变时，可复用当前 change 的 rulings.md：`status: active`、匹配 workflow、`decision: continue-on-file-count-only`、已确认 scope、`allowed-file-categories: implementation, tests, user-docs, config, generated`、`authorization-basis: user-explicit` 和 reason。首次无有效授权时先询问；已有授权时报告总数、分类、范围对应关系及记录位置后继续。范围、风险、验收、workflow 或文件类别改变时标为 invalidated，再请用户决定。SDK 使用主 Skill 的 escalation Wait，升级保留同一 Run 与工作区，进入 full Design，不执行 Compat 的状态清空命令。
+Write actual results, evidence, independent review, unexecuted checks, and accepted deviations into the report. Return clearly repairable failures to Build automatically within the first three failures. CRITICAL/IMPORTANT findings cannot be waived. Ask about WARNING/SUGGESTION findings involving behavior, scope, or risk tradeoffs; repair safe local issues directly. At verify_failures >= 3, ask whether to continue repairs or stop the workflow for an external decision. Failure, timeout, blocked, and unexecuted results never count as passed.
 
-## Archive 与 Git 交付
+## Check reuse
 
-使用当前验证证据、绑定分支、remote 和 PR base，展示归档影响与本 change 的改动归属。已有授权覆盖相同目标时沿用，只补未完成的交付；目标变化或授权缺失时再问。local 只归档并提交，push 再推送，pr 推送后创建 PR；reverify 回 Verify，later 保留当前工作。target branch 与 PR base 分别核对，不能混用。
+Follow [ordinary commands and checks](../../comet/reference/platform-execution.md): use platform tools, inspect original tasks and side effects, judge result applicability, and submit actual reports. Comet does not repeat checks or maintain ordinary-command content snapshots, process supervision, or recovery. Keep TDD RED and local debugging. Reuse does not change review choices or replace full acceptance.
 
-Guard apply 自带预检与副作用边界复查，常规提交直接执行主 Skill 的 apply 命令；诊断时才预览。归档后核对 Runtime 返回的实际路径，显式暂存本 change 的实现、归档文件、主 spec 和设计/计划标注，审查 staged diff 后创建唯一归档提交。保留无关改动；提交后不再修改已封存的归档目录。已有提交则复用，push/PR 结果未知先只读核对远端，不重复执行。完成实际 Git 交付后用真实 SHA 和 PR URL 提交 complete-delivery，由 Runtime 核对通过并结束 Run 才宣告完成。
+## Preset scope
+
+For hotfix/tweak, Build, Verify, and Archive check the approved requirements. Completing task checkboxes and adding task IDs with `state tasks --assign-ids` do not change scope. If the proposal, design, specs, or task text changes, restore the approved content or use the main Skill's `propose-escalation` in Build to propose the current scope, then obtain a new decision to continue the preset or upgrade to full under [reconfirmation after requirement changes](decision-point.md#reconfirmation-after-requirement-changes). Approval to continue binds the actual proposed content; after proposing, restore the proposed content or choose upgrade and confirm a new full Design before proceeding.
+
+Hotfix first reproduces the cause and preserves failure evidence. When automatable, run the failing regression before repair and confirm GREEN afterward, then verify the cause is removed. Hotfix retains direct/direct/off defaults; task count does not determine escalation.
+
+Tweak uses direct and OpenSpec apply methods:
+
+**Immediately execute:** Use the Skill tool to load the openspec-apply-change skill. Skipping this step is prohibited.
+
+<!-- external-openspec-skill-override -->
+
+After the skill loads, obtain or reuse valid `comet classic openspec -- status --change <name> --json` and `comet classic openspec -- instructions apply --change <name> --json` results. Read all contextFiles and apply instructions, implement and check off the same tasks.md, retaining formatting, relevant tests, and regressions. Use bound `<classic-*>` paths. Full does not use this preset apply route.
+
+Ask whether to continue the preset or upgrade to full for new functionality, public APIs, schemas, cross-module coordination, or deep architectural changes. More than 4 hotfix or 6 tweak delivery files triggers scope review, not automatic escalation. A file-count-only overage with unchanged scope, acceptance, and risk can reuse this change's rulings.md: status active, matching workflow, decision continue-on-file-count-only, confirmed scope, allowed-file-categories implementation/tests/user-docs/config/generated, authorization-basis user-explicit, and reason. Ask first without valid authorization; with it, report count, categories, scope mapping, and record location before continuing. Invalidate on changed scope, risk, acceptance, workflow, or file categories and ask again. SDK uses the main Skill's escalation Wait, preserving the same Run and workspace into full Design rather than executing Compat state-clearing commands.
+
+## Archive and Git delivery
+
+Use current verification evidence, bound branch, remote, and PR base. Explain archive effects and this change's files. Reuse existing authorization for the same target and complete missing delivery; ask when authorization is missing or the target changes. Local archives and commits; push additionally pushes; pr pushes and creates the PR; reverify returns to Verify; later preserves work. Distinguish the delivery branch from PR base.
+
+Guard apply performs preflight and checks at side-effect boundaries. Submit directly through the main Skill in normal operation; preview for diagnosis. Use actual returned archive paths, explicitly stage this change's implementation, archive, main specs, and design/plan annotations, review the staged diff, and create one archive commit. Preserve unrelated changes; leave the sealed archive unchanged afterward. Reuse existing commits. Investigate unknown push/PR results read-only before repeating. Complete actual Git delivery, then submit the real SHA and PR URL through complete-delivery. Report completion only after Runtime verifies delivery and ends the Run.

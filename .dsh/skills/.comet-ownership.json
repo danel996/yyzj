@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "openspec": [],
+  "superpowers": [
+    "skills/brainstorming",
+    "skills/dispatching-parallel-agents",
+    "skills/executing-plans",
+    "skills/finishing-a-development-branch",
+    "skills/receiving-code-review",
+    "skills/requesting-code-review",
+    "skills/subagent-driven-development",
+    "skills/systematic-debugging",
+    "skills/test-driven-development",
+    "skills/using-git-worktrees",
+    "skills/verification-before-completion",
+    "skills/writing-plans",
+    "skills/writing-skills"
+  ]
+}

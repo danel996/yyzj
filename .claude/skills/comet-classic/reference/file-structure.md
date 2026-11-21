@@ -1,32 +1,32 @@
-# 文件结构参考
+# File Structure Reference
 
-规范路径：`comet-classic/reference/file-structure.md`
+Canonical path: `comet-classic/reference/file-structure.md`
 
-本文件是 Comet 项目文件结构参考。按需查阅，不随 skill 一次性加载。
+Consult this project file-structure reference as needed; do not load it wholesale with the Skill.
 
 ```text
-<classic-open-spec-root>/              # OpenSpec 需求与规格目录；由 Classic 路径解析结果提供
+<classic-open-spec-root>/              # OpenSpec requirements and specifications; resolved by Classic
 ├── config.yaml
 ├── changes/
-│   ├── <name>/                        # 活跃 change
+│   ├── <name>/                        # Active change
 │   │   ├── .openspec.yaml
 │   │   ├── comet-state.yaml
-│   │   ├── proposal.md                # 变更原因、目标与范围
-│   │   ├── design.md                  # 高层架构决策
-│   │   ├── specs/<capability>/spec.md # 本次变更对能力规格的增量修改（delta spec）
-│   │   ├── .comet/handoff/            # 脚本生成的阶段交接包
-│   │   └── tasks.md                   # 任务清单
-│   └── archive/YYYY-MM-DD-<name>/     # 已归档
-└── specs/<capability>/spec.md         # 主规格（归档时按 OpenSpec 规则合并 delta spec）
+│   │   ├── proposal.md                # Motivation, goals, and scope
+│   │   ├── design.md                  # High-level architecture decisions
+│   │   ├── specs/<capability>/spec.md # Incremental capability specification changes (delta spec)
+│   │   ├── .comet/handoff/            # Script-generated phase handoff files
+│   │   └── tasks.md                   # Task list
+│   └── archive/YYYY-MM-DD-<name>/     # Archived change
+└── specs/<capability>/spec.md         # Main specification (OpenSpec merges delta specs at archive)
 
-<classic-superpowers-root>/            # Superpowers 设计与计划目录；由 Classic 路径解析结果提供
-├── specs/YYYY-MM-DD-<topic>-design.md # 设计文档（技术 RFC，归档时标注状态）
-└── plans/YYYY-MM-DD-<feature>.md      # 实施计划（文件头含 change 关联元数据）
+<classic-superpowers-root>/            # Superpowers design and plan directories; resolved by Classic
+├── specs/YYYY-MM-DD-<topic>-design.md # Technical design/RFC (status annotated at archive)
+└── plans/YYYY-MM-DD-<feature>.md      # Implementation plan (change metadata in frontmatter)
 
 .comet/
-└── config.yaml                        # Comet 项目配置（context_compression 默认 off，可设 beta）
+└── config.yaml                        # Comet project configuration (context_compression defaults to off; beta is optional)
 ```
 
-Classic SDK 新 change 使用 `comet-state.yaml`；历史 `.comet.yaml` 原地兼容，compat 初始化继续使用旧名。两种文件不能同时存在，包括其中一个是失效符号链接的情况。
+New Classic SDK changes use `comet-state.yaml`; historical `.comet.yaml` files remain supported in place, and compat initialization still uses the old name. Both names must not coexist, including when one is a dangling symlink.
 
-本机 Run、执行证据、锁和事务保存在用户 Comet 数据目录，按 checkout 和 Git worktree 隔离；默认数据根为 `~/.comet`，可用 `COMET_DATA_DIR` 指定工作区外的绝对路径。上面的项目目录保留配置和用户可读产物，不是本机 Run 存储位置。以 Runtime 返回的路径为准，不手工编辑或复制本机执行文件。
+Machine-local Runs, execution evidence, locks, and transactions are stored in the user Comet data directory, isolated by checkout and Git worktree. The default data root is `~/.comet`; set `COMET_DATA_DIR` to an absolute path outside the workspace to override it. The project directories above retain configuration and user-readable artifacts, rather than local Run storage. Use the paths returned by Runtime, and do not manually edit or copy local execution files.

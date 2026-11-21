@@ -1,34 +1,42 @@
-# 普通命令与检查
+# Ordinary commands and checks
 
-Build、Verify、子任务和固定应用中的开发、测试及普通命令直接使用 Agent 平台工具。Agent 根据项目约定、改动和验收要求选择检查，读取实际结果；平台负责超时、取消和进程清理。Comet 保存业务状态、任务记录、用户批准及验收报告，不启动另一套普通命令执行器。
+Use Agent platform tools directly for development, tests, and ordinary commands in Build, Verify, Child tasks, and fixed applications. The Agent selects checks from project rules, changes, and acceptance requirements and reads actual results. The platform owns timeouts, cancellation, and process cleanup. Comet records business state, tasks, user approvals, and acceptance reports.
 
-## 执行与结果
+## Execution and results
 
-- 同一工作区和 Run 由一个主 Agent 顺序写入 Comet 状态；前一条写入命令完成后再提交下一条。并行子任务只修改各自隔离的 worktree，并把结果返回主 Agent。主 Agent 用原任务的 Action、真实子会话、领取身份及结果模板逐个提交，任务勾选也由主 Agent 完成；不得改用主会话冒充子执行者或重新领取已完成的任务。普通流程不创建锁或执行锁恢复。
-- 先运行覆盖改动的必要检查。完整验收须覆盖当前候选的全部验收项，不等于仓库全量测试；用户选择的执行方式、TDD、审查和独立会话要求继续有效。
-- 已有检查是否仍适用于当前候选，由 Agent 根据实现、输入与环境变化判断。保留命令、工作目录、真实结果和日志引用；只补缺失或失效的检查，不为向 Comet 提交报告再跑一遍。
-- 已派发的任务沿用同一平台任务和真实会话。等待工具超时不代表任务已失败或停止；先用平台工具核对原任务。用户要求取消时，先按平台方式取消并核对清理结果，再记录业务取消；不伪造检查通过或进程已停止。
-- 大日志保存在平台日志或文件中，工具响应只保留结论、相关失败片段及可读取的位置。需要细节时再读取，不反复返回全部历史、完整日志或已交付上下文。
-- Eval、下载等由 Comet CLI 自己启动的能力按其专门命令管理清理。只有用户明确要求启动 Eval 时才能执行。
+- One parent Agent writes Comet state for each workspace and Run, waiting for each write command to finish before submitting the next. Parallel children edit only their isolated worktrees and return results to the parent. The parent submits each result and task completion in sequence, preserving the original Action, actual child session, claim identity, and result template. Do not substitute the parent session or reclaim completed tasks. Ordinary workflows do not create locks or run lock recovery.
+- Start with checks covering the change. Complete acceptance covers every requirement for the current candidate; it does not mean the repository's full test suite. Preserve the user's execution, TDD, review, and independent-session choices.
+- The Agent judges whether previous results still apply after implementation, input, or environment changes. Keep commands, working directories, actual results, and log references. Run only missing or invalidated checks; do not repeat commands to submit a Comet report.
+- Follow the same platform task and actual session after dispatch. A wait-tool timeout does not establish failure or termination. Inspect the original task through the platform. On cancellation, use platform cancellation and verify cleanup before recording business cancellation; never fabricate a pass or a stopped process.
+- Keep large logs in platform logs or files. Return conclusions, relevant failure excerpts, and readable references; retrieve details when needed instead of repeatedly returning full history, logs, or delivered context.
+- Eval, downloads, and other commands actually started by Comet retain their own cleanup contracts. Start Eval only when the user explicitly requests it.
 
-## 向 Comet 提交
+## Submitting to Comet
 
-Native 沿用当前 Action 模板的 `checks` 和验收条目提交实际结果。Classic SDK 将报告保存为 JSON：
+For Native, submit actual `checks` and acceptance results with the current Action template. For Classic SDK, save a JSON report:
 
 ```json
-{ "checks": [{ "name": "命令、目录与检查名称", "result": "passed", "note": "实际结果与日志引用" }] }
+{
+  "checks": [
+    {
+      "name": "command, directory and check name",
+      "result": "passed",
+      "note": "actual result and log reference"
+    }
+  ]
+}
 ```
 
-失败项填写 `failed`，未执行项填写 `not-run` 并说明原因。没有适用检查时使用空 `checks` 并填写 `checksReason`。不能把未执行、超时或结果未知写成通过。Build 使用 `comet state complete-build <change> --checks <checks-json-file>`；Verify 使用 `comet guard <change> verify --report <report-ref> --apply --checks <checks-json-file>`。Runtime 继续核对任务、批准、候选和验收要求，失败后沿返回的业务续行修复。
+Use `failed` for failures and `not-run` with a reason for omitted checks. If no check applies, use empty `checks` and explain `checksReason`. Unrun, timed-out, and unknown checks cannot pass. Build submits with `comet state complete-build <change> --checks <checks-json-file>`; Verify uses `comet guard <change> verify --report <report-ref> --apply --checks <checks-json-file>`. Runtime still validates tasks, approvals, candidates, and acceptance requirements. Follow its current business continuation on failure.
 
-Classic Compat 在平台命令结束后记录实际结果：
+For Classic Compat, record the actual platform result after execution:
 
 ```bash
-comet state record-check <change> <build|verify> --command "<实际命令>" --exit-code <实际退出码> --cwd <实际目录>
+comet state record-check <change> <build|verify> --command "<actual command>" --exit-code <actual exit code> --cwd <actual directory>
 ```
 
-该命令只记录结果，不执行命令。随后按当前阶段运行 Guard；报告不能代替任务完成、用户批准或验收。旧 `comet check run/rerun` 只返回平台执行指引，不再运行或恢复检查。
+This command records results without executing the command text. Then run the current phase's Guard. Reports do not replace task completion, user approval, or acceptance. Legacy `comet check run/rerun` returns platform execution guidance without running or recovering checks.
 
-## 旧版本升级
+## Upgrading older versions
 
-在原 change 和原 Run 继续，使用新版入口返回的模板与续行。自动转换保留原批准、任务、候选和已接受的业务结果，不重新要求用户批准相同决定，不重播归档或交付。旧检查调度不再执行；尚未确定结果的旧平台任务，先由 Agent 在原平台核对，再补实际检查报告。旧记录中的 PID、停止回执和内容快照不作为新流程的执行或验收依据。
+Continue the original change and Run using the current entry's templates and continuation. Automatic data conversion preserves approvals, tasks, candidates, and accepted business results. It does not ask again for unchanged decisions or replay Archive or delivery. Retired check scheduling no longer executes. Inspect unfinished or unknown platform tasks through their original platform before submitting actual reports. Historical PIDs, stop receipts, and content snapshots do not authorize execution or acceptance in the current workflow.

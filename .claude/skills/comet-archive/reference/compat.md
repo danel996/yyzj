@@ -1,66 +1,66 @@
-# comet-archive Compat 操作
+# comet-archive Compat operations
 
-仅在 `runtimeFormat: compat` 时读取。SDK 使用主 Skill 与 SDK 方法参考。
+Read only for runtimeFormat: compat. SDK uses the main Skill and SDK methods.
 
-## 前置条件
+## Prerequisites
 
-- 验证已通过（阶段 4 完成）
-- 归档或所选交付动作尚未完成；恢复不要求 branch_status 仍为 pending
-- `<classic-change-dir>/.comet.yaml` 中 `verify_result: pass`
+- Verification passed; Phase 4 is complete.
+- Archive or the selected delivery action is unfinished. Recovery does not require branch_status to remain pending.
+- `<classic-change-dir>/.comet.yaml` records `verify_result: pass`.
 
-## 步骤
+## Steps
 
-### 0. 设置输出语言
+### 0. Set the output language
 
-归档摘要和流程完成说明，使用本轮入口返回的 configuration.language，不再单独查询语言。
+Use configuration.language from this invocation's entry result for the archive summary and completion message. Do not query the language separately.
 
-### 0b. 入口状态验证（Entry Check）
+### 0b. Validate entry state
 
-按 `comet-classic/reference/scripts.md` 使用正式支持的 `comet` CLI，执行以下入口验证。从任意入口恢复任务时，先按 `comet-classic/reference/context-recovery.md` 检查恢复状态：
+Use the supported `comet` CLI in `comet-classic/reference/scripts.md` for these checks. When resuming from any entry, first follow `comet-classic/reference/context-recovery.md`:
 
 ```bash
 comet state select <change-name>
 comet state check <name> archive --json
 ```
 
-上一阶段 guard 已成功返回本阶段状态信息时，直接使用其中的状态与 `agent.continuation` 继续，不重复 select/check；恢复任务、工作区变化或外部状态变化时，才执行上述入口验证。使用入口返回的 layout、configuration、nextAction 和 delivery 摘要继续。丢失上下文后恢复任务时，按 context-recovery.md 读取所需详情。已有授权仍然有效、交付目标也没有变化时，只继续未完成的动作，不重复询问。失败时，处理返回的具体原因。
+When the previous phase's guard already returned this phase's state, continue from that state and `agent.continuation` without repeating select/check; run the entry checks above only when resuming, after workspace changes, or after external state changes. Continue from returned layout, configuration, nextAction, and the delivery summary. After context loss, read details according to context-recovery.md. If authorization is still valid and the delivery target is unchanged, continue only unfinished actions without asking again. Handle the specific cause on failure.
 
-若上述 `select` / `check` 输出 `BLOCKED` 或分支绑定 `ERROR`，且原因是 `bound_branch` 与当前分支不一致，立即按 `comet-classic/reference/decision-point.md` 暂停，让用户单选：切回绑定分支后重新运行入口验证，或在用户明确确认当前分支应接管该 change 后运行 `comet state rebind <change-name>` 并重新入口验证。不得自行切换分支，不得自行换绑。
+If select/check returns `BLOCKED` — or a branch-binding `ERROR` — because `bound_branch` differs from the current branch, pause under `comet-classic/reference/decision-point.md`. Offer a single choice: return to the bound branch and rerun entry checks, or, after the user explicitly confirms that the current branch should take over this change, run `comet state rebind <change-name>` and rerun entry checks. Do not switch or rebind branches yourself.
 
-### 1. 请用户确认归档与交付方式
+### 1. Ask the user to confirm archive and delivery
 
-读取入口返回的 configuration.isolation 与 delivery。没有有效授权，或交付目标发生变化时，**按 decision-point.md 暂停，请用户确认归档和交付方式**。已有授权时，先由 Runtime 核对实际 Git 状态和交付进度，再按 nextAction 继续。不能仅凭 branch_status: handled 就认定用户已授权归档、push 或创建 PR，也不能在获得授权前运行 archive-confirm 或 archive。
+Read configuration.isolation and delivery from entry. If valid authorization is absent or the delivery target changed, **pause under decision-point.md and ask the user to confirm archive and delivery**. If authorization exists, let Runtime verify actual Git state and delivery progress, then follow nextAction. Do not infer archive, push, or PR authorization solely from branch_status: handled. Do not run archive-confirm or archive before authorization.
 
-确认前必须向用户展示简短摘要：
+Before asking, show a short summary:
 
-- change 名称
-- 验证报告路径和结论
-- 当前分支、工作区，以及未提交改动分别属于哪些工作的核对结果
-- 本次归档将执行的不可逆动作：按 OpenSpec delta 语义合并主 spec、标注 design doc / plan、移动 change 到 archive 目录
-- 归档完成后将采用的提交处理方式：只保留在本地、推送当前绑定分支，或推送后创建 PR
+- Change name.
+- Verification report path and conclusion.
+- Current branch/workspace and which work owns each uncommitted change.
+- The irreversible archive actions: merge delta changes into main spec, annotate the Design Doc/plan, and move the change to the archive directory.
+- How the archive commit will be handled: keep it local, push the bound branch, or push and create a PR.
 
-Git 协调根的用户确认问题必须以单选题形式呈现，包含以下全部选项。文本降级模式必须使用下表；使用结构化提问时，将“方式”作为短标签、“实际影响”作为说明，不得缩短为含义不明确的选项：
+For a Git coordination root, present a single-choice question containing every option below. Use this table in text fallback mode. With structured questions, use “Method” as the short label and “Effect” as its description; do not shorten options until their meaning is unclear.
 
-| 选项 | 方式                            | 实际影响                                                                                                                                                             |
-| ---- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A    | 仅归档（不推送）                | 完成归档并创建唯一归档提交；提交只保留在当前绑定分支，不推送、不创建 PR                                                                                              |
-| B    | 「确认归档并立即推送」          | 完成归档并创建唯一归档提交，然后推送当前绑定分支；不创建 PR                                                                                                          |
-| C    | 「确认归档、立即推送并创建 PR」 | 完成归档并创建唯一归档提交，推送当前绑定分支，然后创建 PR                                                                                                            |
-| D    | 「需要调整或重新验证」          | 不归档；运行 `comet state transition <change-name> archive-reopen` 回到 `phase: verify`，再调用 `/comet-verify`；若确认需要修复，再按验证失败决策回到 `/comet-build` |
-| E    | 「暂不归档」                    | 不运行 `archive-confirm` 或归档命令，不提交、不推送；保留未归档的 change、`phase: archive` 和 `branch_status: pending`，等待稍后再次调用 `/comet-archive`            |
+| Option | Method                                 | Effect                                                                                                                                                                                                                     |
+| ------ | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A      | Archive locally; do not push           | Archive and create the single archive commit. Keep it on the currently bound branch; do not push or create a PR.                                                                                                           |
+| B      | Confirm archive and push now           | Archive, create the single archive commit, and push the currently bound branch. Do not create a PR.                                                                                                                        |
+| C      | Confirm archive, push, and create a PR | Archive, create the single archive commit, push the bound branch, and create a PR.                                                                                                                                         |
+| D      | Adjust or verify again                 | Do not archive. Run `comet state transition <change-name> archive-reopen` to return to `phase: verify`, then invoke `/comet-verify`. If repairs are needed, return to `/comet-build` under the verification-failure rules. |
+| E      | Do not archive yet                     | Do not run archive-confirm or archive, commit, or push. Keep the unarchived change, `phase: archive`, and `branch_status: pending` for a later `/comet-archive` invocation.                                                |
 
-若协调根目录本身不属于 Git 工作树，而业务代码在独立的子仓库，改为向用户确认“仅归档协调文档”或选择 D/E。说明该方式会合并主 spec、移动并保存归档文档，在协调根的 `.comet/classic-deliveries/` 留下文件摘要回执；子仓库的提交和推送须按各仓库单独核对，不能作为协调文档的归档提交。用户确认后写入 `{ "action": "archive-only" }`，不填写 `targetBranch`、`remote`、`commit` 或 `prUrl`。该方式仅适用于非 Git 协调根；Git 项目仍使用 A/B/C。
+If the coordination root is outside Git and product code lives in independent child repositories, ask the user to choose document-only archive or D/E instead. Explain that this merges the main spec, moves and saves the archive documents, and records file digests under `.comet/classic-deliveries/` in the coordination root. Verify each child repository's commits and pushes separately; they are not evidence of a coordination-document archive commit. After confirmation, write `{ "action": "archive-only" }` without `targetBranch`, `remote`, `commit`, or `prUrl`. This option applies only to a non-Git coordination root; Git projects keep A/B/C.
 
-只有用户选择 A、B、C 或明确确认上述“仅归档协调文档”后，才将选择保存为 JSON 并通过 Runtime 记录，再确认归档：
+Only after the user chooses A, B, C, or explicitly confirms document-only archive, save the choice as JSON through Runtime, then confirm archive:
 
 ```bash
 comet state delivery <change-name> --file <json-path>
 comet state transition <change-name> archive-confirm
 ```
 
-Git 交付的 JSON 包含 action（A=local、B=push、C=pr）、targetBranch，以及可选的 remote、commit 和 prUrl。文档归档的 JSON 只包含 `action: archive-only`。初次记录时，只填写已确认的动作和目标；尚不知道的 commit/prUrl 不得伪造，等操作实际完成后再补写。
+Git delivery JSON contains action (A=local, B=push, C=pr), targetBranch, and optional remote, commit, and prUrl. Document-only JSON contains only `action: archive-only`. Initially record only confirmed actions and targets. Do not fabricate unknown commit/prUrl values; add them after the operations actually complete.
 
-targetBranch 是接收归档提交的绑定分支，与 PR 的 base 分支含义不同。PR base 使用已有的明确配置；存在歧义时先澄清。存在多个 remote 时，明确推送目的地，不自行猜测。例如，用户已确认推送时：
+targetBranch is the bound branch receiving the archive commit, not the PR base branch. Use an explicit existing PR-base configuration; clarify ambiguity first. With multiple remotes, establish the destination rather than guessing. For example, after the user confirms push:
 
 ```json
 {
@@ -70,119 +70,116 @@ targetBranch 是接收归档提交的绑定分支，与 PR 的 base 分支含义
 }
 ```
 
-用文件工具保存 JSON，再传给 delivery --file。输入文件放在 change 目录之外（例如仓库根的 `delivery-input.json`），用后删除；不得写进 change 目录，尤其不得使用 `<change-dir>/.comet/delivery.json`——那是 Runtime 的交付记录，Runtime 会识别同一路径的大小写写法和文件系统别名，并直接报告输入路径冲突。输入只包含 action、targetBranch 和可选的 remote、commit、prUrl；schemaVersion 等字段属于 Runtime 记录，不得出现在输入中。归档提交确认后，在同一完整记录中追加 `"commit": "<actual-archive-commit-sha>"`；action 为 pr 且 PR 已创建时，再追加真实 prUrl。commit 由 Runtime 保存在 Git 忽略的交付回执中，change 目录内被跟踪的 `delivery.json` 始终不含 commit；归档提交后 change 目录必须与该提交保持零差异，不得在其中新增、修改或删除文件，否则完整性校验失败。local 示例只需 action:local 和已确认 targetBranch，不要求 remote。
+Save JSON using file tools and pass it to delivery --file. Store the input file outside the change directory (for example `delivery-input.json` at the repository root) and delete it after use; never place it inside the change directory, and especially never at `<change-dir>/.comet/delivery.json` — that is the Runtime's delivery record. Runtime recognizes case variants and filesystem aliases of the same path and reports the input collision directly. The input contains only action, targetBranch, and optional remote, commit, and prUrl; schemaVersion and other Runtime record fields must not appear in the input. Once the archive commit is confirmed, add `"commit": "<actual-archive-commit-sha>"` to the same complete record. For action pr, add the actual prUrl after PR creation. The commit is stored by Runtime in a Git-ignored delivery receipt, and the tracked `delivery.json` inside the change directory never carries a commit. After the archive commit, the change directory must stay byte-identical to that commit: do not add, modify, or delete files inside it, or the integrity check fails. Local needs only action:local and the confirmed targetBranch; remote is not required.
 
-普通 `comet state delivery <change-name>` 只读取已保存的记录，入口摘要也不访问网络。恢复远端交付、上次调用没有返回明确结果，或准备宣告完成时，必须显式运行：
+Plain `comet state delivery <change-name>` reads saved records only, and the entry summary does not access the network. Explicitly run the following when resuming remote delivery, resolving an uncertain call result, or preparing to announce completion:
 
 ```bash
 comet state delivery <change-name> --verify
 ```
 
-返回结果为 `{delivery, verification}`。delivery 是已保存的用户选择和执行进度，verification 是 Runtime 对实际 Git、远端分支和 PR 的只读核对结果。仅有 delivery 记录或入口检查成功，不能证明远端交付已经完成。按核对结果处理：
+The result is `{delivery, verification}`. delivery contains saved choices and progress; verification contains Runtime's read-only checks of actual Git, remote branches, and PRs. A delivery record or successful ordinary entry check alone does not prove remote delivery. Handle the result as follows:
 
-- 已确认 not-yet-delivered，例如尚未首次 push，或已推送但尚未创建 PR：授权和目标仍然有效时，继续未完成的动作，再用 --verify 核对；不能仅因为 notVerified/needsVerification 就停止。
-- unavailable，即网络、权限或服务故障导致无法确定实际结果，或出现目标冲突、结果不确定：保留记录并停止。先解决只读核对遇到的问题，不盲目重试 push，也不重复创建 PR。
+- Confirmed not-yet-delivered, such as no first push or a completed push with no PR: if authorization and target remain valid, perform the missing action and check again with --verify. Do not stop solely because of notVerified/needsVerification.
+- unavailable, meaning network, permission, or service failures prevent determining the result, or a target conflict/uncertain outcome: keep the record and stop. Restore read-only verification first; do not blindly retry push or create duplicate PRs.
 
-delivery 写入或 transition 失败均停止。只有两者成功才继续 Step 2。用户选择 D 时运行 archive-reopen，旧交付授权应失效，重新验证后重新确认；选择 E 直接停止，不归档、提交、推送或设置 handled。
+Stop if either the delivery write or transition fails. Proceed to Step 2 only after both succeed. For D, run archive-reopen; the old delivery authorization must be invalidated, and obtain new confirmation after verification. For E, stop without archiving, committing, pushing, or setting handled.
 
-### 2. 执行归档
-
-运行归档脚本：
+### 2. Run archive
 
 ```bash
 comet archive "<change-name>"
 ```
 
-脚本自动执行：
+The script automatically:
 
-1. 入口状态验证（phase=archive, verify_result=pass, archive_confirmation=confirmed, archived=false）
-2. 在归档前更新 Design Doc 的元数据（archived-with, status）
-3. 在归档前更新 Plan 的元数据（archived-with）
-4. 调用 OpenSpec archive 按 delta 语义合并主 spec 并移动 change 到归档目录
-5. 检查主 spec 中没有残留仅用于增量规格的章节标题（delta-only section）
-6. 在 OpenSpec 实际归档目录中更新 archived 状态，并处理 pending recovery 元数据，保证中断后能够恢复
+1. Validates entry state: phase=archive, verify_result=pass, archive_confirmation=confirmed, archived=false.
+2. Updates Design Doc metadata before archive: archived-with, status.
+3. Updates Plan metadata before archive: archived-with.
+4. Calls OpenSpec archive to merge deltas into main spec and move the change to archive.
+5. Checks that main spec has no delta-only section headings.
+6. Updates archived state in the actual OpenSpec archive directory and reconciles pending recovery metadata so interrupted work can resume.
 
-如脚本返回非零退出码，报告错误并停止。
-如脚本返回零退出码，归档完成。
+Report and stop on a nonzero exit code. A zero exit code means archive completed.
 
-脚本摘要中的 `X/Y steps succeeded` 以真实执行步骤计数，不会因 delta spec 同步或文档标注重复累计。
+The script's `X/Y steps succeeded` counts actual steps, not duplicate counts for delta syncing or document annotations.
 
-脚本会调用 OpenSpec 归档能力按 `ADDED/MODIFIED/REMOVED/RENAMED` 语义合并主 spec，并在归档后校验主 spec 中没有残留 delta-only section 标题。
+It applies OpenSpec `ADDED/MODIFIED/REMOVED/RENAMED` delta semantics and verifies that main spec has no remaining delta-only section headings afterwards.
 
-如需预览而不实际执行，使用 `--dry-run` 参数。
+Use `--dry-run` to preview without executing.
 
-### 3. Spec 流程完成
+### 3. Complete the spec workflow
 
-Spec 从需求讨论到归档的完整流程如下，到此全部完成：
+The full path from requirements discussion to archive is now complete:
 
+```text
+brainstorming → delta spec → implementation → verification → main spec merge → design doc annotation → archive
 ```
-brainstorming → delta spec → 实施 → 验证 → 主 spec 合并 → design doc 标注 → 归档
-```
 
-### 4. 精确提交归档改动
+### 4. Commit only the archive changes
 
-若 delivery 的 action 为 `archive-only`，归档命令已将 `branch_status` 设为 `handled`，并在最终完整性检查后记录归档目录中全部文件（含归档时的主 spec 快照）的 SHA-256 摘要。运行 `comet guard <change-name> archive` 和 `comet state delivery <change-name> --verify`；只有返回 `verification.status: complete`，且归档目录、主 spec 快照和回执均保留时才清除 current selection。此路径不执行以下 Git 提交、push 或 PR 步骤；子仓库交付由各仓库自己的记录证明。归档文件之后发生增删改时，回执校验会退回 `needsVerification`，先恢复或重新处理文档，不覆盖已封存回执。
+When delivery has action `archive-only`, the archive command sets `branch_status` to `handled` and records SHA-256 digests of every file in the archive directory, including a snapshot of the main specs at archive time after final integrity checks. Run `comet guard <change-name> archive` and `comet state delivery <change-name> --verify`. Clear current selection only when `verification.status` is `complete` and the archive directory, main spec snapshot, and receipt remain available. This path skips the Git commit, push, and PR steps below; each child repository supplies its own delivery evidence. Added, removed, or modified archive files change verification to `needsVerification`; restore or repair the documents instead of overwriting the sealed receipt.
 
-归档脚本只移动文件和合并 spec，不会自动提交。归档完成后工作区会有以下未提交改动：
+Archive moves files and merges specs; it does not commit. Afterwards, expect these uncommitted changes:
 
-- change 目录从 `<classic-change-dir>/` 移动到 `<classic-archive-root>/YYYY-MM-DD-<name>/`
-- 主 spec 按 delta 语义合并的内容
-- design doc / plan 的归档元数据标注
+- The change moves from `<classic-change-dir>/` to `<classic-archive-root>/YYYY-MM-DD-<name>/`.
+- Main spec contains the merged delta changes.
+- The Design Doc/plan contains archive metadata.
 
-确认 delivery 中的实际授权仍有效，再写入兼容字段并运行最终 archive guard（前一条成功后才执行后一条）：
+Confirm that delivery still records valid authorization, then write the compatibility field and run the final archive guard (run the second command only after the first succeeds):
 
 ```bash
 comet state set <change-name> branch_status handled && comet guard <change-name> archive
 ```
 
-handled 只是兼容旧流程的状态字段，不能表示用户已授权 local/push/pr，也不能证明这些动作已成功。授权与执行结果以 delivery 记录和 Runtime 对实际 Git、远端的核对为准。状态写入或 guard 失败时停止。恢复任务时，先核对归档提交是否已经存在；存在就复用，不再创建第二个归档提交。
+handled is only a legacy compatibility field. It neither authorizes local/push/pr nor proves those actions succeeded. Use delivery records and Runtime checks of actual Git/remotes for authorization and completion. Stop on state-write or guard failure. On recovery, check whether the archive commit already exists and reuse it rather than making a second one.
 
-归档后读取 `git status --short`，与归档前按 dirty-worktree 协议记录的改动归属逐项核对。只允许暂存明确属于当前 change 的路径：change 原来所在的路径、脚本输出的实际 archive 路径、归档目录中已更新为 `branch_status: handled` 的 `.comet.yaml`、被本次 delta 更新的 main specs，以及当前 Design Doc/Plan 的归档元数据。无法确定某个路径的改动归属时，停止并请用户处理。
+Read `git status --short` after archive and reconcile it against the ownership records collected under dirty-worktree before archive. Stage only paths clearly belonging to this change: the original change path, actual archive path reported by the script, archived `.comet.yaml` containing `branch_status: handled`, main specs changed by this delta, and archive metadata in the current Design Doc/Plan. If ownership of any changed path is unclear, stop and ask the user to handle it.
 
-使用显式 pathspec 暂存核对后的路径，再检查 staged diff；不得使用全仓库暂存，也不得把用户已有改动混入归档提交：
+Use explicit pathspecs for the inspected paths, then inspect the staged diff. Do not stage the whole repository or include pre-existing user edits:
 
-提交说明沿用已生效的项目格式、语言和正文要求；已有明确规范时直接准备，无需额外询问。下方消息占位符必须替换为实际说明，不能把示例英文模板当作项目规范。项目 Git Hooks 正常执行；被拒绝时保留暂存内容，修正说明后继续同一次提交。提交调用中断或结果不确定时，先核对实际 Git 记录，不盲目重提，也不绕过 Hook。
+Prepare the message under the project's active format, language, and body requirements without asking again when conventions are clear. Replace the placeholder below with the actual message; do not treat an English example as project policy. Project Git hooks run normally. If a hook rejects the commit, retain staged contents, correct the message, and continue the same commit. If the call was interrupted or its result is uncertain, inspect actual Git history before retrying; do not retry blindly or bypass hooks.
 
 ```bash
-git add -- <逐项核对后的归档路径...>
+git add -- <individually-verified-archive-paths...>
 git diff --cached --stat
-git commit -m "<符合项目规范的归档说明>"
+git commit -m "<archive message following project conventions>"
 ```
 
-提交失败或 staged diff 含无关路径时停止，不得继续分支处理。
+Stop if commit fails or the staged diff contains unrelated paths. Do not continue branch handling.
 
-### 5. 交付归档提交并完成
+### 5. Deliver the archive commit and finish
 
-归档提交成功后，用 `state delivery --file` 补写实际 commit，再由 Runtime 核对归档提交与交付目标。根据核对结果，只执行已授权且未完成的动作。记录失败时停止交付，不重新提交；恢复时，先核对已有 Git 提交和分支状态，再补齐记录。交付回执由 Runtime 保存，不能为了记录 commit 而反复创建归档提交。
+After commit succeeds, record its actual commit through `state delivery --file`, then let Runtime verify the archive commit and target. Perform only authorized, unfinished actions. Stop delivery if recording fails; do not commit again. On recovery, inspect existing Git commits and branch state before completing the record. Runtime stores delivery receipts; do not create more archive commits merely to record a commit hash.
 
-- A「仅归档（不推送）」：不执行任何远端操作，归档提交只保留在当前绑定分支。
-- B「确认归档并立即推送」：推送当前绑定分支一次。
-- C「确认归档、立即推送并创建 PR」：先推送当前绑定分支一次，再通过已配置的 GitHub 集成创建 PR；Step 1 的明确选择就是创建 PR 的授权，不得再次改成其他分支处置方式。
+- A, archive locally: perform no remote operation; keep the archive commit on the bound branch.
+- B, archive and push now: push the bound branch once.
+- C, archive, push, and create a PR: push the bound branch once, then create a PR through the configured GitHub integration. The explicit Step 1 choice authorizes PR creation; do not replace it with another branch-handling method.
 
-push 或 PR 调用后，使用 delivery --verify 核对实际远端分支和 PR。PR 创建成功后，通过 delivery --file 补写实际 prUrl，并保留此前的 action、目标和 commit。调用超时或没有返回明确结果时，先查询实际结果，不能盲目重试。失败时保留 delivery 和 current selection，只继续已授权但尚未完成的动作；不得改写、删除或切换分支。
+After a push or PR call, use delivery --verify to check the actual remote branch and PR. After successful PR creation, record the actual prUrl through delivery --file while preserving action, target, and commit. On timeout or an uncertain response, inspect the actual result before retrying. Keep delivery and current selection on failure, and resume only missing authorized actions. Do not rewrite, delete, or switch branches.
 
-local 由 Runtime 确认归档提交存在；push 还需确认远端包含该提交；pr 还需确认对应 PR 存在且目标匹配。仅填写 commit/prUrl 不等于交付成功。所选动作全部经 Runtime 核对完成后，才运行 clear-selection 并宣告完成。
+Local requires Runtime to confirm that the archive commit exists. Push additionally requires the remote to contain that commit. PR additionally requires the matching PR and target. Merely filling commit/prUrl does not prove delivery. Run clear-selection and announce completion only after Runtime verifies every selected action.
 
-归档阶段不再调用 Superpowers `finishing-a-development-branch`，也不提供本地合并、切换、删除或变基等分支拓扑操作。用户只想完成本地归档时，必须在 Step 1 选择 A；用户尚不想归档时，选择 E。
+Do not invoke Superpowers `finishing-a-development-branch` in Archive. Do not offer local merges, branch switches/deletion, rebases, or other branch-topology changes. Choose A for local archive completion or E to defer archive.
 
-## 退出条件
+## Exit conditions
 
-- 归档脚本执行成功（退出码 0）
-- 归档目录 `<classic-archive-root>/YYYY-MM-DD-<change-name>/` 存在
-- 归档后的 `.comet.yaml` 中 `archived: true`
-- 归档状态中的 `branch_status: handled` 已包含在唯一归档提交中；`archive-only` 时包含在文件摘要回执中
-- `comet guard <change-name> archive` 通过
-- 唯一归档提交已按用户在归档前确认的方式处理：选择 A 时只保留本地，选择 B 时已成功推送，选择 C 时已成功推送并创建 PR；`archive-only` 时由 Runtime 验证本地文档回执
-- current selection 已在所选处理方式完成后清除
+- The archive script succeeded with exit code 0.
+- `<classic-archive-root>/YYYY-MM-DD-<change-name>/` exists.
+- Archived `.comet.yaml` records `archived: true`.
+- The single archive commit includes `branch_status: handled` in archived state; `archive-only` includes it in the file-digest receipt.
+- `comet guard <change-name> archive` passes.
+- The archive commit was handled as confirmed: A stays local, B was pushed successfully, or C was pushed and has a PR; for `archive-only`, Runtime verifies the local document receipt.
+- Current selection was cleared after the selected handling completed.
 
-归档脚本会把 `<classic-change-dir>/` 移动到 `<classic-archive-root>/YYYY-MM-DD-<name>/`。
+The script moves `<classic-change-dir>/` to `<classic-archive-root>/YYYY-MM-DD-<name>/`.
 
-`comet guard <change-name> archive` 会按原 change 名解析实际归档目录；不要手工拼接日期目录名。
+`comet guard <change-name> archive` resolves the actual archive directory from the original change name. Do not construct a dated directory manually.
 
-## 完成
+## Completion
 
-Comet Classic 流程全部完成。如需开始新的 Classic 工作，调用 `/comet-classic` 或 `/comet-open`。
+The Comet Classic workflow is complete. Start new Classic work with `/comet-classic` or `/comet-open`.
 
-## 上下文压缩恢复
+## Recover after context compaction
 
-按 context-recovery.md 执行，phase 为 archive。读取已保存的 delivery 记录，不能依赖当前对话回忆用户选过 A、B 还是 C。Runtime 核对归档目录、提交、远端和 PR 后，只继续尚未完成的动作；local 不执行远端操作。旧 change 只有 handled 记录、缺少授权、交付目标发生变化，或分支关系与记录不一致时，停止并请用户明确确认。不能自行推断授权，也不能自动调整分支关系。
+Follow context-recovery.md with phase archive. Read saved delivery records rather than recalling A/B/C from conversation. After Runtime checks the archive directory, commits, remote, and PR, continue only missing actions; local performs no remote operations. Stop for explicit confirmation if an older change has only handled, authorization is missing, the target changed, or branch relationships differ from the record. Do not infer authorization or repair branch relationships automatically.

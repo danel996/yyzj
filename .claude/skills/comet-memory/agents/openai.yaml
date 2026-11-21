@@ -1,5 +1,5 @@
 interface:
-  display_name: "Comet 语义记忆评审"
-  short_description: "评审 comet.memory.review.v1 并返回固定动作包"
+  display_name: "Comet Semantic Memory Review"
+  short_description: "Review comet.memory.review.v1 and return fixed actions"
 policy:
   allow_implicit_invocation: false

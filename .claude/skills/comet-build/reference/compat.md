@@ -1,78 +1,78 @@
-# comet-build Compat 操作
+# comet-build Compat operations
 
-仅在 `runtimeFormat: compat` 时读取。SDK 使用主 Skill 与 SDK 方法参考。
+Read only for runtimeFormat: compat. SDK uses the main Skill and SDK methods.
 
-## 前置条件
+## Prerequisites
 
-- Design Doc 已创建（阶段 2 完成）
-- 活跃 change 存在
+- The Design Doc exists; Phase 2 is complete.
+- An active change exists.
 
-## 步骤
+## Steps
 
-### 0. 入口状态验证（Entry Check）
+### 0. Validate entry state
 
-按 `comet-classic/reference/scripts.md` 使用正式支持的 `comet` CLI，执行以下入口验证。从任意入口恢复任务时，先按 `comet-classic/reference/context-recovery.md` 检查恢复状态：
+Use the supported `comet` CLI described in `comet-classic/reference/scripts.md` for these checks. When resuming from any entry, first follow `comet-classic/reference/context-recovery.md`:
 
 ```bash
 comet state select <change-name>
 comet state check <name> build --json
 ```
 
-本轮 Design/Guard 已成功返回 Build 状态信息时，直接使用其中的 `data.configuration`、`configurationReadiness`、`artifactRefs` 和任务信息，并按 `agent.continuation` 继续，不重复 select/check。恢复任务、工作区变化或外部状态变化时，才执行上述入口验证。配置写入成功后，使用返回的结果，不逐字段重复调用 get；验证失败时处理 `data.issues`。
+If this invocation already has a successful Design/Guard result with Build state, use its `data.configuration`, `configurationReadiness`, `artifactRefs`, task information, and `agent.continuation` without repeating select/check. Run the entry commands above only on recovery or workspace/external state changes. After writing configuration, use the successful result rather than repeating get for every field. Handle `data.issues` on failure.
 
-若上述 `select` / `check` 输出 `BLOCKED` 或分支绑定 `ERROR`，且原因是 `bound_branch` 与当前分支不一致，立即按 `comet-classic/reference/decision-point.md` 暂停，让用户单选：切回绑定分支后重新运行入口验证，或在用户明确确认当前分支应接管该 change 后运行 `comet state rebind <change-name>` 并重新入口验证。不得自行切换分支，不得自行换绑。
+If select/check returns `BLOCKED` — or a branch-binding `ERROR` — because `bound_branch` differs from the current branch, pause under `comet-classic/reference/decision-point.md`. Offer a single choice: return to the bound branch and rerun entry checks, or, after the user explicitly confirms that the current branch should take over this change, run `comet state rebind <change-name>` and rerun entry checks. Do not switch or rebind branches yourself.
 
-**恢复**：根据入口返回的 phase、任务 ID 和 plan 的 `base-ref`，核对现有实现与审查记录，再从尚未完成的实施或审查步骤继续。任务未勾选不等于尚未实现。派发任务前先核对检查点，不重复已有提交，也不假定外部操作可以安全重试。
+**Recovery:** Reconcile the returned phase, task IDs, and plan `base-ref` with existing implementation and review records. Resume the unfinished implementation or review step. An unchecked task may already be implemented. Inspect checkpoints before dispatching; do not repeat existing commits or assume external operations are safe to retry.
 
-### 1. 先确认执行策略
+### 1. Confirm the execution strategy first
 
-需要展示、补齐或更改配置时，先读取[执行配置展示](../../comet-classic/reference/decision-point.md#执行配置展示)，呈现当前 change 的值、含义和确认状态；保存仍使用本节 Compat 命令。
+When configuration needs to be presented, completed, or changed, first read [presenting execution configuration](../../comet-classic/reference/decision-point.md#presenting-execution-configuration) and show the current change's values, meanings, and approval status. Save through the Compat commands in this section.
 
-读取入口返回的 configuration、`configurationReadiness`、taskState 和 nextAction。`configurationReadiness.missingFields` 与 `invalidFields` 均为空且用户未要求更改时，沿用已确认配置，不重新列成待选择问题；只有缺失、无效或用户要求更改的字段才补问对应决定。已有计划和审查记录仍然有效时直接继续，不重新询问或生成。工作区必须已在 Open 阶段准备并绑定；缺少 isolation 或目录不匹配时停止，回到 workspace resolve 返回的 projectRoot 恢复任务，不能在 Build 新建或切换工作区。
+Read configuration, `configurationReadiness`, taskState, and nextAction from entry. When `configurationReadiness.missingFields` and `invalidFields` are empty and the user has not requested a change, retain the confirmed configuration instead of presenting the same choices again; ask only about missing, invalid, or user-requested changes. If configuration, plan, and review records remain valid, continue without asking again or regenerating them. Open must already have prepared and bound the workspace. Stop if isolation is missing or the directory does not match, and resume in the projectRoot returned by workspace resolve. Do not create or switch workspaces in Build.
 
-**写计划前必须确认执行策略**。`configurationReadiness` 只列出尚未确定或组合无效的字段；配置已经有效且用户未要求更改时不重复询问。配置缺失、无效或用户明确要求更改时，按 `comet-classic/reference/decision-point.md` 在同一轮提问中收集执行方式、TDD 和审查模式，但只询问 `missingFields` 和 `invalidFields` 中列出的决定，以及用户明确要求更改的字段，不按模型名称自动选择：
+**Confirm the execution strategy before writing a plan.** `configurationReadiness` lists only unresolved or invalid fields; do not ask about a valid configuration again unless the user requests a change. If configuration is missing, invalid, or the user explicitly requests a change, collect execution mode, TDD, and review mode together under `comet-classic/reference/decision-point.md`, asking only about the listed decisions and fields the user requested to change. Do not choose based on the model name.
 
-| build_mode                    | 行为                                                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `autonomous`                  | 用户明确选择后，Agent 自行制定计划；可以串行实施，也可以将范围明确的一组任务委派给子代理，不强制加载外部规划或执行 Skill |
-| `subagent-driven-development` | 加载同名 Superpowers Skill；主会话负责协调，实现代理（implementer）负责实施，并遵守 Comet 的任务派发与审查规则           |
-| `executing-plans`             | 加载同名 Superpowers Skill，由主会话按计划顺序实施                                                                       |
+| build_mode                    | Behavior                                                                                                                                                                                    |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `autonomous`                  | After explicit user selection, the Agent writes the plan and either implements serially or delegates a clearly scoped group of tasks. External planning/execution skills are not mandatory. |
+| `subagent-driven-development` | Load the same-named Superpowers skill. The main session coordinates, the implementer writes the code, and both follow Comet's dispatch and review rules.                                    |
+| `executing-plans`             | Load the same-named Superpowers skill; the main session implements the plan in order.                                                                                                       |
 
-Agent 具备较强的自主规划能力、任务较长且需要灵活安排时，可推荐 autonomous；希望遵循固定的委派方法时，推荐 subagent-driven-development；希望按固定顺序执行计划时，推荐 executing-plans。推荐不能代替用户确认，也不自动替换已有 change 的执行策略。
+Recommend autonomous when the Agent can plan effectively and a long task needs flexible organization. Recommend subagent-driven-development for a fixed delegation method, or executing-plans for a fixed sequential method. Recommendations do not replace user confirmation and must not automatically replace an existing change's strategy.
 
-| 配置          | 选项与约束                                                                                                                                                          |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tdd_mode`    | `tdd`：先确认测试因待实现的行为而失败（RED），再实施并使测试通过（GREEN）；`direct`：不强制逐任务 RED/GREEN，但仍需相关测试和缺陷回归结果                           |
-| `review_mode` | `off`：低风险任务不自动审查；`standard`：审查有风险的任务，并在 Verify 完成唯一一次最终集成审查；`thorough`：按已选执行方式逐任务或分段独立审查，并完成最终集成审查 |
+| Configuration | Options and requirements                                                                                                                                                                                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tdd_mode`    | `tdd`: confirm a test fails because of the missing behavior (RED), then implement it and make the test pass (GREEN). `direct`: per-task RED/GREEN is not required, but relevant tests and defect regression results still are.                                                           |
+| `review_mode` | `off`: no automatic review for low-risk tasks. `standard`: review risky tasks and perform the single final integration review in Verify. `thorough`: independently review each task or section according to the selected execution strategy, then complete the final integration review. |
 
-full 流程采用 autonomous 时，必须选择 standard 或 thorough，不能用实现者自评代替独立审查。已有执行策略仍遵循原有 review_mode 规则。TDD 默认推荐 tdd，审查默认推荐 standard；hotfix/tweak 的 direct 预设保持不变。
+Full autonomous requires standard or thorough; implementer self-review cannot replace independent review. Existing execution strategies retain their review_mode rules. Recommend tdd and standard by default. Hotfix/tweak direct presets remain unchanged.
 
-用户完成所有选择后，在一次原子操作中写入配置。例如，用户明确选择自主执行、TDD 和 standard 审查时：
+After the user makes all choices, write the configuration atomically. For example, for an explicit autonomous/TDD/standard choice:
 
 ```bash
 comet state set <name> build_mode autonomous subagent_dispatch null tdd_mode tdd review_mode standard --json
 ```
 
-将示例替换为用户的实际选择。选择 subagent-driven-development 时，同时写入 `subagent_dispatch confirmed`；其他方式写入 null。保留 isolation、bound_branch 和已有暂停状态。写入失败时停止，不加载执行 Skill。用户尚未决定或要求暂停时停止，不写入不完整的配置。
+Substitute the actual choices. For subagent-driven-development, also write `subagent_dispatch confirmed`; for other modes, write null. Preserve isolation, bound_branch, and any existing pause. Stop on write failure without loading the execution skill. If the user has not decided or requests a pause, stop without writing partial configuration.
 
-`direct` 不是 autonomous 的别名：full 只有用户明确要求且记录 `direct_override true` 才允许 direct；不能借自主策略跳过设计、计划、配置、验证或独立审查。
+`direct` is not an alias for autonomous. Full allows direct only when explicitly requested and recorded with `direct_override true`. Autonomous does not permit skipping design, planning, configuration, verification, or independent review.
 
-### 2. 创建或恢复计划
+### 2. Create or resume the plan
 
-任务是否完成，以 `tasks.md` 为准。需要读取各项任务的正文或 ID 时，才运行 `comet state tasks <name> --json`；缺少 ID 时运行 `comet state tasks <name> --assign-ids --json`。保留已有 ID，并更新受影响的 handoff 和计划中的任务映射。
+`tasks.md` determines task completion. Run `comet state tasks <name> --json` only when task bodies or IDs are needed. If IDs are missing, run `comet state tasks <name> --assign-ids --json`, preserving existing IDs and updating affected handoff content and plan mappings.
 
-恢复任务、同步旧计划中的勾选框或补记完成状态时，按 context-recovery.md 处理。任务未勾选不等于尚未实施：已经实现且检查、审查充分的任务可以补勾；其余任务只补未完成的工作。task-complete 会自动同步有 comet-task ID 映射的旧计划；需要单独同步时，使用 `comet state sync-plan <name>`。planSync 返回 mapping-required 时，只补任务映射，不重做实现。
+Follow context-recovery.md when resuming, syncing legacy plan checkboxes, or recording completed work. Unchecked does not mean unimplemented: check off work whose implementation, checks, and reviews are sufficient, and finish only what remains for other tasks. task-complete automatically syncs legacy plans with comet-task ID mappings. Use `comet state sync-plan <name>` for a separate sync. When planSync returns mapping-required, add the mapping without reimplementing the task.
 
-已有有效计划时沿用。否则使用 configuration.language，在 `<classic-superpowers-root>/plans/<YYYY-MM-DD>-<change-name>.md` 创建计划：
+Keep an existing valid plan. Otherwise, use configuration.language to create `<classic-superpowers-root>/plans/<YYYY-MM-DD>-<change-name>.md`:
 
-- autonomous：由当前 Agent 直接编写和自检，不加载 writing-plans。
-- 其他计划执行策略：使用 `writing-plans` Skill，只采用其编写和自检方法；技能失败则停止。传入已确认的配置、design_doc、tasks.md、固定计划路径和当前 `git rev-parse HEAD`。完成后返回 Comet Build，不再次选择执行策略，也不自动进入外部 Skill 的后续流程。
+- autonomous: the current Agent writes and checks the plan directly, without loading writing-plans.
+- Other plan execution strategies: use the `writing-plans` skill for writing and self-checking only; stop if it fails. Pass the confirmed configuration, design_doc, tasks.md, fixed plan path, and current `git rev-parse HEAD`. Return to Comet Build afterwards without choosing the strategy again or entering the external skill's subsequent workflow.
 
-计划深度按风险调整：范围明确、方法成熟且易回退的任务简要记录；存在真实技术取舍、组件依赖、权限、迁移、并发、兼容性或不可逆操作时，补充方案理由、依赖、回退和验证。每个任务仍对应一个可独立验收的结果，列明 task ID、范围、依赖、约束，以及验收命令或场景；不按预计分钟数、文件数量或 RED/GREEN 步骤拆分任务。计划引用已有设计和需求，不预先写出完整实现；只有必须提前审查的接口或高风险算法，才提供必要的代码片段。
+Adjust plan depth to risk: keep plans brief for clear, mature, reversible work; record tradeoffs, dependencies, rollback, and verification for real technical choices, component dependencies, permissions, migrations, concurrency, compatibility, or irreversible operations. Each task must still produce an independently acceptable result and identify its task ID, scope, dependencies, constraints, and acceptance commands or scenarios. Organize preparation, implementation, tests, and documentation around that result. Do not split tasks by estimated minutes, file counts, or RED/GREEN steps. Reference designs and requirements rather than writing the whole implementation in advance. Include code excerpts only for interfaces or high-risk algorithms that need review before implementation.
 
-新计划不创建第二套 checkbox，写入 `<!-- comet-task-authority: <classic-task-authority-ref> -->`（取自 `data.artifactRefs.tasks` 的仓库相对引用），以 `<!-- comet-task-ref:<task-id> -->` 关联每个任务。计划新增实际任务必须先纳入 tasks.md 并分配 ID；范围变化按 Step 4 处理。
+Do not create another checkbox list in a new plan. Add `<!-- comet-task-authority: <classic-task-authority-ref> -->`, using the repository-relative reference from `data.artifactRefs.tasks`, and associate each task with `<!-- comet-task-ref:<task-id> -->`. Add actual new work to tasks.md and assign IDs before adding it to the plan. Handle scope changes under Step 4.
 
-计划文件头：
+Plan frontmatter:
 
 ```yaml
 ---
@@ -82,110 +82,115 @@ base-ref: <git rev-parse HEAD before implementation>
 ---
 ```
 
-保留旧计划 base-ref，不在恢复时替换为当前 HEAD。`<plan-ref>` 沿用 `data.artifactRefs.plan`，新计划使用 `data.artifactRefs.plansRoot` 与已选文件名组成的仓库相对引用；绝对路径仅用于写文件。确认文件存在后记录：
+Keep a legacy plan's base-ref; do not replace it with current HEAD on recovery. Reuse `data.artifactRefs.plan` for `<plan-ref>`. For a new plan, combine `data.artifactRefs.plansRoot` and the chosen filename into a repository-relative reference. Use the absolute path only for writing. After confirming that the file exists, record it:
 
 ```bash
 comet state set <name> plan "<plan-ref>" --json
 ```
 
-计划完成后，默认按已确认的策略继续，不再追加配置确认。用户明确要求切换模型，或要求写完计划后暂停时，写入 `comet state set <name> build_pause plan-ready` 并停止。恢复已有 plan-ready 暂停时，只有用户明确要求继续，才清除暂停状态。沿用仍然有效的计划和配置；旧 change 缺少配置时补做 Step 1，不重写计划。
+Continue under the confirmed strategy after planning; do not add another configuration approval. If the user explicitly requests a model switch or a pause after the plan, write `comet state set <name> build_pause plan-ready` and stop. Clear an existing plan-ready pause only after the user explicitly asks to continue. Keep the valid plan and configuration. For an older change missing configuration, complete Step 1 without rewriting the plan.
 
-### 3. 执行与验收
+### 3. Implement and accept tasks
 
-执行前使用本轮入口配置和 continuation；配置、需求或工作区变化后刷新入口。按风险执行相关检查，不在每个小修改后重复全量验证；外部 Skill 只执行当前计划和确认配置，不新建 Worktree、重新选择隔离、追加最终审查或调用 finishing-a-development-branch；完成任务返回 Comet Build。
+Use this invocation's entry configuration and continuation before implementation. Refresh entry after configuration, requirements, or workspace changes. Run checks according to risk instead of repeating the full suite after every small edit. External skills execute only the current plan and confirmed configuration. They must not create a worktree, choose isolation again, add a final review, or call finishing-a-development-branch. Return completed tasks to Comet Build.
 
-- autonomous：Agent 在计划范围内自行组织实施。需要委派时，先读取 `comet-classic/reference/subagent-dispatch.md`，将范围明确的一组任务作为工作包交给子代理，通过 Runtime 保存协调记录，并安排独立审查者（reviewer）；不强制加载外部执行 Skill。
-- executing-plans：使用 Skill 工具加载 Superpowers `executing-plans`，传入入口 configuration.language，按计划顺序执行；加载失败则停止。
-- subagent-driven-development：加载同名 Superpowers Skill 和 `comet-classic/reference/subagent-dispatch.md`。主会话负责协调，不代替实现代理编写代码；派发失败时保存 BLOCKED 原因，不能擅自接管实现或更改策略。
+- autonomous: organize implementation within the plan. Before delegation, read `comet-classic/reference/subagent-dispatch.md`, delegate a clearly scoped group of tasks as a work package, save coordination records through Runtime, and arrange an independent reviewer. External execution skills are not mandatory.
+- executing-plans: load Superpowers `executing-plans` with the Skill tool, pass entry configuration.language, and execute the plan in order. Stop if loading fails.
+- subagent-driven-development: load the same-named Superpowers skill and `comet-classic/reference/subagent-dispatch.md`. The main session coordinates without writing code on the implementer's behalf. If dispatch fails, save the BLOCKED reason; do not silently take over or change strategies.
 
-配置为 tdd 时，每个实现任务都必须记录 RED 和对应 GREEN 的命令及真实结果，并确认 RED 的失败原因就是待实现的行为。autonomous 无需加载外部 TDD Skill，但仍须完成 RED/GREEN；executing-plans 在首次实施前加载一次 test-driven-development，子代理策略则由实现代理加载。上下文完整时不重复加载；丢失上下文后恢复任务时，先核对已有结果，不重演已经验证的实现过程，也不回退代码伪造 RED。direct 模式仍需相关检查与缺陷回归结果。
+With tdd, every implementation task must record actual RED and corresponding GREEN commands/results, with a RED failure caused by the intended missing behavior. Autonomous need not load an external TDD skill but still requires RED/GREEN. Executing-plans loads test-driven-development once before first implementation; the implementer loads it for subagent execution. Do not reload while context is intact. After context loss, inspect existing results instead of reenacting verified implementation or reverting code to fabricate RED. Direct still requires relevant checks and defect regression results.
 
-Build 只做任务或分段审查，Verify 负责唯一最终集成审查：
+Build reviews tasks or sections only; Verify owns the single final integration review:
 
-- autonomous 及子代理执行：按 subagent-dispatch.md 的风险分级和复查次数限制进行独立任务审查；autonomous 即使不委派实现，也必须由独立审查者完成所需审查。
-- executing-plans + off|standard：验收任务后进入 Verify，不追加 Build 最终审查。
-- executing-plans + thorough：每个任务都须纳入独立审查；依赖紧密、必须共同验收的任务可组成一段，按可独立验收的结果与风险边界审查 diff，不按固定任务数量切段。各段通过审查后才继续依赖它的后续实施，不将可独立验收的全部任务合成一段延后审查。没有后续实施的最后一段交由 Verify 的唯一最终集成审查。
+- Autonomous and subagent execution: follow the risk levels and review-attempt limits in subagent-dispatch.md for independent task reviews. Even when autonomous does not delegate implementation, required review must be independent.
+- executing-plans + off|standard: accept tasks and enter Verify without an additional final Build review.
+- executing-plans + thorough: every task must receive independent review. Closely dependent tasks that must be accepted together may form a section. Review the diff by independently acceptable result and risk, not a fixed number of tasks. Review each section before continuing implementation that depends on it. Do not combine all independently acceptable tasks to delay review until the end. The last section, with no further implementation depending on it, is reviewed by Verify's single final integration review.
 
-必须解决 CRITICAL/IMPORTANT 问题。无法进行独立审查时停止，不能用自评代替。对于已接受的非关键偏差，记录接受依据和影响范围。验收后，使用 task-complete 按任务 ID 逐项勾选 tasks.md；通过 `comet state checkpoint <name> --file <json-path>` 保存协作与恢复记录，字段与读写规则见 context-recovery.md。检查点不能代替任务勾选或实际检查、审查结果。
+Resolve CRITICAL/IMPORTANT findings. Stop if independent review is unavailable; self-review is not a substitute. Record the rationale and affected scope of accepted noncritical deviations. After acceptance, use task-complete to check off tasks.md by ID. Save coordination and recovery records through `comet state checkpoint <name> --file <json-path>`; see context-recovery.md for fields and read/write rules. Checkpoints do not replace task completion marks or actual check/review results.
 
-### 3b. 执行中异常调试（异常调试协议）
+### 3b. Diagnose unexpected execution failures
 
-执行任务期间，出现非预期的崩溃、异常行为、测试失败或构建失败，必须先调查根因；autonomous 直接遵循异常调试协议，其他策略加载 Superpowers `systematic-debugging`。根因未明前不得实施源码修复。已核对因待实现行为而失败的 TDD RED 是正常证据；加载错误、环境错误、无关回归或原因不明的 RED 仍须调查。
+Investigate the root cause of unexpected crashes, behavior, test failures, or build failures before changing source. Autonomous follows the debugging protocol directly; other strategies load Superpowers `systematic-debugging`. A verified TDD RED caused by the missing behavior is expected evidence. Loading errors, environment errors, unrelated regressions, and unexplained RED failures still require investigation.
 
-根因调查、最小失败测试、修复后的验证，以及如何在当前 change 中完成这些步骤，均按 `comet-classic/reference/debug-gate.md` 执行。
+Follow `comet-classic/reference/debug-gate.md` for root-cause investigation, a minimal failing test, verification after repair, and completing these steps within the current change.
 
-### 4. Spec 增量更新
+### 4. Update specs incrementally
 
-需求或验收变化需要重新确认时，先读取[需求变化后的重新确认](../../comet-classic/reference/decision-point.md#需求变化后的重新确认)，说明变化及影响，再展示完整当前方案；实际更新与批准仍按下方规模分级处理。
+When implementation reveals gaps in the initial spec, handle them according to the size of the change.
 
-实施过程中发现初版 spec 不完整时，按变更规模分级处理：
+When changed requirements or acceptance need reconfirmation, first read [reconfirmation after requirement changes](../../comet-classic/reference/decision-point.md#reconfirmation-after-requirement-changes), explain changes and effects, then show the complete current proposal. Updates and approval still follow the categories below.
 
-已确认范围内、不改变公开行为和验收约束的实现细节调整，只更新实施计划及理由，不重新开启 Open/Design。下面的分级规则仅用于真实规格或范围变化。
+For implementation details within the confirmed scope that do not change public behavior or acceptance requirements, update the plan and rationale without reopening Open/Design. The following categories apply only to actual specification or scope changes:
 
-| 规模 | 触发条件                       | 做法                                                                                                                                                                                                                                        |
-| ---- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 小   | 遗漏验收场景、边界条件         | 直接编辑 delta spec + design.md，追加 tasks.md 任务                                                                                                                                                                                         |
-| 中   | 接口变更、新增组件、数据流变化 | **按 `comet-classic/reference/decision-point.md` 暂停并等待用户明确确认**，给出「继续按此更新设计」或「调整变更要求」两个选项；未确认不得重开设计。确认后，必须使用 Skill 工具加载 Superpowers `brainstorming` 更新 Design Doc + delta spec |
-| 大   | 全新的功能需求                 | **暂停、展示拆分选择并等待用户明确确认**；用户确认后，通过 `/comet-open` 创建独立 change                                                                                                                                                    |
+| Size   | Trigger                                                 | Action                                                                                                                                                                                                                                                                                                                                 |
+| ------ | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Small  | Missing acceptance scenarios or edge cases              | Edit delta spec + design.md directly and add tasks.md work.                                                                                                                                                                                                                                                                            |
+| Medium | Interface changes, new components, or data-flow changes | **Pause under `comet-classic/reference/decision-point.md` and wait for explicit confirmation.** Offer: continue with the design update, or adjust the requested change. Do not reopen Design without this confirmation. After approval, load Superpowers `brainstorming` through the Skill tool to update the Design Doc + delta spec. |
+| Large  | An entirely new feature requirement                     | **Pause, present split choices, and wait for explicit confirmation**. Then create an independent change through `/comet-open`.                                                                                                                                                                                                         |
 
-**范围复核**：新增任务前，先核对原目标、公开行为、验收要求，以及用户已接受的风险。补充原范围内遗漏的实现或验收、调整任务粒度时，直接更新任务并记录依据；任务数量或增长比例本身不触发暂停。只有实际扩大范围、需要重新设计或出现可独立交付的新功能时，才按 `comet-classic/reference/decision-point.md` 暂停，让用户确认继续、调整还是拆分。
+**Recheck scope:** Before adding tasks, compare the original goal, public behavior, acceptance requirements, and risks the user has accepted. Update tasks and rationale directly when adding omitted work within that scope or adjusting task granularity. Task counts or growth percentages alone do not require a pause. Only actual scope expansion, redesign, or a new independently shippable feature requires a decision under `comet-classic/reference/decision-point.md`: continue, adjust, or split.
 
-创建独立 change 时必须调用 `/comet-open`，不得直接调用 `/opsx:new`。`/comet-open` 会同时创建 OpenSpec 产物和 `.comet.yaml`，避免新 change 脱离 Comet 状态机。
+Create independent changes through `/comet-open`, never directly through `/opsx:new`. This creates both OpenSpec artifacts and `.comet.yaml` so the new change remains under Comet's state machine.
 
-**用户选择必须包含**：
+**Include these user choices:**
 
-- 「拆分为新 change」— 通过 `/comet-open` 创建独立 change
-- 「继续在当前 change 内完成」— 记录范围扩展决策，更新 tasks.md 和 delta spec 后继续
+- “Split into a new change”: create it through `/comet-open`.
+- “Complete within the current change”: record the scope expansion and update tasks.md and delta spec before continuing.
 
-**原则**：
+**Maintenance rules:**
 
-- delta spec 随实现进展持续维护，在本阶段可按上述规则修改
-- 每次更新应提交，commit message 说明变更原因
-- 不提前同步到 main spec，归档时统一同步
-- 小规模增量直接改 delta spec 时，应在 commit message 中注明，便于归档时判断 design doc 漂移
+- Maintain delta spec as implementation progresses, following the rules above.
+- Commit each update with a message explaining why.
+- Do not sync to main spec early; archive performs that sync.
+- Explain small direct delta-spec edits in the commit message so Design Doc divergence can be assessed during archive.
 
-**handoff 更新**：由 Agent 判断交接上下文是否仍能准确说明当前需求。需要更新时运行 `comet handoff <change-name> design --write`，继续原 Build；不计算或比较交接内容摘要，不因文件编辑自动撤回批准。
+**Update handoff:** After changing Delta Spec, the Agent decides whether the context needs updating. If needed, regenerate it during Build:
 
-### 5. 上下文管理
+```bash
+comet handoff <change-name> design --write
+```
 
-Build 是最长阶段，可能跨越大量任务。为支持上下文压缩后断点恢复：
+This rebuilds readable context from current OpenSpec artifacts. Continue Build with the original approvals and Runtime.
 
-- **每完成一个 task**：按配置核对实际实现、检查和审查后，用 `comet state task-complete <name> <task-id> --json` 勾选 tasks.md。按稳定 task ID 记录真实完成结果；任务要求变化时由 Agent 重新判断实际影响。新计划和检查点不复制 checkbox；旧计划只同步有明确 ID 映射的完成项，按 context-recovery.md 处理。工作包逐 ID 验收，使用 checkpoint 命令持久化协调记录，按项目提交策略保存进度。
-- **上下文压缩后恢复**：按 `comet-classic/reference/context-recovery.md` 执行，phase 参数为 `build`。
-- **用户手动修改恢复**：按 `comet-classic/reference/dirty-worktree.md` 协议处理未提交改动。该协议定义了检查步骤、归因分类和禁令。build 阶段的特殊处理：
-  1. 归因后，若 diff 暗示计划或 spec 已变化，按 Step 4「Spec 增量更新」分级处理
-- **长任务拆分**：按可独立验收的结果和任务依赖关系拆分；代码行数只用于提示审查风险，不单独决定任务数量
+### 5. Manage context
 
-## 退出条件
+Build may span many tasks. To support recovery after context compaction:
 
-- tasks.md 全部勾选
-- 代码已提交
-- 已显式运行项目对应的构建/测试命令并通过（不要只依赖 guard 自动猜测）
-- `isolation` 已写为 `current`、`branch` 或 `worktree`
-- `build_mode` 已写为 `autonomous`、`subagent-driven-development`、`executing-plans` 或带显式 override 的 `direct`；若为 `subagent-driven-development`，`subagent_dispatch` 必须为 `confirmed`；full autonomous 必须保留有效设计、计划及 standard/thorough 独立审查
-- `tdd_mode` 已写为 `tdd` 或 `direct`
-- `review_mode` 已写为 `off`、`standard` 或 `thorough`
-- 已完成 `review_mode` 要求的任务级或分段审查；不在 Build 重复 Verify 的最终集成审查
-- **阶段守卫**：运行 `comet guard <change-name> build --apply`，全部 PASS 后由守卫推进到 `phase: verify`（此步骤更新 `phase` 字段，与 `auto_transition` 无关）
+- **After each task:** verify implementation, checks, and reviews required by configuration, then check off tasks.md with `comet state task-complete <name> <task-id> --json`. Reconcile actual requirement changes before recording task completion. New plans and checkpoints must not copy checkboxes; sync only legacy items with explicit ID mappings, following context-recovery.md. Accept work packages per task ID, persist coordination with checkpoint, and save progress under the project's commit policy.
+- **After context compaction:** follow `comet-classic/reference/context-recovery.md` with phase `build`.
+- **After manual user edits:** follow `comet-classic/reference/dirty-worktree.md` for inspection, ownership classification, and prohibited actions. In Build, if the attributed diff indicates plan or spec changes, apply Step 4's categories.
+- **Split long work:** use independently acceptable results and dependencies. Line count signals review risk but does not alone determine task count.
 
-按[普通命令与检查](../../comet/reference/platform-execution.md)使用平台工具执行普通命令、核对原任务与副作用、判断结果是否适用，并提交实际报告。Comet 不重复执行检查，不维护普通命令的内容快照、进程监管或恢复机制。 平台检查结束后用 `state record-check` 记录真实退出码，再运行阶段守卫。Guard 核对配置、任务、产物和报告，不执行检查。任务勾选继续用 `state task-complete`。`COMET_SKIP_BUILD=1` 不作为验收证据。
+## Exit conditions
 
-退出前运行阶段守卫推进 phase（此步骤与 `auto_transition` 无关）：
+- All tasks.md tasks are checked off.
+- Code is committed.
+- Relevant build/test commands were explicitly run and passed; do not rely solely on guard autodetection.
+- `isolation` is `current`, `branch`, or `worktree`.
+- `build_mode` is `autonomous`, `subagent-driven-development`, `executing-plans`, or explicitly overridden `direct`. Subagent-driven-development requires `subagent_dispatch: confirmed`. Full autonomous retains valid design, plan, and standard/thorough independent review.
+- `tdd_mode` is `tdd` or `direct`.
+- `review_mode` is `off`, `standard`, or `thorough`.
+- Required task/section reviews are complete; do not repeat Verify's final integration review in Build.
+- **Phase guard:** `comet guard <change-name> build --apply` passes all checks and advances to `phase: verify`, independently of `auto_transition`.
+
+Follow [ordinary commands and checks](../../comet/reference/platform-execution.md). Use platform tools, inspect original tasks and side effects, judge result applicability, and submit actual reports. Comet does not repeat checks or maintain ordinary-command content snapshots, supervision, or recovery. Record actual exit codes with `state record-check`, then run Guard. Guard validates configuration, tasks, artifacts, and reports without executing checks. Complete tasks through `state task-complete`; `COMET_SKIP_BUILD=1` is not acceptance evidence.
+
+Before exiting, advance phase with the guard, independently of `auto_transition`:
 
 ```bash
 comet guard <change-name> build --apply
 ```
 
-状态文件自动更新为 `phase: verify`、`verify_result: pending`。
+State becomes `phase: verify`, `verify_result: pending`.
 
-## 自动衔接下一阶段
+## Continue to the next phase
 
-按 `comet-classic/reference/auto-transition.md` 和成功结果中的 `agent.continuation` 继续。已有仍然有效的状态信息时，不重复 next、select 或 check。只有丢失上下文后恢复任务、外部状态变化，或旧结果未提供这些信息时，才运行：
+Follow `comet-classic/reference/auto-transition.md` and the successful result's `agent.continuation`. Do not repeat next, select, or check when valid state information is already available. Run this only after context loss, external state changes, or when an older result lacks that information:
 
 ```bash
 comet state next <change-name>
 ```
 
-- `NEXT: auto` → 调用 `SKILL` 指向的 skill 进入下一阶段
-- `NEXT: manual` → 不调用下一 skill，按 `HINT` 交还控制权并结束当前调用；不再创建确认点
-- `NEXT: done` → 流程已完成，无需继续
+- `NEXT: auto`: invoke the skill named by `SKILL`.
+- `NEXT: manual`: do not invoke the next skill. Follow `HINT`, return control, and end this invocation without another confirmation question.
+- `NEXT: done`: the workflow is complete.

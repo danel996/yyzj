@@ -1,8 +1,8 @@
-# 任务学习收尾
+# Task learning completion
 
-任务结束前，由 Agent 分别检查个人偏好与项目经验。没有合格观察、可复用经验、已知待评审或待提交的实际使用反馈时，不创建空学习文件，也不为确认空队列运行 review；沿用当前会话与任务参数，用 `--complete --learning-check no-observation --project-learning-check no-observation` 完成收尾。未执行检查时用 `not-run`，不能声明已经检查；完成响应若列出本次 change 的待处理项，仍按返回指引处理。
+Before finishing a task, the Agent checks personal preferences and project experience separately. When there is no qualifying observation, reusable lesson, known pending review, or actual-use feedback to submit, do not create an empty learning file or call review just to confirm an empty queue. Keep the current session and task arguments and complete with `--complete --learning-check no-observation --project-learning-check no-observation`. Use `not-run` for checks that were not performed; do not claim they occurred. If completion reports pending work for this change, follow its returned instructions.
 
-有实际内容需要提交时，准备一个临时 UTF-8 JSON 文件。用户无需编写 JSON；文件不放进 change 产物或提交。
+When there is actual content to submit, prepare a temporary UTF-8 JSON file. The user does not write this JSON. Keep the file out of change artifacts and commits.
 
 ```json
 {
@@ -12,28 +12,28 @@
 }
 ```
 
-两个 `check` 分别填写：`submitted` 表示本次提交或已持有对应回执；`no-observation` 表示 Agent 已检查，确实没有可复用内容；未检查时填 `not-run`。缺少记录不能自动推断为已经检查。
+Set each `check` independently: `submitted` means submitting content now or holding its receipt; `no-observation` means the Agent checked and found nothing reusable; `not-run` means no check occurred. Missing records do not prove that a check occurred.
 
-需要保存内容时，增加相应数组，并将该部分 `check` 改为 `submitted`：
+To save content, add the relevant arrays and set that section's `check` to `submitted`:
 
-- `personal.observations`：可跨任务复用的用户纠正、偏好或协作习惯。每项包含 `scope`（`project` 或 `global`）、`category`、`text` 和稳定 `candidateKey`；`userEvidence` 保留最小用户原话。用户实际限定的阶段、路径、任务类型和操作分别写入 `phases`、`pathPatterns`、`taskTypes`、`operations`。用户明确要求长期记住时，仍立即调用 `comet memory remember`，不延迟到收尾。
-- `project.memories`：当前项目中已验证且未来可复用的经验。每项包含 `title`、`text`，可附 `type`、`description`、`slug`、`paths` 和 `evidence`。`evidence` 为支持结论的项目相对文件路径数组；没有文件依据的已确认协作决策可省略。同一标题默认更新已有经验。
-- `project.memorySlugs`：此前已用 `comet knowledge remember` 保存的本次 change 回执，无需重复提交正文。
-- `project.reviews`：本次 change 的 `{ "id": "...", "actions": [] }` 评审动作。仅在完成响应提示存在待评审时，运行 `comet knowledge review <project-root> --workflow <workflow> --change <change-id> --json` 获取证据与字段要求。Agent 审核后将动作放入本数组；没有可复用结论时用空 `actions`。评审与经验在同一文件提交。
-- `outcomes`：已实际使用且结果明确的上下文反馈，包含 `applicationId`、`outcome`。真实采用且验证通过时才使用 `used-successfully`，并填写 `evidence.decision` 和 `evidence.verification`（`command`、`success: true`）。未使用的条目不能标为成功。
+- `personal.observations`: user corrections, preferences, or collaboration habits reusable across tasks. Each item contains `scope` (`project` or `global`), `category`, `text`, and a stable `candidateKey`; preserve the minimum user quotation in `userEvidence`. Put actual user restrictions in `phases`, `pathPatterns`, `taskTypes`, and `operations`. When the user explicitly asks to remember something long term, still call `comet memory remember` immediately instead of delaying until completion.
+- `project.memories`: experience verified in this project and reusable in future tasks. Each item contains `title` and `text`, with optional `type`, `description`, `slug`, `paths`, and `evidence`. `evidence` is an array of project-relative file paths supporting the conclusion; omit it for confirmed collaboration decisions without file evidence. The same title updates the existing lesson by default.
+- `project.memorySlugs`: receipts saved earlier for this change through `comet knowledge remember`; do not submit their bodies again.
+- `project.reviews`: review decisions for this change, shaped as `{ "id": "...", "actions": [] }`. Only when the completion response reports pending reviews, run `comet knowledge review <project-root> --workflow <workflow> --change <change-id> --json` for evidence and required fields. Review them and put the decisions in this array; use empty `actions` when nothing is reusable. Submit reviews and lessons in the same file.
+- `outcomes`: feedback on context actually used with a known result, containing `applicationId` and `outcome`. Use `used-successfully` only after adopting the context and passing verification, with `evidence.decision` and `evidence.verification` (`command`, `success: true`). Never mark unused items as successful.
 
-个人记忆不保存任务摘要、实现进展、命令输出、测试结果或仓库公共事实。项目经验不保存一次性输出或未验证猜测。每类数组最多 16 项，整个学习文件最多 256 KiB。
+Personal Memory must not store task summaries, implementation progress, command output, test results, or shared repository facts. Project experience must not store one-off output or unverified guesses. Each array permits at most 16 items, and the entire learning file must fit within 256 KiB.
 
-一次提交并完成收尾：
+Submit once and finish the learning check:
 
 ```text
-comet task <project-root> --task "<用户原始请求>" --complete --workflow <native|classic> --change <change-id> --learning-file <临时JSON文件> --json
+comet task <project-root> --task "<original user request>" --complete --workflow <native|classic> --change <change-id> --learning-file <temporary-JSON-file> --json
 ```
 
-使用文件时不再重复传 `--learning-check`、`--project-learning-check` 或 `--memory`。workflow 与 change 由命令绑定，不在数组中另填。
+When using a file, do not also pass `--learning-check`, `--project-learning-check`, or `--memory`. The command binds workflow and change; do not repeat them inside array items.
 
-完成标准：`learningSubmission.status` 为 `applied`，个人检查已核验，`projectLearning.submissionVerified` 为 `true`，项目待评审与待处理数量均为 0。`accepted` 表示仍有待处理项，`partial` 表示部分写入失败；读取 `personalObservations`、`errors` 和 `learningSubmission.nextActions`，按实际原因处理，修正后可重交同一文件，已有回执不会重复创建。观察被忽略或跳过时说明原因；确认没有合格观察后，移除该观察并声明 `no-observation`，不创建占位记忆。`not-run`、延迟、来源变化或调用失败需明确说明，学习未完成不阻断已完成的开发任务。
+Completion requires `learningSubmission.status` to be `applied`, the personal check to be verified, `projectLearning.submissionVerified` to be `true`, and both pending project review and processing counts to be zero. `accepted` means work remains pending; `partial` means some writes failed. Read `personalObservations`, `errors`, and `learningSubmission.nextActions`, address the actual cause, and resubmit the same file after correction; existing receipts prevent duplicate creation. Explain ignored or skipped observations. After confirming that no qualifying observation exists, remove it and declare `no-observation`; do not create placeholder memories. Report `not-run`, delays, changed sources, and failed calls explicitly. Incomplete learning does not block an otherwise completed development task.
 
-隐式工作流事件只写入现有学习队列，不在推进路径等待整理。待处理观察使用 `comet memory sync` 继续；排队不代表记忆已生效，也无需反复提交同一学习文件。显式记住、忘记和有证据的实际采用反馈仍立即处理。平台没有空闲事件适配时，需要显式运行 sync；安装插件不代表所有聊天都已自动接入。
+Implicit workflow events enter the existing learning queue without waiting for maintenance on the advancement path. Continue pending observations with `comet memory sync`; queued does not mean effective, and does not require repeatedly submitting the same learning file. Explicit remember/forget requests and evidenced adoption feedback still run immediately. Platforms without an idle-event adapter require an explicit sync; installing the plugin does not connect every chat automatically.
 
-旧版本不支持 `--learning-file` 时，沿用单项命令和显式检查参数，不循环重试不支持的选项。
+When an older version does not support `--learning-file`, use the existing single-item commands and explicit check flags. Do not repeatedly retry an unsupported option.

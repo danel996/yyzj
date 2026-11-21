@@ -1,5 +1,5 @@
 interface:
-  display_name: 'Comet Classic 阶段 1：开启'
-  short_description: '创建 Classic change，整理需求文档并请用户确认范围与内容'
+  display_name: 'Comet Classic Phase 1: Open'
+  short_description: 'Create a change and confirm its requirements with the user'
 policy:
   allow_implicit_invocation: true

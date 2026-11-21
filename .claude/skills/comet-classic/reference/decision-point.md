@@ -1,109 +1,109 @@
-# 用户决策点协议
+# Decision Point Protocol
 
-规范路径：`comet-classic/reference/decision-point.md`
+Canonical path: `comet-classic/reference/decision-point.md`
 
-本协议由所有包含用户决策点的 comet 子 skill 共享。凡标注为“阻塞点”或“用户决策点”的步骤，都必须按本协议处理。
+All comet sub-skills with user decision points share this protocol. Every step labeled a blocking point or user decision point must follow it.
 
-## 先判断是否真的需要用户决策
+## First Decide Whether User Input Is Actually Required
 
-区分用户决策点、自动处理与停止条件：
+Distinguish user decisions, automatic handling, and stop conditions:
 
-- **用户决策点**：当前事项没有有效批准或委托授权，且选择会影响范围、行为、风险承担或不可逆结果时，请用户决定。用户明确要求逐阶段确认时遵守该要求；授权范围不清时先澄清
-- **自动处理**：当前内容已有明确批准，或用户已明确委托 Agent 在约定范围内决定时，核对授权仍适用后继续。范围内原因明确的修复、根据证据补齐状态、重试幂等检查和按有效配置继续，也不额外要求确认
-- **停止条件**：依赖缺失、状态损坏、路径越界或外部命令不可用，导致当前没有合法下一步；报告阻塞原因和恢复条件，不得伪造选项
-- **手动衔接**：`NEXT: manual` 只是交还控制权，不是新的用户决策点；输出 `HINT` 后结束当前调用，不再询问“是否继续”
+- **User decision**: the current matter lacks valid approval or delegated authority, and the choice affects scope, behavior, responsibility for risk, or irreversible outcomes. Ask the user to decide. Honor an explicit request for confirmation at each phase; clarify unclear authorization boundaries.
+- **Automatic handling**: current content has explicit approval, or the user explicitly delegated decisions within an agreed scope. Check that the authority still applies and continue. Known in-scope repairs, evidence-based state reconciliation, idempotent checks, and valid saved configuration also require no extra confirmation.
+- **Stop condition**: a missing dependency, corrupt state, path escape, or unavailable external command leaves no valid next action. Report the blocker and recovery condition without inventing choices.
+- **Manual handoff**: `NEXT: manual` returns control; it is not a new user decision point. Print `HINT`, end the invocation, and do not ask whether to continue.
 
-只有第一类需要等待用户作出决定。Open/Design 因为范围、方案或验收要求尚不明确而提问时，同样按下方格式呈现。需要用户提供事实、路径或其他缺失内容，且无法列出真实选项时，说明缺少什么并请求补充，不编造答案。
+Only the first category requires a decision. Open/Design questions about unclear scope, solutions, or acceptance requirements must also use the format below. If facts, paths, or other missing information cannot be represented by real options, state what is missing and request it without inventing answers.
 
-相关且可以同时回答的问题必须放在一起提出；已保存且仍有效的选择不得重复询问。不要仅为了预测后续工具或操作是否失败，就额外预检并排除选项。展示本工作流支持的全部选择；用户选择后执行相应动作，若失败则停止并报告原错误。若某配置字段只有一个符合工作流要求的值，说明原因后直接采用，不为它单独暂停；用户明确要求的逐阶段确认仍须遵守。
+Ask related questions together when they can be answered together. Do not re-ask saved choices that remain valid. Do not add preflight checks to predict whether a later tool or operation might fail and filter out options. Present all workflow-supported choices; execute the selected action, and stop with the original error if it fails. If a configuration field has only one workflow-valid value, explain why and apply it without a separate pause. Honor an explicit user request for confirmation at each phase.
 
-## 核心规则
+## Core Rules
 
-暂停或停止只影响依赖该决定、或被当前问题阻塞的动作。同一已授权范围内，其他不依赖该决定的调查、证据整理和已允许工作可以继续。不得因此绕过阶段 Guard、提前实施尚未确认的范围，或替用户作出决定。
+A pause or stop applies only to actions that depend on the decision or are blocked by the current problem. Other investigation, evidence preparation, and permitted work within the same authorized scope may continue. This does not allow bypassing phase Guards, implementing unconfirmed scope, or choosing for the user.
 
-- 需要用户作出新决定时，暂停依赖该决定的动作，等待明确答复后继续
-- 需要提问时，存在 `AskUserQuestion` 就使用它展示单选/多选选项；否则在对话中提出明确选项并结束当前回复，等待实际答复后再执行依赖该决定的命令。没有结构化提问工具不代表用户已经授权
-- 若无法使用 `AskUserQuestion`，就记录本会话无法使用结构化提问；本会话后续决策点不得反复重试它，直接改用文本选项
-- 不得用推荐规则、默认值、历史偏好或“用户应该会同意”的推断代替当前确认
-- 用户明确选择前，不得写入对应状态字段、执行对应分支操作或自动继续下一阶段
+- When a new user decision is needed, pause dependent actions until an explicit answer arrives.
+- When a question is needed, use `AskUserQuestion` for single-select or multi-select choices when available; otherwise present clear text options and end the current response, then wait for the actual answer before running dependent commands. The absence of a structured question tool does not grant authorization.
+- If `AskUserQuestion` cannot be used, record that structured questions are unavailable for this session. Do not repeatedly retry it at later decision points; use text options directly.
+- Never substitute recommendations, defaults, historical preferences, or an assumption that the user would agree for current confirmation.
+- Before an explicit choice, do not write the corresponding state fields, execute the corresponding branch operation, or automatically continue to the next phase.
 
-授权可以来自当前请求或已有记录，不要求发生在产物生成之后。核对授权的对象、范围和条件与当前内容是否一致；仍然适用就复用，发生实质变化时只确认超出授权的部分。记录决定的真实依据，不把 Agent 自行选择写成“用户已确认”。
+Authorization may come from the current request or an existing record; it need not follow artifact creation. Check its object, scope, and conditions against current content. Reuse authority that still applies, and ask only about substantial changes beyond it. Record the actual basis for the decision; do not describe an Agent's own choice as user confirmation.
 
-## 执行配置展示
+## Presenting execution configuration
 
-SDK 与 Compat 需要展示、补齐或更改 Build 配置时，均按本节呈现，再使用当前 Runtime 路径的原有命令保存。根据当前 `configuration`、`configurationReadiness` 和已有用户决定，逐项列出当前值、自然语言含义，以及「已确认」「待补充」「需修正」或「用户要求更改」的状态；缺少值时如实说明，不把建议值写成已确认。`configurationReadiness` 只说明字段是否有效，不能代替本 change 的批准。只询问缺失、无效或用户要求更改的字段，在同一轮收集实际需要的选择。
+When SDK or Compat needs to present, complete, or change Build configuration, follow this section, then save it through the current Runtime path's existing commands. Use the current `configuration`, `configurationReadiness`, and existing user decisions to show each value, its plain-language meaning, and a status of "Confirmed", "Needs input", "Needs correction", or "User requested change". State when a value is missing; do not label a recommendation as confirmed. `configurationReadiness` describes field validity, not approval for this change. Ask only for missing, invalid, or explicitly changed choices, collecting necessary decisions together.
 
-每个新 full change 都确认本 change 的配置；项目默认值、推荐或其他 change 的选择不构成批准。同一 change 恢复或重新 Design 后，沿用仍有效的已确认选择；配置提案改变后按当前路径原有机制重新确认，不沿用过期批准。用户明确选择完整配置后，保存并简短回显，然后继续，不追加没有新决定的继续确认；缺少决定时继续等待。hotfix/tweak 只说明当前已选预设的值和含义，保留既有确认步骤，不增加独立 Build 配置批准。
+Each new full change requires approval of its own configuration; project defaults, recommendations, and choices from another change do not constitute approval. Reuse confirmed choices that remain valid when recovering or returning to Design in the same change. When the configuration proposal changes, reconfirm through the current path's existing mechanism instead of reusing stale approval. After the user explicitly chooses the complete configuration, save it, briefly echo the result, and continue without another confirmation that contains no new decision. Keep waiting when a decision is missing. For hotfix/tweak, explain the current preset's values and meanings and retain existing confirmation steps without adding a separate Build configuration approval.
 
-执行方式、TDD 和审查深度分别说明。`tdd_mode: direct` 不要求 RED/GREEN，仍做相关检查与缺陷回归；`direct_override` 只对应 full 的 `build_mode: direct`，不因 `tdd_mode: direct` 自动启用。向用户解释派发与直接实施的实际影响，不把关联标志另列为需要猜测的布尔选项。各路径原有的 full direct 明确选择、autonomous 独立审查和子代理派发约束保持不变，非法组合仍按 Runtime 校验修正。
+Explain execution strategy, TDD, and review depth separately. `tdd_mode: direct` does not require RED/GREEN but still runs relevant checks and defect regressions. `direct_override` applies only to full's `build_mode: direct`; `tdd_mode: direct` does not enable it. Explain the practical effects of delegation and direct implementation instead of asking users to guess separate Boolean flags. Retain each path's existing requirements for explicit full direct selection, autonomous independent review, and subagent dispatch. Correct invalid combinations according to Runtime validation.
 
-## 需求变化后的重新确认
+## Reconfirmation after requirement changes
 
-SDK 与 Compat 在需求或验收变化后需要重新确认时，均先按本节说明，再沿当前路径的 Spec Patch、Design 或预设范围复核步骤处理。先区分已确认目标的实现遗漏、正式需求或验收变化、与当前 change 无关的请求。实现遗漏在原范围内修复；无关请求另行归属，不混入当前 change。
+When SDK or Compat needs reconfirmation after requirements or acceptance change, explain the effects under this section, then follow the current path's existing Spec Patch, Design, or preset scope-review steps. First distinguish implementation omissions within confirmed goals, changes to formal requirements or acceptance, and unrelated requests. Repair implementation omissions within the original scope; assign unrelated requests separately rather than adding them to the current change.
 
-重新确认时，先说明相对上次批准方案的新增、删除和改变的行为、受影响验收、可保留成果与需要重做的步骤，再展示完整当前方案。比较只依据可读取的已批准提案、正式文件和用户明确决定；缺少可信旧方案时，说明无法可靠比较，只列能确定的变化，不编造差异或声称“其余不变”。初次确认无需制造前后差异。
+When reconfirming, first describe behavior added, removed, or changed since the last approved proposal, affected acceptance criteria, work that can be retained, and steps that must be repeated. Then show the complete current proposal. Compare only against readable approved proposals, formal files, and explicit user decisions. When no trustworthy previous proposal is available, state that a reliable comparison is unavailable and list only known changes; do not invent differences or claim that everything else is unchanged. First-time confirmation does not require an invented before-and-after comparison.
 
-变化摘要只帮助用户阅读，批准仍绑定完整当前提案及当前路径原有的批准身份。Design 中 Spec Patch 的事先授权、正式设计确认及预设范围复核均保留；现有 Build 配置按上节复用。重做范围依据 Runtime 当前动作和证据有效性说明，不承诺复用已失效的检查，不把旧验收结论用于新需求。失败、中断或未知结果如实保留，恢复不能跳过仍待用户决定的步骤。
+The change summary helps the user read; approval remains bound to the complete current proposal and the current path's existing approval identity. Retain prior authorization for Spec Patches in Design, formal design confirmation, and preset scope review. Reuse existing Build configuration under the preceding section. Explain repeated work from the Runtime's current action and evidence validity; do not promise reuse of invalid checks or apply old acceptance results to new requirements. Preserve failed, interrupted, or unknown results honestly, and do not skip pending user decisions during recovery.
 
-## Classic 预设的文件数授权复用
+## Reusing file-count authorization in Classic presets
 
-hotfix 和 tweak 的文件数阈值只触发范围复核，不是实质升级信号。预设可以复用 `<classic-change-dir>/.comet/rulings.md` 中的 `Preset file-count authorization`，但只有 active、workflow 与当前 change 匹配，scope、验收和风险假设未变，且当前唯一触发条件是文件数超限时，才把它视为有效授权。记录必须包含 `status: active|invalidated`、`workflow`、`decision: continue-on-file-count-only`、授权范围、`allowed-file-categories`、`authorization-basis` 和 `reason`。
+The hotfix and tweak file-count thresholds prompt a scope review only; they are not substantive escalation signals. A preset may reuse `Preset file-count authorization` in `<classic-change-dir>/.comet/rulings.md`, but it is valid only when `status` is active, `workflow` matches the current change, scope, acceptance, and risk assumptions are unchanged, and file count is the only trigger. The record must contain `status: active|invalidated`, `workflow`, `decision: continue-on-file-count-only`, the authorized scope, `allowed-file-categories`, `authorization-basis`, and `reason`.
 
-命中有效授权时，不重新提问，但先报告交付文件总数和分类、它们与确认范围的对应关系、ruling 记录，以及没有命中实质升级信号的依据。恢复任务也必须先读取同一 ruling，再按当前 scope 和 workflow 重新核对。交付文件只统计源码、测试、用户文档、配置和生成物，覆盖基线后提交、暂存、未暂存及未跟踪文件并去重；排除 change 目录中的 OpenSpec 产物、`.comet` 元数据和无关脏文件。有效授权只绕过“文件数超限且没有实质升级信号”的提问，不能绕过新增模块、公共 API、schema、capability、跨模块或架构风险的复核。
+With valid authorization, do not ask again, but first report the total and category breakdown of delivery files, their mapping to the confirmed scope, the ruling record, and the evidence that no substantive escalation signal was found. On task recovery, read the same ruling first and recheck it against the current scope and workflow. Delivery files include only implementation/source, tests, user documentation, configuration, and generated output; count committed changes after the baseline, staged, unstaged, and untracked files, deduplicated by path. Exclude OpenSpec artifacts in the change directory, `.comet` metadata, and unrelated dirty files. Valid authorization bypasses only the prompt for “file count exceeded and no substantive escalation signal”; it never bypasses review of new modules, public APIs, schemas, capabilities, cross-module work, or architecture risk.
 
-普通开始修复、Skill 调用、历史偏好或 Personal Memory 不能建立授权。用户撤销、切换 workflow、范围或验收变化、出现新实质升级信号，或文件落到授权类别之外时，将 ruling 标为 `invalidated`；rulings.md 缺失、不可读、含糊或已失效时，无有效授权，必须按现有暂停流程提问。升级到 full 时也将 ruling 标为 `invalidated`，之后不得继续复用该授权。
+Ordinary start-repair instructions, Skill invocation, historical preferences, and Personal Memory cannot create authorization. If the user revokes it, the workflow changes, scope or acceptance changes, a substantive escalation signal appears, or a file falls outside the authorized categories, mark the ruling `invalidated`; missing, unreadable, ambiguous, or invalid `rulings.md` means there is no valid authorization and the existing pause flow applies. When escalating to full, also mark the ruling `invalidated`; do not reuse this authorization afterward.
 
-## `AskUserQuestion` 优先策略
+## `AskUserQuestion` Priority Strategy
 
-使用结构化提问时：
+When using structured questions:
 
-- 单选决策点用 `AskUserQuestion` 的单选问题；多选决策点用多选问题
-- 每个问题都要说明正在决定什么；每个选项都要有简短名称和影响说明。有依据时标出推荐项并说明理由，但不能替用户选择
-- 若工具调用成功，等待用户通过该问题作答；不得同时再输出一套文本选项
-- 若工具不存在或调用失败，记录“本会话结构化提问不可用”，然后改用文本选项
+- Use single-select questions for single-choice decisions and multi-select questions for multiple choices.
+- Explain what each question decides. Give every option a short label and an impact description. When justified, mark a recommendation and explain why, without choosing for the user.
+- If the tool call succeeds, wait for the answer through that question; do not also send duplicate text options.
+- If the tool is absent or fails, record that structured questions are unavailable for this session, then use text options.
 
-## 每个问题必须包含的信息
+## What Every Question Must Include
 
-- **问题**：说明本题要决定什么，并提供作出判断所需的事实、约束，或待确认产物的引用；不能只列工具名或配置字段
-- **推荐与理由**：有依据时给出推荐选项，说明它为什么适合当前需求、风险与已有配置；依据不足时明确说明暂不推荐，不以历史偏好代替确认
-- **选项与影响**：给出清晰可选项，逐项说明选择后执行什么、改变什么范围/行为、承担什么代价或风险；需要用户单选时，选项必须互斥且可执行
-- 改用文本提问时，必须标明“单选”或“多选”，列出选项编号和各项影响，并要求用户回复编号；随后暂停依赖该回答的步骤，等待回复
-- 一次提出多个问题时，每个问题分别满足问题、推荐理由与各选项影响要求；不能只为整组问题写一条笼统推荐
-- 推荐只能供用户参考，不能替代确认。工具返回空答案、用户未回复，或答复没有明确选择时，待定决定保持未确认
-- 用户选择后，再执行对应命令或状态更新
+- **Question**: explain what is being decided and provide the facts, constraints, or artifact references needed to decide. Tool names or configuration fields alone are insufficient.
+- **Recommendation and reason**: when supported, recommend an option and explain why it fits the request, risks, and existing configuration. If evidence is insufficient, say that no recommendation can yet be made; historical preferences do not replace confirmation.
+- **Options and effects**: give clear choices and explain what each will execute, change in scope or behavior, and cost or risk. Single-select options must be mutually exclusive and actionable.
+- For text questions, explicitly label single-select or multi-select, number the options, describe their effects, and ask for the option number(s). Pause dependent steps and wait for the reply.
+- When asking several questions at once, each question needs its own explanation, recommendation reasons, and option effects. One generic recommendation for the group is insufficient.
+- Recommendations advise; they do not confirm. An empty tool answer, no reply, or an answer without a clear choice leaves the decision unconfirmed.
+- Execute the corresponding command or state update only after the user chooses.
 
-### 批量文本提问格式
+### Batched Text Question Format
 
-一次用文本提出多个问题时，保留 `Q1`、`Q2` 编号；每题分别写加粗标题、说明、选项和推荐回答。用 💬 标记问题、💡 标记推荐回答，题目之间用分隔线区分。每题按以下格式书写，并在同一条消息中完整发出：
+For several text questions in one message, retain `Q1`, `Q2` numbering. Give each question a bold title, explanation, options, and recommended answer. Mark questions with 💬 and recommendations with 💡; separate questions with a horizontal rule. Use this format for each question and send the complete set in one message:
 
 ```markdown
-💬 **Q1｜<问题标题>（单选）**
+💬 **Q1｜<Question title> (single-select)**
 
-<说明背景，以及选择会改变什么；复杂问题可以分段。>
+<Explain the context and what the choice changes. Use several paragraphs if needed.>
 
-| 选项 | 方案         | 实际影响                   |
-| ---- | ------------ | -------------------------- |
-| A    | <方案短名称> | <选择后改变什么及相关代价> |
-| B    | <方案短名称> | <选择后改变什么及相关代价> |
+| Option | Approach     | Effect                                 |
+| ------ | ------------ | -------------------------------------- |
+| A      | <Short name> | <What changes and the associated cost> |
+| B      | <Short name> | <What changes and the associated cost> |
 
-💡 **推荐回答：A（<方案短名称>）**
+💡 **Recommended answer: A (<Short name>)**
 
-推荐理由：<为什么适合当前需求与约束。>
+Reason: <Why this fits the request and constraints.>
 
 ---
 ```
 
-题号保持稳定，追问沿用原题号；多选题标为“多选”。开放题标为“开放回答”，省略选项表，有可靠建议时给出“推荐回答”和理由；事实不足时明确写出“需要你补充”，只提供回答所需的背景或格式，不编造推荐内容。已有固定选项表时，保留原编号和完整影响说明，放在对应题目下，不为突出推荐而重新编号或删减选项。
+Keep question numbers stable in follow-ups. Label multi-select questions accordingly. Label open questions “open answer” and omit the option table. Provide a recommended answer and reason only when supported; otherwise state “Input needed” and give only the context or format needed to answer. Do not invent a recommendation. If a phase already defines a fixed option table, preserve its numbering and complete effects under the relevant question; do not renumber or remove options to emphasize a recommendation.
 
-全部问题之后统一说明答复方式，例如 `Q1：A；Q2：A+C；Q3：补充内容`，也允许用户按题号给出自己的答案；示例不代表默认选择。结构化工具可用时仍优先使用工具，把相同信息填入标题、说明和选项字段；不要求工具显示 Markdown 表格，调用成功后不再重复发送文本问题。
+After all questions, explain how to reply once, for example `Q1: A; Q2: A+C; Q3: additional details`. Users may also give their own answer under a question number; the example is not a default selection. Prefer the structured tool when available, putting the same information in its title, description, and option fields. It need not render a Markdown table; do not repeat the text questions after a successful call.
 
-## 各阶段需要确认什么
+## What Each Phase Must Confirm
 
-当前阶段确实需要以下决定时，才读取对应阶段的详细规则；已保存且仍有效的授权或配置不重新确认。
+Read the detailed phase rules when one of these decisions is actually needed. Do not reconfirm valid saved authorization or configuration.
 
-- 入口/Open：目标 change 不明、是否拆分 PRD、如何隔离工作区仍需要选择时，把相关问题一起提出。Open 结束时一次确认名称、范围与产物；请求已经清晰时，不先单独要求批准摘要或命名。
-- Design：brainstorming 形成可供检查的方案后，请用户确认正式设计。已有有效确认时，只补充尚未完成的产物和状态。
-- Build：写计划前，仅在执行/TDD/review 配置缺失或用户要求更改时，一次确认相关配置；计划完成后默认继续。plan-ready 表示用户主动要求暂停，收到继续指令后沿用有效计划与配置，不重新发起配置决策。
-- Verify：范围内原因明确且可以修复的失败，自动修复并重新验证。需要接受 WARNING/SUGGESTION 偏差、决定如何处理实现与 Spec 的不一致，或达到 Runtime 自动修复上限时，才询问用户。CRITICAL/IMPORTANT 问题必须解决。
-- Archive：一次确认归档与 local/push/pr 交付方式。已有有效 delivery 授权且目标未变时，只完成剩余操作；实际结果不确定时，先只读核对。
-- 范围改变：新增能力、公开行为或接口发生变化、验收要求或风险承担方式改变，以及出现预设规定的升级条件时，由对应阶段展示继续、调整或拆分等合法选择。任务拆细或数量增加本身，不代表范围扩大。
+- Entry/Open: group unresolved choices about the target change, PRD splitting, and workspace isolation. At Open's end, confirm the name, scope, and artifacts together. If the request is already clear, do not require a separate preliminary approval of its summary or name.
+- Design: after brainstorming produces a reviewable solution, ask the user to confirm the formal design. With valid confirmation, complete only missing artifacts and state updates.
+- Build: before planning, confirm execution/TDD/review configuration together only when it is missing or the user asks to change it. Continue by default after planning. plan-ready means the user requested a pause; after an instruction to continue, reuse the valid plan and configuration without another configuration decision.
+- Verify: automatically fix and reverify in-scope failures with a known repair. Ask only to accept WARNING/SUGGESTION deviations, resolve implementation/Spec disagreement, or choose what follows the Runtime automatic-repair limit. CRITICAL/IMPORTANT findings must be resolved.
+- Archive: confirm archiving and local/push/pr delivery together. With valid delivery authorization and an unchanged target, complete only remaining operations. If actual results are uncertain, check them read-only first.
+- Scope changes: for new capabilities, changed public behavior or interfaces, changed acceptance requirements or responsibility for risk, or preset escalation conditions, the responsible phase presents valid choices such as continuing, adjusting, or splitting. Finer task granularity or more tasks alone does not mean scope has expanded.

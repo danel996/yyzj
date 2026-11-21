@@ -1,5 +1,5 @@
 interface:
-  display_name: 'Comet Classic 阶段 5：归档'
-  short_description: '经用户确认后归档，并按所选方式提交、推送或创建 PR'
+  display_name: 'Comet Classic Phase 5: Archive'
+  short_description: 'Archive and complete the user-selected delivery'
 policy:
   allow_implicit_invocation: true

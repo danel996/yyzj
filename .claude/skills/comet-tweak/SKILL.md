@@ -1,49 +1,50 @@
 ---
 name: comet-tweak
-description: '使用 Classic 预设流程完成单个 change 的轻量调整。在用户明确调用 /comet-tweak、选择 tweak，或恢复 workflow: tweak 时使用。'
+description: 'Use the Classic preset for a lightweight adjustment within one change. Use when the user explicitly invokes /comet-tweak, selects tweak, or resumes workflow: tweak.'
 ---
 
-# Comet 预设路径：Tweak
+# Comet Preset: Tweak
 
-开始或恢复任务前，必须先读取并遵守 `comet-classic/reference/classic-layout.md`。本文件中的 OpenSpec CLI 调用必须通过适配器执行，文件路径必须基于该协议绑定的 `<classic-*>` 逻辑根目录。
+Before starting or resuming, read and follow `comet-classic/reference/classic-layout.md`. All OpenSpec CLI calls must use the adapter, and all paths must use the bound `<classic-*>` logical roots.
 
-Tweak 为 Comet 五阶段流程提供一组预设配置。它通过 OpenSpec 完成需求与实施工作，复用 open、build、verify、archive 阶段，跳过 Superpowers brainstorming 和完整实施计划，不另建一套独立流程。
+Tweak provides preset choices for Comet's five-phase workflow. It uses OpenSpec for requirements and implementation, reuses open/build/verify/archive, and skips Superpowers brainstorming and a full implementation plan. It does not create a separate workflow.
 
-适用于配置调整、文档或提示词优化等轻量改动，也适用于需要依据 spec（含 delta spec）实施、但不需要完整 `/comet-classic` 深度设计的中等变更。Tweak 正常支持 delta spec，不能仅因为需要 delta spec 就要求升级流程。
+Use it for configuration, documentation, or prompt adjustments, and moderate changes that need spec-driven implementation, including delta spec, without the full `/comet-classic` deep-design flow. Delta spec is a normal Tweak artifact; needing it is not by itself a reason to escalate.
 
-**适用条件**（必须全部满足）：
+**All applicability conditions must hold:**
 
-1. 可以在**单个 OpenSpec change** 中完成
-2. 无需通过 Superpowers Design Doc 和完整实施计划，就能明确方案
-3. 不涉及跨模块、跨层级的架构协调
-4. 任务规模可预估（文件数和任务数仅作提示，不会自动要求升级，见 SDK 方法参考的预设范围复核）
+1. Complete the work in one OpenSpec change.
+2. Clarify the solution without a Superpowers Design Doc and full implementation plan.
+3. No architectural coordination across modules or layers.
+4. The scope is predictable. File and task counts are advisory and do not automatically require escalation; follow Preset scope in the SDK methods reference.
 
-**不适用**：变更过程中如发现 SDK 方法参考的预设范围复核列出的变化，需要由用户决定是否改用完整 `/comet-classic` 流程。
+**Escalation:** If the changes listed in Preset scope arise, the user decides whether to switch to the full `/comet-classic` workflow.
 
-首次进入阶段、交接给新 Agent 或上下文恢复后，读取并执行 [任务上下文与产物语言](../comet-classic/reference/scripts.md#任务上下文与产物语言)，优先采用当前 continuation 或已领取 Action 的 `contextRequest`；同一阶段连续执行不重复获取。
+On first entering a phase, handing off to a new Agent, or recovering context, read and follow [Task context and artifact language](../comet-classic/reference/scripts.md#task-context-and-artifact-language). Prefer the current continuation or claimed Action's `contextRequest`; do not fetch it again during uninterrupted work in the same phase.
 
-个人记忆只保存可复用用户信息，不写入任务摘要、进展、命令输出或测试结果。
+Personal memory stores reusable user information. Never save task summaries, progress, command output, or test results.
 
-## SDK Run 路径
+## SDK Run path
 
-先读取并执行[普通命令与检查](../comet/reference/platform-execution.md)。新旧 Run 均使用平台工具执行普通命令，在原 Run 提交实际检查报告；自动升级不恢复旧检查执行器。阶段准备、用户选择、任务完成和验收要求继续有效。
+First read and follow [ordinary commands and checks](../comet/reference/platform-execution.md). New and old Runs use platform tools for ordinary commands and submit actual check reports to the original Run. Automatic upgrades do not restore old check executors. Phase preparation, user choices, task completion, and acceptance requirements remain effective.
 
-首次进入当前 SDK 阶段、换 Agent 或恢复上下文时，读取[阶段入口与恢复](../comet-classic/reference/sdk-methods.md#阶段入口与恢复)及该参考的当前阶段章节；本会话已有且仍有效时直接复用。下文按当前阶段执行；`nextAction.kind` 的恢复路由只适用于没有 continuation mode 的旧响应。
+On first entering the current SDK phase, changing Agent, or recovering context, read [Phase entry and recovery](../comet-classic/reference/sdk-methods.md#phase-entry-and-recovery) and its current phase section. Reuse applicable instructions already in this session. Follow the current phase below; `nextAction.kind` recovery routing applies only to old responses without a continuation mode.
 
-开始或恢复时，优先复用当前有效结果中的 `agent.continuation` / `data.nextAction` 及已绑定的 change、工作区、phase 和 Run revision，按已知的 `data.runtimeFormat` 路由。只有冷恢复、外部状态变化或缺少这些信息时，才运行 `comet state next <change-name> --json`。`sdk` 只按本节推进；SDK 方法参考的适用条件、OpenSpec apply 方法、升级判定和文件数授权规则仍适用，状态与证据通过本节命令提交。若 `nextAction.kind` 为 `reconcile`，运行 `comet state check <change-name> <phase> --recover --json` 核对原 Action；结果未明时不重做实现、检查或归档。
+When starting or resuming, reuse valid `agent.continuation` / `data.nextAction` and the bound change, workspace, phase, and Run revision. Route by known `data.runtimeFormat`. Run `comet state next <change-name> --json` only for a cold resume, external state change, or missing information. Follow this section for `sdk`; the SDK methods reference still governs applicability, OpenSpec apply, escalation, and file-count authorization. Submit state and evidence through the commands below. For `nextAction.kind: reconcile`, run `comet state check <change-name> <phase> --recover --json` to inspect the original Action. Do not repeat implementation, checks, or Archive while its result is unknown.
 
-1. 新建时先按 [工作区选择](../comet-classic/reference/workspace.md) 确定隔离方式，运行 `comet classic workspace prepare <name> --isolation <selected-isolation> --json`，进入返回的 `projectRoot`，先按 [开始与产物](../comet-classic/reference/sdk-methods.md#开始与产物) 创建 OpenSpec 基础目录，再运行 `comet state init <name> tweak --isolation <selected-isolation>`，随后运行 `comet state select <name>` 绑定 Hook 路由。按 SDK 方法参考的开始与产物章节创建 OpenSpec 产物，包括本次确需的 delta spec；运行 `comet guard <change-name> open --json` 预览确认内容，保存返回的 `data.approvalHash`。向用户展示本次 Open 产物与范围，获得明确批准后，运行 `comet guard <change-name> open --apply --approval-hash <approvalHash>`。产物变化后必须重新预览并确认，不复用旧哈希。只有 Run 进入 Build，Open 才完成。
-2. `tweak.build.execute` 待执行时，沿用本次 change、工作区和 Run，直接恢复 Build，不重新初始化或重跑 Open。按 SDK 方法参考的预设范围复核章节的 OpenSpec apply 方法读取指令与上下文，逐项实施并勾选同一 tasks.md。出现实质升级信号或文件数超限且无有效授权时，先运行 `comet state propose-escalation <change-name> --reason "<reason>"`；向用户展示当前原因和继续 tweak / 升级 full 的影响，并保存返回的 `data.wait.proposalHash`。用户明确选择后运行 `comet state decide-escalation <change-name> --proposal-hash <proposalHash> --choice <continue|upgrade>`。`continue` 仍须满足 SDK 方法参考的范围、风险与 ruling 要求；`upgrade` 在同一个 Run 和工作区进入 full Design，立即按入口加载 comet-design。恢复待决定 Wait 时复用原提案，不重新提案或替用户选。
-3. 所有任务完成、必要检查与审查完成且仍适合当前预设时，运行 `comet state complete-build <change-name> --session <builder-execution-ref> --checks <checks-json-file>` 提交实际结果。此处没有新的用户决定；Runtime 核对当前任务、配置、工作区和报告后进入 Verify。失败或结果未明时按返回的当前 Action 核对原任务，不重复执行。
-4. Run 进入 Verify 时，**立即执行：** 使用 Skill 工具加载 comet-verify 技能。禁止跳过此步骤。若有 delta spec，按 SDK 方法参考的完整验证方法覆盖其一致性，不调用旧 `state set verify_mode`。Run 进入 Archive 时，**立即执行：** 使用 Skill 工具加载 comet-archive 技能。禁止跳过此步骤。归档和交付仍须获得用户当前授权；当前成功结果显示 Run 完成后才能宣告完成；缺少完成状态时再读 `state next --json`。
+1. For a new change, choose isolation through [Workspace selection](../comet-classic/reference/workspace.md). Run `comet classic workspace prepare <name> --isolation <selected-isolation> --json` and enter the returned `projectRoot`. Create the OpenSpec base directories through [Entry and artifacts](../comet-classic/reference/sdk-methods.md#entry-and-artifacts), run `comet state init <name> tweak --isolation <selected-isolation>`, then `comet state select <name>` to bind Hook routing. Follow Entry and artifacts to create the OpenSpec artifacts, including any needed delta spec. Preview with `comet guard <change-name> open --json` and retain `data.approvalHash`. Present the Open artifacts and scope to the user. After explicit approval, run `comet guard <change-name> open --apply --approval-hash <approvalHash>`. Changed artifacts require a fresh preview and approval; do not reuse an old hash. Open finishes only when the Run enters Build.
+2. When `tweak.build.execute` is pending, resume Build in the same change, workspace, and Run. Do not initialize again or repeat Open. Follow the OpenSpec apply instructions in Preset scope, read the required context, implement each task, and check it off in the same tasks.md. For a material escalation signal, or a file-count limit without valid authorization, first run `comet state propose-escalation <change-name> --reason "<reason>"`. Present the reason and the effects of continuing tweak or upgrading to full; retain `data.wait.proposalHash`. After the user chooses, run `comet state decide-escalation <change-name> --proposal-hash <proposalHash> --choice <continue|upgrade>`. `continue` still requires the reference's scope, risk, and ruling conditions. `upgrade` enters full Design in the same Run and workspace; immediately follow the entry to load comet-design. Resume a pending Wait with its original proposal; do not repropose or choose for the user.
+3. Once all tasks, necessary checks, and reviews are complete and the preset still applies, run `comet state complete-build <change-name> --session <builder-execution-ref> --checks <checks-json-file>` to submit actual results. This adds no user decision. Runtime validates tasks, configuration, workspace, and reports before entering Verify. On failure or uncertainty, inspect the original task through the returned current Action without repeating execution.
+4. When the Run enters Verify, **Immediately execute:** Use the Skill tool to load the comet-verify skill. Skipping this step is prohibited. For delta spec, follow the reference's complete verification method to cover consistency; do not call the old `state set verify_mode`. When the Run enters Archive, **Immediately execute:** Use the Skill tool to load the comet-archive skill. Skipping this step is prohibited. Archive and delivery still require current user authorization. Claim completion only when the current successful result shows a completed Run; read `state next --json` if completion state is missing.
 
-每次推进后，优先使用同次结果的 `agent.continuation` / `data.nextAction`；状态仍有效且信息完整时，不重复 next、select 或 check。仅在冷恢复、外部状态变化或缺少必要信息时补读。`decision`、`evidence`、`reconcile` 先处理当前 Run 的等待或恢复；`action` 才执行对应步骤。
-SDK Build 使用真实的 `--session <builder-execution-ref>` 关联执行；已经携带时无需再次传入。
+After each advance, use that result's `agent.continuation` / `data.nextAction`. Do not repeat next, select, or check while state is valid and complete; read again only on a cold resume, after external state changes, or for missing information. Resolve `decision`, `evidence`, or `reconcile` within the current Run; execute the corresponding step only for `action`.
 
-## Compat 路径
+Use the actual `--session <builder-execution-ref>` for SDK Build; do not repeat it when already supplied.
 
-以下旧 Runtime 步骤仅用于 `runtimeFormat: compat`。必须读取 [Compat 操作](reference/compat.md)，按其中当前阶段继续；SDK 不加载该参考。
+## Compat path
 
-## 可选变更说明
+The remaining original Runtime steps apply only to `runtimeFormat: compat`. Read [Compat operations](reference/compat.md) and continue its current phase. SDK does not load that reference.
 
-Build 收尾和 Verify 展示结果前，先核对项目 `.comet/config.yaml` 的 `change_walkthrough`（默认开启；仅显式 `false` 关闭）。开启时读取并执行[变更说明](../comet/reference/change-walkthrough.md)，用共享模板生成或更新同一 `walkthrough.html` 并给出打开链接；关闭时跳过额外讲解、详细指引和渲染，保留原有摘要。Archive 只随现有材料保存已有页面并提供实际归档链接，不补生成、不新增确认、不为页面更新重跑代码检查。
+## Optional change walkthrough
+
+At Build completion and before presenting Verify results, check the project `.comet/config.yaml` field `change_walkthrough` (enabled by default; only explicit `false` disables it). When enabled, read and execute [Change walkthrough](../comet/reference/change-walkthrough.md), use the shared template to generate or update the same `walkthrough.html`, and provide an opening link. When disabled, skip extra explanation, detailed instructions and rendering; retain the existing summary. Archive preserves existing pages with the materials and links to their actual archived location; it does not generate missing pages, add confirmation or rerun code checks for page updates.

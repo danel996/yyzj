@@ -3,24 +3,24 @@ kind: Skill
 metadata:
   name: comet-classic
   version: '1'
-  description: 兼容现有 Classic 状态，按 full、hotfix、tweak 流程调度各阶段 Skill
+  description: Preserve existing Classic state while dispatching phase Skills for full, hotfix, and tweak workflows
 goal:
-  statement: 保持现有 CLI 的用法，继续执行或恢复 Classic Run
+  statement: Continue or restore a Classic Run while preserving existing CLI usage
   inputs:
     - name: classic-state
-      description: 已通过校验、且与 Run 中对应字段一致的 ClassicState
+      description: Validated ClassicState matching the corresponding Run fields
       required: true
     - name: evidence
-      description: Classic Evidence 收集器返回的结构化检查记录
+      description: Structured check records returned by the Classic Evidence collector
       required: true
   outputs:
     - name: run-state
-      description: 已通过一次原子操作同步的 Classic 与 Run 状态
+      description: Classic and Run state synchronized in one atomic operation
       required: true
   success:
-    - 现有 Classic 字段与 Run 中的对应字段保持一致
-    - 每个步骤只调用声明的公开 Comet Skill
-    - 标记为 completed 前通过完成条件检查
+    - Existing Classic fields match the corresponding Run fields
+    - Every step invokes only a declared public Comet Skill
+    - Completion checks pass before the Run is marked completed
 orchestration:
   mode: deterministic
   entry: full.open

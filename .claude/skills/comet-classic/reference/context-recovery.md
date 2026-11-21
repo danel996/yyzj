@@ -1,97 +1,97 @@
-# 上下文压缩恢复协议
+# Context Recovery Protocol
 
-规范路径：`comet-classic/reference/context-recovery.md`
+Canonical path: `comet-classic/reference/context-recovery.md`
 
-## 阶段入口与按需恢复
+## Phase Entry and On-Demand Recovery
 
-先按 scripts.md 确认公开 CLI 和所选工作区。正常进入下一阶段时，优先按成功结果中的 `agent.continuation` 继续，并使用入口返回的状态信息；信息仍有效时不重复 next、select 或 check。只有这些信息缺失或失效时，才运行一次入口检查：
+First establish the public CLI and selected workspace using scripts.md. For normal phase handoffs, prefer the successful result's `agent.continuation` and returned entry state. While that information remains valid, do not repeat next, select, or check. Run one entry check only when it is missing or no longer valid:
 
 ```bash
 comet state check <change-name> <phase> --json
 ```
 
-普通入口和恢复入口都会返回 layout、configuration、`configurationReadiness`、nextAction、taskState、coordination 和 delivery。`configurationReadiness` 的 `missingFields` 与 `invalidFields` 为空时，表示当前执行配置可沿用；只根据其中列出的字段补问或修复，不逐字段重新查询。taskState 为 `{authority, total, completed, needsIds, next}`；coordination 为 `{path, stale, taskIds, stage, sessionId, reviewRounds, unresolved}`。按 classic-layout.md 确定各逻辑路径对应的目录，根据实际 phase 进入对应阶段。摘要中已有的字段不再逐个查询。状态写入，或工作区、需求发生变化后，重新读取受影响的状态。
+Normal and recovery entries return layout, configuration, `configurationReadiness`, nextAction, taskState, coordination, and delivery. An empty `missingFields` and `invalidFields` means the current execution configuration can be reused; ask or repair only the fields listed there instead of querying each field again. taskState is `{authority, total, completed, needsIds, next}`; coordination is `{path, stale, taskIds, stage, sessionId, reviewRounds, unresolved}`. Resolve logical directories through classic-layout.md and enter the actual phase. Do not query summary fields individually. Refresh affected state after state writes or changes to the workspace or requirements.
 
-需要展示或补齐配置时，SDK 与 Compat 均读取[执行配置展示](decision-point.md#执行配置展示)，保留同一 change 的有效选择，并使用当前路径的原有保存方式。SDK 已有 Wait 继续复用；不因恢复或重新 Design 重问已确认配置，也不把其他 change 的选择当作本次批准。
+When configuration needs to be presented or completed, both SDK and Compat read [presenting execution configuration](decision-point.md#presenting-execution-configuration). Preserve valid choices in the same change and save through the current path's existing mechanism. Reuse an existing SDK Wait. Recovery or a return to Design does not require asking again about confirmed configuration, and choices from another change do not approve this one.
 
-恢复后先按 [任务上下文协议](scripts.md#任务上下文与产物语言) 执行 `contextRequest`，重新获取当前阶段适用的偏好和项目知识；协调检查点保存任务进度与证据，不替代记忆获取。换 Agent 时使用接收方会话标识；同一 Agent 恢复时沿用原标识并获取 snapshot。
+After recovery, execute `contextRequest` through the [task context protocol](scripts.md#task-context-and-artifact-language) to restore applicable stage preferences and project knowledge. Coordination checkpoints preserve progress and evidence; they do not replace memory retrieval. A new Agent uses its own session ID; a restored Agent keeps its original ID and requests a snapshot.
 
-SDK 响应先按 auto-transition.md 处理 `continuation.mode` 和 `waitReason`：手动衔接不是运行中任务，`running`/`unknown` 则先核对原执行者。当前 Run 的 `current.actions`、Action 输入和完成模板决定下一步；不从旧阶段名猜测 Skill。下文的任务与协调记录命令对两种 Runtime 都适用，但它们不推进 SDK Run。SDK 的归档和 Git 收尾只按当前 continuation 及 Archive 入口执行，不使用 Compat delivery 命令。
+For SDK, first follow auto-transition.md for `continuation.mode` and `waitReason`: manual handoff is not a running task; reconcile the original executor for `running`/`unknown`. The current Run's `current.actions`, Action input, and completion templates determine work; do not infer a Skill from old phase names. Task and coordination tools below support both runtimes without advancing the SDK Run. SDK Archive and Git delivery use only the current continuation and Archive entry, not Compat delivery commands.
 
-以下 `nextAction` 分类只解释 Compat 响应。nextAction 为 `{kind, reason, taskId?}`。先阅读 reason，再根据 kind 完成对应步骤：reconcile-task 表示核对实际成果，review 表示补充审查，checkoff 表示补记任务完成状态，check 表示补充检查，reconcile-plan 表示补齐旧计划与任务的对应关系或同步状态，plan 表示补充有效计划，configure 表示补齐配置，workspace 表示修复工作区归属，delivery 表示完成已授权的交付，continue-phase 表示按当前阶段继续未完成步骤，repair-design 表示修正设计文档关联，design/complete-design 表示补充或完成设计 handoff，transition/verify/archive/confirm-archive 表示按 reason 推进对应阶段动作，paused 表示按 reason 等待恢复条件。nextAction 不允许跳过验收；其中的 taskId 必须对应 tasks.md 中的任务。
+The following `nextAction` categories explain Compat responses only. nextAction is `{kind, reason, taskId?}`. Read reason first, then perform the step indicated by kind: reconcile-task checks actual work; review supplies missing review; checkoff records completion; check supplies missing checks; reconcile-plan supplies legacy-plan task mappings or synchronizes status; plan supplies a valid plan; configure supplies missing configuration; workspace repairs workspace ownership; delivery completes authorized delivery; continue-phase continues the phase's unfinished steps; repair-design fixes design-doc association; design/complete-design supply or complete the design handoff; transition/verify/archive/confirm-archive advance the corresponding phase action per reason; paused waits for the recovery condition stated in reason. nextAction does not waive acceptance. Its taskId must identify a task in tasks.md.
 
-仅在新会话没有先前上下文、对话被压缩或恢复证据不足时使用：
+Use this recovery entry only when a new session lacks prior context, conversation was compacted, or recovery evidence is insufficient:
 
 ```bash
 comet state check <change-name> <phase> --recover --json
 ```
 
-先用返回的恢复摘要确定未完成步骤。需要完整任务和检查点时，再加 `--details`；这会在 taskState 中增加 tasks，在 coordination 中增加 checkpoint：
+Use the returned recovery summary to identify unfinished steps. Add `--details` only when complete tasks and checkpoints are needed; this adds tasks to taskState and checkpoint to coordination:
 
 ```bash
 comet state check <change-name> <phase> --recover --details --json
 ```
 
-只读取当前步骤还缺少的正文。Agent 判断原检查是否仍适用，并保留原执行来源。Runtime 返回实际可复用结果或需要恢复的原因；只补缺失或受影响检查。真实失败、未知执行和一次性操作按原记录处理，保留计划、任务、审查记录和原进度。
+Read only the text needed for the current step. The Agent judges whether original checks remain applicable and retains their execution source. Runtime reports reusable results or actual recovery reasons. Add only missing or affected checks. Recover real failures, unknown executions, and one-time operations from their original records, retaining plans, tasks, reviews, and progress.
 
 ## Ambient Resume
 
-用户未明确调用 Classic，但仓库可能存在未归档的 change 时，按 scripts.md 将当前请求通过 stdin 传给 `comet resume-probe . --stdin --json`。返回 auto_resume 才自动恢复；返回 ask_user 时按 `reason` 选择下面的问题和选项提问（遵循 `comet-classic/reference/decision-point.md`，优先使用 AskUserQuestion；选项必须是真实可选的动作，不得问没有选项的"是否继续"）；返回 out_of_scope/none 时不进入流程。
+If Classic was not explicitly invoked but the repository may have an active change, follow scripts.md and pass the current request through stdin to `comet resume-probe . --stdin --json`. Resume automatically only for auto_resume. For ask_user, pick the question and options below by `reason` (follow `comet-classic/reference/decision-point.md`, prefer AskUserQuestion, and only ask when the options are real choices — never a bare “continue?” without options). Do not enter the workflow for out_of_scope/none.
 
-| reason                          | 问题与选项                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 多个 active change 需要点名     | 单选：列出全部活跃 change 名称与当前 phase，选择继续哪一个；用户也可以直接说明是哪个 change。                          |
-| 未提交改动需要归属              | 单选：归入当前 change；属于另一个 change（请用户说明名称）；请用户自己说明归属。没有归属信息前不修改、不提交这些改动。 |
-| active change 停在决策点        | 说明该 change 停在哪个阶段的确认项（按各阶段 skill 的确认清单），选项：恢复该阶段继续处理确认项；用户直接给出决定。    |
-| OpenSpec change 缺少 Comet 状态 | 说明缺失内容，选项：按「入口错误与恢复」为它建立 Comet 状态；用户说明这不是 Comet 需求。                               |
-| 请求看似与现有 change 无关      | 单选：恢复现有 change（列出名称与 phase）；本次请求是新的工作（请用户确认走新流程）。                                  |
+| reason                                           | Question and options                                                                                                                                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| multiple active changes require a change name    | Single-select: list every active change name with its current phase and ask which one to continue; the user may also name it.                                                                              |
+| uncommitted worktree changes require attribution | Single-select: attribute to the current change; attribute to another change (ask which); let the user explain the ownership. Do not modify or commit anything before attribution is known.                 |
+| active change is at a decision point             | State which phase confirmation the change is waiting on (see that phase Skill's confirmation list). Options: resume that phase and process the pending confirmation; the user gives the decision directly. |
+| OpenSpec change is missing Comet state           | State what is missing. Options: establish Comet state following “Entry Errors and Recovery”; the user declares this is not Comet work.                                                                     |
+| request looks unrelated to the existing change   | Single-select: resume the existing change (name and phase); this request is new work (ask the user to confirm a fresh flow).                                                                               |
 
-## 入口错误与恢复
+## Entry Errors and Recovery
 
-同一 change 下两种状态文件共存时（包括其中一个是失效符号链接），保留两个文件并停止，核对来源后再处理冲突；不能删除其中一个来强行继续。
+If both state filenames exist for the same change, including a dangling symlink, preserve both and stop. Check their origins before resolving the conflict; do not delete one merely to force execution to continue.
 
-命令失败、依赖不可用、状态缺失或产物不完整时，保留原错误并按对应原因处理。只有能根据当前输入确认正确的恢复动作才自动执行；恢复成功后，重新运行受影响的入口检查。
+When commands fail, dependencies are unavailable, state is missing, or artifacts are incomplete, preserve the original error and handle its cause. Automatically recover only when current inputs establish the correct action. Rerun the affected entry check after recovery succeeds.
 
-| 遇到的问题                                             | 如何恢复，以及何时必须停止                                                                                                                                                                                                                                                                             |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `comet classic openspec -- list --json` 失败           | 核对 OpenSpec 是否已安装，并查看命令的实际错误。产物根目录缺失或损坏时，说明 `comet update --scope project` / `comet init --scope project` 可用于修复；不把命令失败当作“没有未归档的 change”，不擅自升级或重新初始化用户环境。                                                                         |
-| 当前阶段要求的 Comet/OpenSpec/Superpowers Skill 不可用 | 停止依赖该 Skill 的动作，说明缺少哪个 Skill，以及需要安装或启用什么。必须使用的 Skill 不能用普通对话代替，也不能擅自更换用户选定的执行方式。                                                                                                                                                           |
-| `comet-state.yaml` 与 `.comet.yaml` 均缺失             | 先确认没有 SDK Run 或归属记录；已有归属时先用 Runtime 恢复投影，不能重新初始化。只有确认未初始化时，再从本次明确选择和可验证产物核对 workflow；full 返回 `/comet-open`，hotfix/tweak 返回对应预设的初始化步骤，完成初始化后再 `comet state select`。workflow 无法确定时请求用户选择，不默认改成 full。 |
-| 实际状态文件格式异常                                   | 报告解析错误，从版本控制、备份或可验证产物恢复；不能用 `comet state set` 覆盖损坏文件，也不能根据现有文件猜测 phase 后推进。                                                                                                                                                                           |
-| change 目录或必需产物不完整                            | 按当前 workflow 的 Open 初始化规则，以及产物检查返回的依赖关系补齐文件。保留已有的有效产物；文件完整后仍需请用户最终检查并确认 Open 产物。                                                                                                                                                             |
-| 工作区绑定冲突或路径越界                               | 按 workspace.md 核对绑定与实际路径；需要切回绑定分支或 rebind 时展示合法选项并等待明确选择，无法确认归属时停止写入。                                                                                                                                                                                   |
-| 构建、测试或手动验证失败                               | 保留当前 change 与失败证据，按 debug-gate.md 调查。Build 失败时不能通过完成 Guard 进入下一阶段；Verify 失败时按该阶段规则修复并重新验证，不能用以前的通过结果覆盖本次失败。                                                                                                                            |
+| Problem                                                                         | Recovery and when to stop                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comet classic openspec -- list --json` fails                                   | Check OpenSpec installation and the actual command error. If the artifact root is missing or corrupt, explain that `comet update --scope project` / `comet init --scope project` can repair it. Do not interpret command failure as “no active changes,” or upgrade/reinitialize the user's environment without authorization.                                                                                                                                          |
+| A Comet/OpenSpec/Superpowers Skill required by the current phase is unavailable | Stop actions that require it. Name the missing Skill and what must be installed or enabled. Plain conversation cannot replace a mandatory Skill, and the selected execution method must not be changed without authorization.                                                                                                                                                                                                                                           |
+| Both `comet-state.yaml` and `.comet.yaml` are missing                           | First confirm that there is no SDK Run or ownership record. If ownership exists, let Runtime recover the projection instead of initializing again. Only when the change is confirmed uninitialized, establish workflow from the explicit current choice and verifiable artifacts. Return full to `/comet-open`, and hotfix/tweak to their preset initialization steps, then run `comet state select`. Ask if workflow cannot be established; do not default it to full. |
+| The actual state file is malformed                                              | Report the parse error and recover from version control, backup, or verifiable artifacts. Do not overwrite corrupt state with `comet state set` or guess phase from existing files and advance.                                                                                                                                                                                                                                                                         |
+| The change directory or required artifacts are incomplete                       | Fill missing files using the current workflow's Open initialization rules and dependencies returned by artifact checks. Preserve valid existing artifacts. Even after files are complete, obtain final user review and confirmation of Open artifacts.                                                                                                                                                                                                                  |
+| Workspace binding conflicts or a path escapes its allowed root                  | Check binding and actual paths through workspace.md. When returning to the bound branch or rebinding requires a choice, present valid options and wait for an explicit selection. Stop writes if ownership cannot be established.                                                                                                                                                                                                                                       |
+| Build, test, or manual verification fails                                       | Preserve the current change and failure evidence; investigate through debug-gate.md. A Build failure cannot pass the completion Guard into the next phase. Handle Verify failures through its repair/reverification rules; an old pass cannot replace the current failure.                                                                                                                                                                                              |
 
-## 任务核对与补勾
+## Task Reconciliation and Checkoff
 
-任务完成状态只以 `tasks.md` 为准，计划用于说明实施方法。任务未勾选不能直接作为重新实施的依据，已有勾选也不能替代当前验收证据。
+`tasks.md` is the sole authority for task completion; the plan describes implementation. An unchecked task does not justify reimplementation, and a checked task does not replace current acceptance evidence.
 
-1. 根据稳定的 task ID 和计划中的 base-ref，核对当前文件、Git diff/提交、检查结果、审查记录与未解决的反馈。未提交改动先按 dirty-worktree.md 核对来源和归属。
-2. 实现、检查和所需审查均已满足：直接通过 task-complete 补勾，不重复实施。
-3. 实现已完成但证据不足：仅补缺失检查或独立审查；已有部分实现时仅补剩余部分。TDD 历史 RED 缺失要如实记录，不能回退代码伪造证据或自行宣布满足 TDD。
-4. 有效证据与当前输入不匹配时，只重新验证受影响部分；验收通过后再勾选。
-5. 使用 `comet state task-complete <name> <task-id> --json`。由 Agent 对照任务要求核对实际完成结果，文件编辑不自动撤销任务完成记录。
+1. Use stable task IDs and the plan's base-ref to reconcile current files, Git diff/commits, check results, reviews, and unresolved feedback. Attribute uncommitted changes through dirty-worktree.md first.
+2. If implementation, checks, and required review are satisfied, check off through task-complete without repeating implementation.
+3. If implementation is complete but evidence is insufficient, supply only missing checks or independent review. If partially implemented, finish only the remainder. Report missing historical TDD RED honestly; never revert code to fabricate evidence or declare TDD satisfied without it.
+4. When evidence does not match current inputs, reverify only affected work and check off after acceptance.
+5. Use `comet state task-complete <name> <task-id> --json`. Reconcile actual requirement changes before recording completion.
 
-旧计划中仍有任务复选框时，先明确每一项对应的 comet-task ID。task-complete 会根据 tasks.md 自动同步这些任务在旧计划中的状态；需要单独更新显示时运行：
+When a legacy plan still has task checkboxes, establish the comet-task ID for each. task-complete automatically synchronizes mapped plan tasks from tasks.md. For a separate display update, run:
 
 ```bash
 comet state sync-plan <name>
 ```
 
-返回 `planSync: mapping-required` 时，补齐明确的 ID 对应关系后再运行 sync-plan，不重做实现，也不重新判定已完成任务。计划中的完成状态只是用于显示的副本，不能作为另一套完成依据。没有 ID 的任务，先由 tasks --assign-ids 分配稳定 ID；禁止按序号、位置或相似标题猜测对应关系。旧计划中额外存在的实际任务，先核对范围并纳入 tasks.md；无法确定对应关系时，记录 unresolved 并向用户澄清，不删除条目来通过检查。计划勾选本身不能证明实现完成。
+For `planSync: mapping-required`, add explicit ID mappings and rerun sync-plan without repeating implementation or reassessing already completed tasks. Plan checkboxes are display copies, not another completion authority. Assign stable IDs through tasks --assign-ids when absent. Never guess mappings from order, position, or similar titles. Reconcile scope and add genuine extra legacy-plan tasks to tasks.md. If mappings remain unclear, record unresolved and ask the user; do not delete entries to pass checks. A checked plan alone does not prove implementation.
 
-## Runtime 协调记录
+## Runtime Coordination Records
 
-`state checkpoint` 管理的协调记录保存在 `<classic-change-dir>/.comet/coordination.json`，供人阅读的 Markdown 文件为 `.comet/subagent-progress.md`。`.comet/checkpoint.json` 由 Engine 使用，不属于协调记录；不得人工修改或覆盖，也不能将其作为 --file 的输出目标。
+`state checkpoint` manages `<classic-change-dir>/.comet/coordination.json`; its human-readable Markdown file is `.comet/subagent-progress.md`. `.comet/checkpoint.json` belongs to Engine, not coordination. Never edit or overwrite it manually, or use it as the --file output target.
 
-入口返回的 coordination 摘要已经足够时，不再重复读取。需要完整记录或保存状态时运行：
+Do not reread when the entry's coordination summary is sufficient. For the complete record or a state write, use:
 
 ```bash
 comet state checkpoint <change-name>
 comet state checkpoint <change-name> --file <json-path>
 ```
 
-JSON 必须包含 `schemaVersion: 1`，其余字段为 taskIds/stage/sessionId/evidence/unresolved/reviewRounds。以下示例中的任务 ID 和会话标识必须替换为本次实际值：
+JSON requires `schemaVersion: 1` and taskIds/stage/sessionId/evidence/unresolved/reviewRounds. Replace the task IDs and session identifier below with actual current values:
 
 ```json
 {
@@ -105,24 +105,24 @@ JSON 必须包含 `schemaVersion: 1`，其余字段为 taskIds/stage/sessionId/e
 }
 ```
 
-evidence 保存实际提交、RED/GREEN 结果和审查证据的引用；unresolved 保存未解决事项，不复制完整对话。stage 记录当前处于执行、审查还是补记任务状态的步骤；reviewRounds 记录已经使用的复查次数。Runtime 检查数据后生成 Markdown；不手写 subagent-progress.md，也不把协调记录当作任务完成清单。
+evidence holds references to actual commits, RED/GREEN results, and review evidence. unresolved holds unresolved issues, not the entire conversation. stage identifies implementation, review, or checkoff work; reviewRounds records rechecks already used. Runtime validates the data and generates Markdown. Do not handwrite subagent-progress.md or treat coordination records as a task-completion list.
 
-读取结果为 `{checkpoint, stale}`。stale 为 true 时，先核对任务范围和实际成果，不直接重新执行原步骤；checkpoint 为空也不表示尚未实施。补齐记录后重新读取确认，不能手写内部状态来绕过检查。
+Reads return `{checkpoint, stale}`. When stale is true, reconcile task scope and actual work before repeating any step. An empty checkpoint does not mean implementation is absent. Reread after repairing the record; do not bypass checks by editing internal state.
 
-分配任务前，保存任务范围和协调会话信息；取得子代理会话 ID 后立即保存 sessionId，再继续等待或处理回复。在阶段交接、审查完成、验收或遇到阻塞时，保存新增证据和下一步安排。同一步骤的零碎消息可以合并，不逐条复制对话。保存失败时，停止继续分配任务和推进阶段，保留现有文件供核对。
+Before dispatch, save the task scope and coordination-session information. Save sessionId immediately after receiving a subagent session ID, before continuing to wait or process replies. Save new evidence and next steps at handoffs, review completion, acceptance, or blockers. Combine small updates within one step rather than copying every message. If saving fails, stop further dispatch and phase advancement, preserving files for reconciliation.
 
-记录缺失或会话失效时，先检查实际成果，重建恢复所需的记录；不能把“无检查点”解释为“无实现”。保留仍有效的审查结果和已用复查次数，不能因为换了会话就重新计算次数。
+If records are missing, a session is unavailable, or task scope does not match, inspect actual work and rebuild the records needed for recovery. “No checkpoint” does not mean “no implementation.” Preserve valid reviews and recheck rounds already used; a new session does not reset them.
 
-## 各阶段恢复
+## Phase-Specific Recovery
 
-恢复时先取得当前 phase、configuration 和 nextAction，再进入对应阶段 Skill。状态记录与文件不一致时，处理入口报告的具体问题；不根据文件存在就推断阶段已完成，也不手改 phase。
+Obtain current phase, configuration, and nextAction before entering the matching phase Skill. If state and files disagree, resolve the entry's reported problem. File existence alone does not prove phase completion, and phase must not be edited by hand.
 
-- Open：状态文件缺失按上方“入口错误与恢复”核对 workflow 并完成相应初始化；格式损坏先修复来源。产物完整仍需核对 Open 用户确认，不能只凭文件推进。
-- Build 暂停：`build_pause: plan-ready` 表示用户要求计划后暂停。有效计划与配置沿用；只有用户明确要求继续才清除暂停。仅在配置缺失或用户明确要求更改时，回到 Build 的写计划前步骤，一次确认需要补充的配置。不能因为恢复暂停任务就重新询问有效配置。计划缺失时核对文件与状态，修复后仍按用户要求保持暂停。
-- Build 工作区：旧 change 缺 isolation 或目录不匹配时按 workspace.md 恢复 Open 的 workspace resolve/prepare；不在 Build 首次决定或切换工作区。
-- 已记录验证失败：`verify_result: fail` → 自动调用 `/comet-build` 继续修复已记录的失败，不重复写入同一次 verify-fail；达到自动修复上限或需要接受偏差时，由 `/comet-verify` 根据实际失败次数向用户询问下一步。
+- Open: if state is missing, establish workflow and initialize through “Entry Errors and Recovery” above. Repair malformed state from a valid source. Complete artifacts still require checking the user's Open confirmation; files alone cannot advance the workflow.
+- Build pause: `build_pause: plan-ready` means the user requested a pause after planning. Reuse valid plan and configuration; clear the pause only after the user explicitly asks to continue. Return to Build's pre-plan configuration step only for missing configuration or an explicit request to change it, confirming the necessary settings together. Recovery does not justify re-asking valid configuration. If the plan is missing, reconcile files and state, repair it, and retain the requested pause.
+- Build workspace: for a legacy change missing isolation or a directory mismatch, follow workspace.md to recover Open's workspace resolve/prepare. Do not first choose or switch workspaces in Build.
+- Recorded verification failure: `verify_result: fail` automatically invokes `/comet-build` to continue repairing the recorded failure without recording verify-fail a second time. At the automatic-repair limit, or when deviations need acceptance, `/comet-verify` asks how to proceed using the actual failure count.
 
-- Build：继续使用有效计划和配置。autonomous 不加载外部执行 Skill；其他策略只在上下文缺少所需方法时加载。委派任务按 subagent-dispatch.md 恢复原先分配的任务范围，以及负责实现的子代理会话；subagent-driven-development 模式下，主会话不接管实现。全部任务完成后，返回 Build 执行退出检查，不恢复旧的 Build final-review/final-fix 步骤。
-- Design：尚未确认的方案继续澄清；已确认的方案只补正式 Design Doc 或未完成的状态写入。按需读取 brainstorm-summary.md 和一份 Markdown 交接文件；供程序使用的 JSON 默认由 Runtime 校验，不重复读取全部上下文。
-- Verify：核对报告、实际 diff 和有效的审查证据，只补充缺失的检查或受影响的审查，不从规模评估重新开始整个阶段。
-- Archive：SDK 只按当前 continuation 和 Archive Skill 核对同一 Run 的交付，不调用 Compat `state delivery`。Compat 的普通入口和 delivery 读取不会访问网络。使用 `comet state delivery <change-name> --verify` 只读核对 Git、远端和 PR 状态，从返回的 `{delivery, verification}` 中确认授权与实际结果。已经归档的不再归档，已经提交的不再提交，远端已完成的操作不再重复 push 或创建 PR。不能根据 handled 推断已获得授权或交付成功；记录缺失或目标变化时，按 Archive 规则确认。
+- Build: continue with valid plan and configuration. Autonomous does not load an external execution Skill; other strategies load methods only when missing from context. Restore the assigned task scope and original implementer session through subagent-dispatch.md. In subagent-driven-development, the main session does not take over implementation. After all tasks finish, return to Build exit checks; do not restore obsolete Build final-review/final-fix steps.
+- Design: continue clarifying unconfirmed proposals. For confirmed designs, supply only the formal Design Doc or unfinished state writes. Read brainstorm-summary.md and one Markdown handoff as needed; Runtime normally validates machine JSON without rereading the entire context.
+- Verify: reconcile the report, actual diff, and valid review evidence. Supply missing checks or affected reviews without restarting the phase from scale assessment.
+- Archive: SDK reconciles the same Run through its current continuation and Archive Skill, without Compat `state delivery`. For Compat, normal entry and delivery reads do not access the network. Use `comet state delivery <change-name> --verify` to check Git, remote, and PR state read-only, and identify authorization and actual results from `{delivery, verification}`. Do not archive or commit again when already done, or repeat completed pushes or PR creation. handled does not prove authorization or delivery success. Follow Archive confirmation rules when records are missing or targets change.

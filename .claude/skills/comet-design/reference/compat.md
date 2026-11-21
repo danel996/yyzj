@@ -1,106 +1,106 @@
-# comet-design Compat 操作
+# comet-design Compat operations
 
-仅在 `runtimeFormat: compat` 时读取。SDK 使用主 Skill 与 SDK 方法参考。
+Read only for runtimeFormat: compat. SDK uses the main Skill and SDK methods.
 
-## 前置条件
+## Prerequisites
 
-- 活跃 change 已存在，Open 必需产物检查通过
-- Runtime 当前的 phase 为 design；已有设计时从已有进度继续，不能因为设计文件存在就跳过用户确认
+- An active change exists and its required Open artifacts have passed checks.
+- Runtime is in the design phase. Resume existing design work where applicable; a design file alone does not replace user confirmation.
 
-> 各文档的用途：proposal 记录目标与范围，spec 记录行为和验收要求，Design Doc 记录技术决策，plan 记录实施步骤，tasks.md 记录任务完成状态。已有 `design.md` 时，在同一文件中补充必要设计，不另建一份相同的技术方案。正式技术设计以 `design_doc` 指向的文件为准；旧 change 已记录其他路径时，沿用该路径。其他文件只引用这份设计，不重复维护同一项决策。
+> Document responsibilities: proposal records goals and scope; spec defines behavior and acceptance requirements; the Design Doc records technical decisions; the plan describes implementation steps; tasks.md records completion. Extend an existing `design.md` in place instead of creating another copy of the design. Use the file referenced by `design_doc` as the formal technical design, preserving a different path already recorded for an older change. Other files reference that design rather than maintaining duplicate decisions.
 
-## 步骤
+## Steps
 
-### 0. 入口状态验证（Entry Check）
+### 0. Entry Check
 
-按 `comet-classic/reference/scripts.md` 使用正式支持的 Comet CLI，执行以下入口验证。从任意入口恢复任务时，先按 `comet-classic/reference/context-recovery.md` 检查恢复状态：
+Use the supported Comet CLI described in `comet-classic/reference/scripts.md`. When resuming from any entry, first follow `comet-classic/reference/context-recovery.md` to check recovery state:
 
 ```bash
 comet state select <change-name>
 comet state check <name> design --json
 ```
 
-上一阶段 guard 已成功返回本阶段状态信息时，直接使用其中的状态与 `agent.continuation` 继续，不重复 select/check；恢复任务、工作区变化或外部状态变化时，才执行上述入口验证。验证通过后，使用入口返回的 layout、configuration、nextAction 和协作进度摘要继续，不逐字段查询，也不重复 root show。正常进入本阶段时，只做入口检查；丢失上下文后恢复任务或需要读取详情时，按 context-recovery.md 处理。验证失败时，处理返回的具体原因。
+When the previous phase's guard already returned this phase's state, continue from that state and `agent.continuation` without repeating select/check; run the entry checks above only when resuming, after workspace changes, or after external state changes. After a successful check, use the returned layout, configuration, nextAction, and coordination progress summary. Avoid individual field queries or another root show. Normal entry requires only the entry check; follow context-recovery.md when resuming without context or retrieving details. Address the reported cause if validation fails.
 
-**恢复**：先核对现有产物和用户确认记录，只补未完成的步骤。无论正常进入还是恢复任务，都要保留已登记且仍然有效的设计，并读取 `data.designReadiness`、`data.issues` 和 `data.nextAction`。补回缺失文件、纠正文件关联的 change，或更新过期 handoff，不清空 `design_doc`。用户已确认设计后，可以执行返回的 complete-design 动作；该命令会保留已完成的步骤。如果已经进入 Build，则只返回当前阶段的入口信息。
+**Recovery**: Check existing artifacts and confirmation records, then complete only unfinished steps. Both normal entry and recovery preserve a registered, still-valid design and inspect `data.designReadiness`, `data.issues`, and `data.nextAction`. Restore missing files, correct the change associated with a file, or refresh an outdated handoff without clearing `design_doc`. Once the user has confirmed the design, execute the returned complete-design action; it preserves completed work. If Runtime is already in Build, the command only returns that phase's entry information.
 
-### 1a. 引用原需求材料
+### 1a. Reference the Original Requirements
 
-执行 `comet handoff <change-name> design --write` 登记原文件引用并继续原 Run；普通交接不生成正文副本。需求以本 change 的 `proposal.md`、已有 `design.md`、`tasks.md` 和 `specs/**/spec.md` 为准。接收 Agent 按设计需要读取原文，沿用已确认需求。`handoff_context` 引用原 `proposal.md`；历史派生索引只用于恢复原引用。
+Run `comet handoff <change-name> design --write` to register source references and continue the original Run without copying artifact bodies. This change proposal, existing design, tasks, and `specs/**/spec.md` define the requirements. Read original text needed for design and retain confirmed requirements. `handoff_context` references the original proposal; historical derived indexes only support reference recovery.
 
-确实需要完整可读交接稿时，显式执行 `comet handoff <change-name> design --write --full`。该命令生成 `<classic-change-dir>/.comet/handoff/design-context.md` 一份视图，不生成 JSON 证明，也不替代原文件或用户批准。
+When a complete readable handoff is needed, explicitly run `comet handoff <change-name> design --write --full`. This generates one view at `<classic-change-dir>/.comet/handoff/design-context.md`, without JSON proof. The view does not replace source files or user approval.
 
-### 1b. 执行 Brainstorming（带上下文）
+### 1b. Run Brainstorming with Context
 
-**立即执行：** 使用 Skill 工具加载 Superpowers `brainstorming` 技能。禁止跳过此步骤。
+**Immediately execute:** Use the Skill tool to load the Superpowers `brainstorming` skill. Skipping this step is prohibited.
 
-技能加载后，使用以下语言要求：
+After the skill loads, use the following language requirement:
 
 ```text
-Language: 使用入口 configuration.language 中的 Comet 配置产物语言输出
+Language: Use the Comet artifact language from entry configuration.language
 ```
 
-技能加载后，按其指引使用以下上下文：
+After the skill loads, follow its guidance and use the following context:
 
 ```text
 Change: <change-name>
 OpenSpec Sources: <classic-change-dir>/proposal.md, design.md, tasks.md, specs/**/spec.md
 
-按设计需要读取原文件，沿用已确认需求，只澄清尚未解决的技术决定。可选交接稿供阅读，正式要求以原文件和用户记录为准。
+Read source files needed for design, retain confirmed requirements, and clarify only unresolved technical decisions. An optional handoff view aids reading; original files and user records remain authoritative.
 
 
-你的任务是基于原需求材料做技术设计：实现方案、技术风险、测试策略、边界条件。
-如发现目标、范围、非目标、验收场景或关键约束仍不清楚，先澄清缺口；信息已足够时直接形成设计方案，不设置最低问答轮数。
-需要提问时，先读取 comet-classic/reference/decision-point.md，逐问给出明确问题、推荐及基于当前约束的理由、各选项影响，优先使用可用的 AskUserQuestion，并等待回答。无法形成真实选项的缺失事实明确请求补充。已有有效确认不重复询问；技术方案唯一不替代 Step 1c 的正式设计确认。
-不要重写 proposal/spec。如发现 OpenSpec delta spec 缺少验收场景，只能提出 Spec Patch，并回写 OpenSpec delta spec，不能在 Design Doc 中创建第二份需求规格。Spec Patch 仅限于补充验收场景、修正歧义描述或添加边界条件，不得大幅重写 delta spec 的结构或范围。如需大幅修改，应记录设计阶段发现的需求问题，回到 brainstorming 请用户确认。
+Use the original requirements for technical design: implementation approach, technical risks, test strategy, and boundary conditions.
+Clarify any remaining gaps in goals, scope, non-goals, acceptance scenarios, or key constraints. If the information is sufficient, develop the design directly; there is no minimum number of question rounds.
+Before asking questions, read comet-classic/reference/decision-point.md. Each question needs a clear decision, a recommendation with reasons based on current constraints, and the effects of each option. Prefer an available AskUserQuestion and wait for the answer. If missing facts do not support genuine options, request the missing information directly. Reuse valid confirmations; a single technical solution does not replace the formal design confirmation in Step 1c.
+Do not rewrite proposal/spec. If an OpenSpec delta spec lacks acceptance scenarios, propose a Spec Patch and write it back to that delta spec, rather than creating another requirements spec in the Design Doc. Limit Spec Patches to missing acceptance scenarios, ambiguous wording, or boundary conditions; do not substantially rewrite the delta spec's structure or scope. If a larger change is needed, record the requirements issue found during design and return to brainstorming for user confirmation.
 
-按项目约定组织 Design Doc，Agent 判断设计是否覆盖已确认要求；不添加用于通过 Guard 的 frontmatter。
+Organize the Design Doc using project conventions. The Agent judges coverage of confirmed requirements; frontmatter is not required to pass Guard.
 
-按风险决定设计深度：存在真实取舍时比较 2-3 个方案；既有架构已决定方案时说明依据，不为凑数编造替代方案。高风险接口、迁移、安全与并发必须说明失败路径及验证策略。
-只采用 brainstorming 的探索与设计方法；相邻的设计段落合并展示，统一在 Comet Step 1c 请用户正式确认设计。外部 Skill 不得额外要求用户再次批准整份设计文档，不得自动调用 writing-plans、切换工作区或进入实施。不得提前写入 Design Doc。
+Match design depth to risk. Compare 2-3 options when there are real tradeoffs. When existing architecture already determines the solution, explain why rather than inventing alternatives. High-risk interfaces, migrations, security, and concurrency require failure paths and a validation strategy.
+Use only brainstorming's exploration and design methods. Present related design sections together and obtain formal confirmation once in Comet Step 1c. The external Skill must not require another approval of the complete design document, automatically invoke writing-plans, switch workspaces, or begin implementation. Do not write the Design Doc before confirmation.
 ```
 
-禁止在未加载该技能的情况下继续。
+Do not continue without loading the skill.
 
-如 Superpowers `brainstorming` 技能不可用，停止流程并提示安装或启用 Superpowers 技能，不要用普通对话替代该步骤。
+If Superpowers `brainstorming` is unavailable, stop and ask the user to install or enable Superpowers skills. Do not replace the required step with ordinary conversation.
 
-技能加载后，按其指引产出设计方案（以对话形式呈现）：
+After the skill loads, use its method to present the proposed design in the conversation:
 
-- 技术方案：架构、数据流、关键技术选型与风险
-- 测试策略
-- 需求/范围缺口与需回写的 Spec Patch
-- 如需补充验收场景，标明将回写的 delta spec 变更
+- Technical approach: architecture, data flow, key technology choices, and risks.
+- Test strategy.
+- Requirements or scope gaps and proposed Spec Patches.
+- Any acceptance scenarios to add, identifying the delta spec changes to write back.
 
-brainstorming 阶段先提出候选方案，供用户在 Step 1c 确认，不直接写成正式 Design Doc。确认后，才创建或更新正式设计及 delta spec。保留 Open 阶段已有的 design.md 内容，将待确认的修改先记录到检查点，不能提前覆盖已确认的决策。
+Brainstorming produces proposals for user confirmation in Step 1c, not a formal Design Doc. Create or update the formal design and delta spec only after confirmation. Preserve existing Open-stage design.md content; record proposed changes in a checkpoint without overwriting confirmed decisions.
 
-为便于上下文压缩后恢复，brainstorming 过程中必须持续更新 `brainstorm-summary.md`。每轮澄清或方案调整后，只要新增了已确认事实、关键约束、候选方案、取舍与风险、测试策略或 Spec Patch 候选，就更新该文件。未确认的内容必须标注为“待确认”或“候选”。该文件用于恢复讨论进度，不是 Design Doc，也不能代替 Step 1c 的用户确认。
+Keep `brainstorm-summary.md` updated throughout brainstorming so discussion can resume after context compression. After any clarification or design revision that adds confirmed facts, key constraints, proposals, tradeoffs, risks, test strategy, or proposed Spec Patches, update the file. Mark unconfirmed content as “pending confirmation” or “proposed.” This checkpoint records discussion progress; it is not the Design Doc and does not replace Step 1c confirmation.
 
-### 1c. 请用户确认设计方案
+### 1c. Ask the User to Confirm the Design
 
-brainstorming 产出设计方案后，**必须按 `comet-classic/reference/decision-point.md` 的协议暂停并等待用户明确确认设计方案**。不得在用户确认前创建最终 Design Doc、写入 `design_doc`、运行 design guard，或进入 `/comet-build`。
+After brainstorming produces a design, **follow `comet-classic/reference/decision-point.md` and wait for the user to explicitly confirm the design**. Before that confirmation, do not create the final Design Doc, set `design_doc`, run the design guard, or enter `/comet-build`.
 
-需求或验收变化后重新确认时，先读取[需求变化后的重新确认](../../comet-classic/reference/decision-point.md#需求变化后的重新确认)，说明变化、验收影响、保留成果和重做步骤，再展示完整当前方案。当前方案至少包含：
+When reconfirming changed requirements or acceptance, first read [reconfirmation after requirement changes](../../comet-classic/reference/decision-point.md#reconfirmation-after-requirement-changes). Explain changes, acceptance impact, retained work, and repeated steps, then show the complete current proposal. The current proposal must cover:
 
-- 采用的技术方案
-- 关键取舍与风险
-- 测试策略
-- 如有 Spec Patch，列出将回写的 delta spec 变更
+- Selected technical approach.
+- Key tradeoffs and risks.
+- Test strategy.
+- Any Spec Patch changes to write back to delta specs.
 
-以单选题给出以下三个选项：
+Offer these three options as a single-choice question:
 
-- **确认本设计**：以该设计继续 Step 2
-- **要求调整**：继续 brainstorming 迭代，直到用户确认修改后的方案
-- **暂缓确认**：保留 brainstorming 检查点和方案，不创建最终 Design Doc、不推进阶段，留待后续再确认
+- **Approve the design**: continue to Step 2 with this design.
+- **Request changes**: continue brainstorming until the user confirms the revised design.
+- **Defer confirmation**: keep the brainstorming checkpoint and design proposal without creating the final Design Doc or advancing; the user confirms in a later invocation.
 
-用户确认本设计后，才继续 Step 2。若用户要求调整，继续 brainstorming 迭代，直到用户确认。
+Continue to Step 2 only after the user approves. If the user requests changes, continue brainstorming until they confirm the revised design.
 
-### 1d. 保存已确认的设计摘要
+### 1d. Save the Confirmed Design Summary
 
-用户确认设计方案后、创建 Design Doc 前，创建或更新上述检查点文件，将摘要整理为用户最终确认的方案：
+After confirmation and before creating the Design Doc, create or update the checkpoint with the user's confirmed design.
 
-使用文件工具确保 `<classic-change-dir>/.comet/handoff/` 存在；不要依赖 POSIX 专用目录命令。
+Use file tools to ensure `<classic-change-dir>/.comet/handoff/` exists; do not depend on POSIX-only directory commands.
 
-`<classic-change-dir>/.comet/handoff/brainstorm-summary.md` 结构：
+Structure of `<classic-change-dir>/.comet/handoff/brainstorm-summary.md`:
 
 ```markdown
 # Brainstorm Summary
@@ -108,84 +108,84 @@ brainstorming 产出设计方案后，**必须按 `comet-classic/reference/decis
 - Change: <change-name>
 - Date: <YYYY-MM-DD>
 
-## 确认的技术方案
+## Confirmed Technical Approach
 
-<用户确认的方案摘要>
+<Summary of the approach confirmed by the user>
 
-## 关键取舍与风险
+## Key Tradeoffs and Risks
 
-<主要取舍和风险>
+<Main tradeoffs and risks>
 
-## 测试策略
+## Test Strategy
 
-<测试方法概述>
+<Overview of the test approach>
 
 ## Spec Patch
 
-<将回写的 delta spec 变更，无则写"无">
+<Delta spec changes to write back, or "None">
 ```
 
-**上下文压缩说明**：brainstorm-summary.md 用于在中断后恢复讨论；主动式压缩应等正式设计、状态和 handoff 都保存到文件后再进行。此前如果上下文已被压缩，按需加载以下文件，再继续 Step 2：
+**Context compression**: Use brainstorm-summary.md to resume interrupted discussions. Defer proactive compression until the formal design, state, and handoff are saved. If compression has already occurred, load the following as needed before continuing to Step 2:
 
-- `<classic-change-dir>/.comet/handoff/brainstorm-summary.md`
-- 按当前任务读取原 proposal、设计、tasks 与相关 Spec；可选交接稿只用于帮助阅读
+- `<classic-change-dir>/.comet/handoff/brainstorm-summary.md`.
+- Read the original proposal, design, tasks, and relevant Specs needed for this task; an optional handoff view only aids reading.
 
-### 1e. 继续创建设计文档，暂不压缩上下文
+### 1e. Continue Writing the Design Before Compressing Context
 
-`brainstorm-summary.md` 用于恢复进度，但 Design Doc 尚未保存时，不能主动丢弃当前设计上下文。直接进入 Step 2，等 Design Doc、状态和最新 handoff 都保存后，再执行上下文压缩。
+`brainstorm-summary.md` supports recovery, but do not proactively discard the design context before saving the Design Doc. Continue directly to Step 2 and compress only after the Design Doc, state, and latest handoff have been saved.
 
-### 2. 创建 Design Doc
+### 2. Create the Design Doc
 
-根据当前主会话中 brainstorming 对话的完整上下文，创建 Design Doc。
+Create the Design Doc from the full brainstorming context in the main session.
 
-设计应记录实现方案、真实取舍、影响和验证方式。Agent 判断是否充分；Runtime 只要求登记的文件存在、可读且非空。
+Record the implementation approach, actual tradeoffs, effects, and validation. The Agent judges sufficiency; Runtime requires the registered file to exist, be readable, and be nonempty.
 
-按以下顺序确定唯一的 `<design-doc-path>`：已有 `design_doc` 时沿用；否则优先使用 `<classic-change-dir>/design.md`，在同一文件中完善 Open 阶段的技术决策。只有项目已有约定要求单独的 Superpowers 文档时，才使用 `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`。此时，Open 的 design.md 只保留 schema 要求的摘要和正式设计链接，不复制详细技术内容。根据风险决定设计需要写多详细，不强制生成空章节或重复的备选方案。
+Choose one `<design-doc-path>`: preserve an existing `design_doc`; otherwise prefer `<classic-change-dir>/design.md` and extend the Open-stage technical decisions in place. Use `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md` only when an existing project convention requires a separate Superpowers document. In that case, Open's design.md keeps only the summary required by the schema and a link to the formal design, without duplicating technical detail. Match detail to risk instead of creating empty sections or repetitive alternatives.
 
-如需回写 delta spec（Spec Patch），同时编辑对应的 `specs/**/spec.md`。行为需求只在 spec 中维护；正式设计引用相关 capability/验收条款，不能创建第二份需求规格。
+Write any Spec Patch to the relevant `specs/**/spec.md` at the same time. Maintain behavioral requirements only in the spec. The formal design references the relevant capability or acceptance clauses and must not introduce another requirements specification.
 
-**上下文压缩恢复**：若上下文已被压缩，读取 `brainstorm-summary.md` 和 handoff，恢复设计讨论。用户尚未确认方案时，回到 Step 1b/1c 继续 brainstorming；用户已确认时，继续创建 Design Doc。brainstorm-summary.md 保存了恢复所需的摘要，但创建 Design Doc 时，还应结合恢复后的完整上下文。
+**After context compression**: Read `brainstorm-summary.md` and the handoff to restore the design discussion. If the user has not confirmed the proposal, return to Step 1b/1c. If they have, continue creating the Design Doc. The checkpoint supplies recovery details, but use the full restored context when writing the design.
 
-### 3. 更新 Comet 状态
+### 3. Update Comet State
 
-用户明确确认且正式设计已保存后，将 `data.artifactRefs.designDoc` 中的仓库相对路径用作 `<design-doc-ref>`。如果用户确认采用其他设计文件，则使用相对于 `projectRoot` 的路径。文件读写仍使用绝对路径 `<design-doc-path>`。运行以下命令，一次完成设计登记、必要的 handoff 更新和原有 Guard 检查：
+After explicit user confirmation and saving the formal design, use the repository-relative path from `data.artifactRefs.designDoc` as `<design-doc-ref>`. If the user confirmed another design file, use its path relative to `projectRoot`. File reads and writes still use the absolute `<design-doc-path>`. Register the design, refresh the handoff when needed, and apply the existing Guard checks in one command:
 
 ```bash
 comet state complete-design <name> --design-doc "<design-doc-ref>" --json
 ```
 
-只要 handoff 的任何来源发生内容变化，包括 proposal、design、任务含义、delta spec 或 OpenSpec metadata，都必须更新 handoff，不能只检查 Spec Patch；否则 design guard 会拒绝推进。只有所有来源内容都没有变化时，才跳过重新生成。单纯勾选任务完成状态不会改变需求 hash。状态文件会自动更新，无需手动编辑其他字段。
+Refresh the handoff whenever any source content changes, including proposal, design, task meaning, delta specs, or OpenSpec metadata; checking only Spec Patches is insufficient and the design guard will reject an outdated handoff. Skip regeneration only when all source content is unchanged. Checking task completion boxes alone does not change the requirements hash. Runtime updates state automatically; do not manually edit other fields.
 
-### 3a. 可选主动式上下文压缩
+### 3a. Optional Proactive Context Compression
 
-只在 **Design Doc 和状态记录已保存后**、进入 Build 前考虑主动式压缩。先确认原 Run、设计路径、用户决定和下一步可恢复，再继续。
+Consider proactive compression after the Design Doc and state records are saved, before Build. Confirm that the original Run, design path, user decisions, and next step can be recovered.
 
-- 上下文窗口确有压力且存在可调用的原生压缩机制时，可以触发一次，并在恢复提示中列出 change、下一步和需重新加载的 Design Doc/handoff 文件
-- 压缩只能由用户手动触发时，给出一次非阻塞建议并继续；**不得阻塞**、不得额外制造确认点
-- 不得用 shell 命令或摘要伪造上下文压缩
+- If context capacity is under pressure and a native compression mechanism is callable, invoke it once. Include the change, next step, and Design Doc/handoff files to reload in the recovery prompt.
+- If compression requires a manual user action, offer one nonblocking suggestion and continue. **Do not block** or create another confirmation step.
+- Do not fake context compression with shell commands or summaries.
 
-## 退出条件
+## Exit Conditions
 
-- Design Doc 已创建并保存
-- 交接引用同一 change 的原需求文件，原用户决定与 Run 可恢复
-- 如有新增功能或补充验收场景，OpenSpec delta spec 已创建或更新
-- `design_doc` 已写入 `.comet.yaml`
-- **阶段守卫**：运行 `comet guard <change-name> design --apply`，全部 PASS 后由守卫推进到 `phase: build`（此步骤更新 `phase` 字段，与 `auto_transition` 无关）
+- The Design Doc has been created and saved.
+- Handoff references this change original requirements, and the original user decisions and Run remain recoverable.
+- OpenSpec delta specs have been created or updated for any new capabilities or additional acceptance scenarios.
+- `design_doc` is recorded in `.comet.yaml`.
+- **Phase guard**: Run `comet guard <change-name> design --apply`. After all checks PASS, the guard advances to `phase: build`; this updates `phase` independently of `auto_transition`.
 
-Step 3 成功返回 `data.phase: build` 即已通过并应用 Guard，不重复执行。失败时处理 `data.issues`，保留成果并重试同一 complete-design。
+If Step 3 successfully returned `data.phase: build`, the Guard has already passed and been applied; do not run it again. On failure, address `data.issues`, preserve completed work, and retry the same complete-design command.
 
-## 上下文压缩恢复
+## Recovery After Context Compression
 
-按 `comet-classic/reference/context-recovery.md` 执行，phase 参数为 `design`。
+Follow `comet-classic/reference/context-recovery.md` with phase `design`.
 
-## 自动衔接下一阶段
+## Automatic Transition to the Next Phase
 
-按 `comet-classic/reference/auto-transition.md` 和成功结果中的 `agent.continuation` 继续，不再查询 next。只有丢失上下文后恢复任务、外部状态变化，或旧结果未提供下一步信息时，才重新读取：
+Follow `comet-classic/reference/auto-transition.md` and the successful result's `agent.continuation` without another next query. Query again only when resuming without context, external state changes, or an older response did not include the next action:
 
 ```bash
 comet state next <change-name>
 ```
 
-- `NEXT: auto` → 调用 `SKILL` 指向的 skill 进入下一阶段
-- `NEXT: manual` → 不调用下一 skill，按 `HINT` 交还控制权并结束当前调用；不再创建确认点
-- `NEXT: done` → 流程已完成，无需继续
+- `NEXT: auto` → Load the skill named by `SKILL` to enter the next phase.
+- `NEXT: manual` → Do not load the next skill. Return control using `HINT` and end this invocation without another confirmation.
+- `NEXT: done` → The workflow is complete.

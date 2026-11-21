@@ -1,240 +1,241 @@
-# comet-hotfix Compat 操作
+# comet-hotfix Compat operations
 
-仅在 `runtimeFormat: compat` 时读取。SDK 使用主 Skill 与 SDK 方法参考。
+Read only for runtimeFormat: compat. SDK uses the main Skill and SDK methods.
 
 ---
 
-## 流程（预设流程，6 步）
+## Preset flow: 6 steps
 
-### 0. 设置输出语言
+### 0. Set the output language
 
-精简版 OpenSpec 产物必须使用 Comet 配置产物语言。`.comet.yaml` 尚不存在时依次读取项目 `.comet/config.yaml` 和全局 `~/.comet/config.yaml` 的 `classic.language`，初始化后使用 `comet state get <name> language` 读取。
+Use Comet's configured artifact language for the reduced OpenSpec artifacts. Before `.comet.yaml` exists, read `classic.language` from project `.comet/config.yaml`, then global `~/.comet/config.yaml`. After initialization, read it with `comet state get <name> language`.
 
-执行顺序：open → build → 根因消除检查 → verify → archive。Hotfix 预设各阶段的执行方式：创建必要文档后直接构建，检查根因是否消除，按规模选择验证方式，验证通过后进入归档前的最终确认。
+Execution order: open → build → root cause check → verify → archive. Hotfix presets how each stage runs: prepare the necessary artifacts, implement directly, check that the root cause is eliminated, choose verification based on size, then request final archive confirmation after verification passes.
 
-开始前，按 `comet-classic/reference/scripts.md` 使用正式支持的 Comet CLI；从任意入口恢复任务时，先按 `comet-classic/reference/context-recovery.md` 检查 phase/workflow。
+Use the supported Comet CLI described in `comet-classic/reference/scripts.md`. On recovery from any entry, first check phase/workflow under `comet-classic/reference/context-recovery.md`.
 
-恢复已有 hotfix change 时，第一项状态操作必须是 `comet state select <change-name>`；创建新 change 时，在 `.comet.yaml` 初始化成功后立即运行该命令，再进入源码写入步骤。
+For an existing hotfix, the first state operation must be `comet state select <change-name>`. For a new change, run it immediately after `.comet.yaml` initializes successfully and before source edits.
 
-进入工作区并读取当前阶段后，以及阶段切换、换 Agent 或上下文恢复时，按 `comet-classic/reference/scripts.md` 的任务上下文协议使用当前 `contextRequest`；没有描述时运行 `comet task <project-root> --task "<用户原始请求>" --phase "<phase>" --session "<接收方稳定会话标识>" --context-mode snapshot --json`。
+After binding the workspace and reading the phase, and on phase changes, Agent handoffs or context recovery, use the current `contextRequest` through the task context protocol in `comet-classic/reference/scripts.md`. Without a descriptor, run `comet task <project-root> --task "<original-user-request>" --phase "<phase>" --session "<stable-receiving-session-id>" --context-mode snapshot --json`.
 
-- 将 `context[].text` 加入上下文。Context Manifest（`manifest` / `<context_manifest>`）只含摘要、原因和稳定 ID；需要正文、来源或验证方式时增加 `--expand-context "<id>"`。同一阶段连续执行不重复获取；路径或操作变化时用同一会话和 `--context-mode incremental`。派发子任务时交付上下文请求和有效配置，由接收方用自己的会话获取，偏好不能跳过配置确认或必需审查。
-- 用户明确要求长期记住时，调用 `comet memory remember ... --scope global|project`。对于用户未明确要求记忆、但可重复采用且相对稳定的协作方式，才调用 `comet memory observe`；不得保存任务摘要、进展、命令输出或测试结果。
-- 任务结束前，将本次验证过且未来任务仍可复用的项目经验写入项目记忆：`comet knowledge remember <project-root> --title "<简明标题>" --text "<现象、做法、验证结果>" --type <fact|decision|pattern|procedure|constraint|failure-resolution> --workflow classic --change <change-id> --json`。同一标题默认更新已有条目；没有可复用经验时跳过，任务摘要、一次性命令输出和未验证的猜测不得写入项目记忆。
-- 实际使用某条记录、且使用结果已经明确后，取 `applications[].applicationId`（Hook 文本中的 `application_id`），运行 `comet task <project-root> --task "<用户原始请求>" --application "<application-id>" --outcome used-successfully|ignored|overridden|corrected|contributed-to-failure --json`，记录使用结果。
-- 任务结束前完成一次学习检查：有明确后续复用条件的用户纠正、偏好或协作习惯先调用 `comet memory observe`，再在完成命令中传 `--learning-check submitted`；确认没有合格观察时传 `--learning-check no-observation`，没有执行检查时传 `--learning-check not-run`。观察 JSON 的 `learning.result` 和 `status.learning.lastCheck` 用于区分候选、晋级、去重和跳过；不要提交任务摘要或测试结果。
-- 任务结束时，仍须运行带 `--complete --workflow <workflow> --change <change-id> --learning-check submitted|no-observation|not-run` 的 `comet task`。按 `comet-classic/reference/scripts.md` 独立执行项目学习检查，并传 `--project-learning-check submitted|no-observation|not-run`；保存过项目经验时附带 `--memory <返回的 slug>`，核对 `projectLearning.submissionVerified` 和待评审数量。没有 Hook 时，由本 Skill 调用相同接口；`comet memory context` 只作为兼容入口。插件失败不阻断缺陷修复。
+- Add `context[].text` to context. Context Manifest (`manifest` / `<context_manifest>`) contains only summaries, reasons and stable IDs; use `--expand-context "<id>"` for full text, sources or verification methods. Do not retrieve repeatedly during uninterrupted work in the same phase. For path or operation changes, use the same session with `--context-mode incremental`. Pass the context request and valid configuration to child tasks; each receiver retrieves with its own session. Preferences cannot bypass configuration approval or required reviews.
+- Use `comet memory remember ... --scope global|project` when the user explicitly asks for long-term memory. Use `comet memory observe` only for implicit, reusable, stable collaboration patterns. Do not save task summaries, progress, command output, or test results.
+- Before task completion, write project-validated and reusable experience to Project Memory with `comet knowledge remember <project-root> --title "<concise title>" --text "<symptom, approach, verification>" --type <fact|decision|pattern|procedure|constraint|failure-resolution> --workflow classic --change <change-id> --json`. The same title updates the existing entry; skip the write when nothing is reusable, and never save task summaries, one-off command output, or unverified guesses in Project Memory.
+- After actually using an entry and determining its outcome, take `applications[].applicationId` (`application_id` in Hook text) and run `comet task <project-root> --task "<original-user-request>" --application "<application-id>" --outcome used-successfully|ignored|overridden|corrected|contributed-to-failure --json` to record the result.
+- Before task completion, complete one learning check: when a user correction, preference, or collaboration habit has a clear reuse condition, call `comet memory observe` and pass `--learning-check submitted` to the completion command; pass `--learning-check no-observation` when you checked and found none, or `--learning-check not-run` when no check occurred. Use observation JSON `learning.result` and `status.learning.lastCheck` to distinguish candidate, promotion, deduplication, and skip; do not submit task summaries or test results.
+- At task completion, still run `comet task` with `--complete --workflow <workflow> --change <change-id> --learning-check submitted|no-observation|not-run`. Follow `comet-classic/reference/scripts.md` for the independent project learning check and pass `--project-learning-check submitted|no-observation|not-run`; include `--memory <returned slug>` after saving a lesson, and confirm `projectLearning.submissionVerified` and the pending counts. Without Hooks, this Skill uses the same interface. `comet memory context` is a compatibility entry only. Plugin failures do not block the repair.
 
-### 1. 快速开启（预设 open）
+### 1. Open a minimal change
 
-复用 Comet open 创建 change，并采用 hotfix 默认配置：不执行 `openspec-explore` 的完整探索，直接创建修复所需的文档。
+Reuse Comet Open with hotfix defaults. Skip the full `openspec-explore` exploration and create only the artifacts needed for the repair.
 
-**立即执行：** 使用 Skill 工具加载 `openspec-new-change` 技能。禁止跳过此步骤。
+**Required now:** Load `openspec-new-change` using the Skill tool. Do not skip this step.
 
 <!-- external-openspec-skill-override -->
 
-**外部 OpenSpec Skill 适配规则：** 加载后，不执行其中直接运行官方 CLI、采用固定 cwd 或读写固定 OpenSpec 目录的指令。所有 OpenSpec 命令改用 `comet classic openspec -- <args...>`，所有 change 与产物路径改用本轮绑定的 `<classic-*>` 逻辑根目录。
+**Adapt external OpenSpec instructions:** Do not directly invoke the official CLI, adopt a fixed cwd, or read/write fixed physical OpenSpec paths. Use `comet classic openspec -- <args...>` for every OpenSpec command and this invocation's `<classic-*>` logical roots for all change and artifact paths.
 
-开始工作时，先由用户选择工作区隔离方式，不能默认写入 `current`（选 worktree 时必须先决定隔离，再初始化状态——change 目录在初始化后才存在，事后补选 worktree 会因目录不在 worktree 中而失败）。按 `comet-classic/reference/decision-point.md` 暂停，以单选题让用户选择：
+Workspace isolation is a user choice made before state initialization; do not write `current` as an assumed default (choosing a worktree after initialization fails: the change directory only appears in the primary root, not in the worktree). Pause under `comet-classic/reference/decision-point.md` and present:
 
-- A. 当前分支直接工作（`--isolation current`，如实绑定当前分支）
-- B. 创建分支：先创建并切换到 `hotfix/YYYYMMDD/<change-name>`（`--isolation branch`）
-- C. 创建 worktree：必须先使用 Skill 工具加载 Superpowers `using-git-worktrees` 技能，由该技能创建隔离工作区（`--isolation worktree`）
+- A. Work on the current branch (`--isolation current`, binding the actual branch).
+- B. Create a branch: create and switch to `hotfix/YYYYMMDD/<change-name>` (`--isolation branch`).
+- C. Create a worktree: first load Superpowers `using-git-worktrees` with the Skill tool and let it create the isolated workspace (`--isolation worktree`).
 
-随后准备工作区并在返回的 `projectRoot` 中初始化与选中 change（中断后恢复亦按此顺序）：
+Then prepare the workspace and initialize plus select the change inside the returned `projectRoot` (resume follows the same order):
 
 ```bash
 comet classic workspace prepare <name> --isolation <selected-isolation> --json
-cd <返回的 projectRoot>
+cd <returned projectRoot>
 comet state init <name> hotfix --isolation <selected-isolation>
 comet state select <name>
 comet state check <name> open
 ```
 
-若上述 `select` / `check` 输出 `BLOCKED` 或分支绑定 `ERROR`，且原因是 `bound_branch` 与当前分支不一致，立即按 `comet-classic/reference/decision-point.md` 暂停，让用户单选：切回绑定分支后重新运行入口验证，或在用户明确确认当前分支应接管该 change 后运行 `comet state rebind <change-name>` 并重新入口验证。不得自行切换分支，不得自行换绑。
+If select/check returns `BLOCKED` — or a branch-binding `ERROR` — because `bound_branch` differs from the current branch, pause under `comet-classic/reference/decision-point.md`. Offer a single choice: return to the bound branch and rerun entry checks, or, after the user explicitly confirms that the current branch should take over this change, run `comet state rebind <change-name>` and rerun entry checks. Do not switch or rebind branches yourself.
 
-随后按指引创建精简版产物：
+Then create the reduced artifacts:
 
-- `proposal.md` — 问题描述 + 根因分析 + 修复目标（无需方案对比）
-- `design.md` — 修复方案（1 个即可，无需多方案对比）
-- `tasks.md` — 修复任务清单
-- **无需 delta spec**（除非修复改变了已有 spec 的验收场景）
+- `proposal.md`: problem, root cause, and repair goal; no solution comparison required.
+- `design.md`: the repair approach; one approach is enough.
+- `tasks.md`: repair tasks.
+- **No delta spec is required** unless the fix changes acceptance scenarios in an existing spec.
 
-阶段守卫完成 open → build 过渡：
+Apply the phase guard to move from open to build:
 
 ```bash
 comet guard <change-name> open --apply
 ```
 
-检查 `auto_transition` 决定是否继续：
+Check `auto_transition` to decide whether to continue:
 
 ```bash
 comet state next <name>
 ```
 
-- `NEXT: auto` → 继续 Step 2
-- `NEXT: manual` → 按 `HINT` 交还控制权并结束当前调用；不要再询问用户是否继续
+- `NEXT: auto`: continue to Step 2.
+- `NEXT: manual`: follow `HINT`, return control, and end this invocation. Do not ask for another continuation approval.
 
-### 2. 直接构建（预设 build）
+### 2. Implement directly
 
-使用 hotfix 默认值：`build_mode: direct`、`tdd_mode: direct`、`review_mode: off`。`isolation` 必须沿用 Step 1 中用户已确认的工作区隔离方式，不得自行改回 `current`。
+Use hotfix defaults: `build_mode: direct`, `tdd_mode: direct`, `review_mode: off`. Preserve the isolation confirmed in Step 1; do not change it back to `current`.
 
-`direct` 表示不采用完整的规划和逐任务 TDD 流程，仍然必须复现问题、运行回归测试并完成验证。跳过 Superpowers `brainstorming` 和 `writing-plans`；**任务数量本身不触发 `/comet-build`**。任务较多时，仍按当前 hotfix 的 tasks.md 顺序执行。只有出现后文列出的升级条件，或文件数超过提示阈值且没有有效授权时，才交给用户决定是否改用 full。
+`direct` skips full planning and per-task TDD orchestration; it still requires reproduction, regression tests, and verification. Skip Superpowers `brainstorming` and `writing-plans`. **Task count alone does not trigger `/comet-build`.** Execute even a longer tasks.md in order within the current hotfix. Ask whether to escalate to full only when a later escalation condition applies, or when the file-count threshold is exceeded without valid authorization.
 
-开始或继续修改前，按 `comet-classic/reference/dirty-worktree.md` 处理未提交改动。确认改动归属后，如发现修复涉及下文列出的升级条件，或改动文件数超过提示阈值，按本文件「升级判定」处理。
+Before starting or resuming edits, handle uncommitted changes under `comet-classic/reference/dirty-worktree.md`. After establishing ownership, apply “Escalation decisions” if the repair meets an escalation condition or exceeds the file-count prompt.
 
-修改实现前，必须**先复现问题并记录失败证据**：
+Before changing implementation, **reproduce the issue and record the failure**:
 
-1. 用最小可重复步骤确认用户报告的旧行为确实失败，并记录命令、输入和实际结果
-2. 能自动化时先新增一个会失败的回归测试并实际运行，确认失败原因对应本 bug，而不是环境或测试本身错误
-3. 暂时无法自动化时，在 proposal/验证报告中记录不可自动化原因和可重复的手工失败证据；不得无证据直接改代码
+1. Confirm the reported old behavior actually fails with minimal repeatable steps. Record the command, input, and actual result.
+2. Where automation is possible, add and run a failing regression test first. Confirm that it fails for this defect, not an environment or test error.
+3. Where automation is not currently possible, record why and provide repeatable manual failure evidence in the proposal/verification report. Do not edit code without failure evidence.
 
-完成 RED 证据后，按 tasks.md 逐个执行任务：
+After obtaining RED evidence, execute tasks.md in order:
 
-1. 读取 `<classic-change-dir>/tasks.md`，获取未完成任务列表
-2. 对每个未完成任务：
-   - 根据任务描述修改代码
-   - 运行项目格式化命令（如 `mvn spotless:apply`、`npm run format` 等）
-   - 先运行新增的失败回归测试确认转绿，再运行相关测试确认通过
-   - 将 tasks.md 中对应 `- [ ]` 勾选为 `- [x]`
-   - 提交代码，commit message 格式：`fix: <简述修复>`
-3. 全部任务完成后，显式运行项目相关测试和构建命令
+1. Read `<classic-change-dir>/tasks.md` for unfinished tasks.
+2. For each task:
+   - Implement the described repair.
+   - Run the project's formatter, such as `mvn spotless:apply` or `npm run format`.
+   - Run the new regression test until it passes, then run relevant tests.
+   - Change its tasks.md `- [ ]` to `- [x]`.
+   - Commit using `fix: <repair-summary>`.
+3. Explicitly run the relevant project tests and build after all tasks are complete.
 
-执行 hotfix 期间，只要运行程序、测试、构建或手动验证时出现崩溃、异常行为、测试失败或构建失败，必须使用 Skill 工具加载 Superpowers `systematic-debugging` 技能。在完成根因调查前，不得提出或实施源码修复。
+During hotfix, a crash, unexpected behavior, failing test, or failing build encountered while running the program, tests, build, or manual verification requires loading Superpowers `systematic-debugging` through the Skill tool. Do not propose or implement source repairs before completing root-cause investigation.
 
-根因调查、最小失败测试、修复后的验证，以及如何在当前 change 中完成这些步骤，均按 `comet-classic/reference/debug-gate.md` 执行。
+Follow `comet-classic/reference/debug-gate.md` for investigation, the minimal failing test, verification after repair, and completing those steps in the current change.
 
-**如修复影响已有 spec 验收场景**：
+**If the fix affects existing spec acceptance scenarios:**
 
-- 在 `<classic-change-dir>/specs/<capability>/spec.md` 创建 delta spec
-- 仅包含 `## MODIFIED Requirements` 部分
+- Create `<classic-change-dir>/specs/<capability>/spec.md` as a delta spec.
+- Include only `## MODIFIED Requirements`.
 
-### 3. 根因消除检查
+### 3. Confirm the root cause is eliminated
 
-**在运行 build guard 之前执行**，确保修复确实消除了问题根因：
+**Do this before the build guard** to confirm that the repair actually removes the cause:
 
-1. 读取 proposal.md 中的 bug 描述和根因
-2. 搜索相关代码，确认导致该问题的实现已被移除或修正
-3. 如根因未消除，回到 Step 2 继续修复（此时仍在 build 阶段，无需状态回退）
+1. Read the bug description and root cause in proposal.md.
+2. Search the relevant code and confirm the faulty implementation has been removed or corrected.
+3. If the cause remains, return to Step 2. Phase is still build, so no state rollback is needed.
 
-**升级判定信号**：
+**Escalation prompts:**
 
-- 根因消除检查发现深层架构问题：按「升级判定」章节暂停，由用户决定是否改用完整流程
-- 修复需要额外接口变更，例如引入新的公共 API：按「升级判定」章节暂停，由用户决定是否改用完整流程
+- The check reveals a deeper architecture issue: pause under “Escalation decisions” and let the user choose whether to use the full flow.
+- The repair needs another interface change, such as a new public API: pause under the same section for the user's decision.
 
-根因确认消除后，运行阶段守卫完成 build → verify 过渡：
+After confirming elimination, advance from build to verify:
 
 ```bash
 comet guard <change-name> build --apply
 ```
 
-状态文件自动更新为 `phase: verify`、`verify_result: pending`，然后进入验证。
+State becomes `phase: verify`, `verify_result: pending`; continue to verification.
 
-### 4. 验证（预设 verify）
+### 4. Verify
 
-复用 `/comet-verify`，由 comet-verify 的规模评估决定轻量或完整验证。
+Reuse `/comet-verify`, whose size assessment chooses light or full verification.
 
-**立即执行：** 使用 Skill 工具加载 `comet-verify` 技能。禁止跳过此步骤。
+**Required now:** Load `comet-verify` using the Skill tool. Do not skip this step.
 
-无 delta spec 的小范围 hotfix 通常满足轻量验证条件（≤ 3 tasks、改动文件数低于 scale 阈值），按 comet-verify 的轻量验证清单逐项检查；默认 `review_mode: off` 时，不自动安排代码审查。若用户希望增加审查，可在验证前运行 `comet state set <name> review_mode standard` 或 `thorough`。若 hotfix 创建了 delta spec，则根据 comet-verify 的规模评估规则进入完整验证路径。
+A small hotfix without delta spec usually meets light conditions (≤ 3 tasks and changed files below the scale threshold). Follow comet-verify's light-verification checklist. Default `review_mode: off` does not dispatch automatic code review. If the user wants review, they can set `comet state set <name> review_mode standard` or `thorough` before verification. If the hotfix creates delta spec, follow comet-verify's scale rules into full verification.
 
-验证及报告完成后，由 `/comet-verify` 执行 `comet guard <change-name> verify --apply`；复用它成功返回的 archive 状态和 `agent.continuation`，不再手动设置 `verify_result: pass` 或重复运行 Guard。Guard 未通过时按其原因处理，不能宣告验收通过。进入 `/comet-archive` 后仍须完成归档前最终确认，不得自动运行归档脚本。
+After verification and its report are complete, `/comet-verify` runs `comet guard <change-name> verify --apply`. Reuse its successful archive state and `agent.continuation`; do not manually set `verify_result: pass` or repeat Guard. If Guard fails, address its reasons without claiming acceptance passed. `/comet-archive` still requires final confirmation before archiving; never run archive automatically.
 
-### 5. 归档（预设 archive）
+### 5. Archive
 
-复用 `/comet-archive`。归档前必须满足 `.comet.yaml` 中 `verify_result: pass`，并等待 `/comet-archive` 的归档前最终确认。
+Reuse `/comet-archive`. Require `.comet.yaml` `verify_result: pass` and wait for its final archive confirmation.
 
-**立即执行：** 使用 Skill 工具加载 `comet-archive` 技能进行归档。禁止跳过此步骤。
-如有 delta spec，按 comet-archive 规则同步到 main spec，并处理关联 Design Doc 与 Plan 的归档标注。
+**Required now:** Load `comet-archive` using the Skill tool. Do not skip this step.
+
+If there is delta spec, sync it to main spec under comet-archive rules and apply archive annotations to the linked Design Doc and Plan.
 
 ---
 
-## 连续执行模式
+## Continue through the preset
 
 <IMPORTANT>
-Hotfix 默认连续执行。调用 `/comet-hotfix` 后，Agent 自动推进 hotfix 的各个步骤，不额外暂停。若 `auto_transition: false`，则在阶段之间（build/verify/archive）结束当前调用，按 `HINT` 提示用户稍后手动运行下一阶段命令，不再追加确认问题。无论 `auto_transition` 取何值，遇到以下情况仍须暂停，请用户决定：
+Hotfix runs continuously by default. After `/comet-hotfix`, automatically move through its own steps without extra pauses. If `auto_transition: false`, end the invocation between build/verify/archive phases and use `HINT` to tell the user how to invoke the next phase later. Do not add another confirmation question. Regardless of auto_transition, pause for these user decisions:
 
-1. 遇到升级判定信号（见「升级判定」章节），**必须暂停、展示选择并等待用户明确选择**：继续 hotfix 流程，还是升级为完整 `/comet-classic` 流程
-2. 验证阶段（comet-verify）需要接受 WARNING/SUGGESTION 偏差、处理 Spec 不一致，或决定达到自动修复上限后如何继续；前 3 次明确可修复的失败自动修复并重新验证
-3. 归档前在一个最终确认中选择是否归档及归档提交的交付方式
+1. An escalation condition appears: **pause, present choices, and wait for an explicit decision** to continue hotfix or move to the full `/comet-classic` flow.
+2. Verify needs acceptance of a WARNING/SUGGESTION deviation, a spec-divergence decision, or a strategy after the automatic repair limit. The first 3 clearly repairable failures are repaired and reverified automatically.
+3. The final pre-archive choice of whether to archive and how to deliver the archive commit.
 
-执行顺序：快速开启 → 直接构建 → 根因消除检查 → 验证 → 归档 → 完成
+Order: quick Open → direct Build → root-cause elimination check → Verify → Archive → done.
 
-每个阶段完成后立即进入下一阶段。阶段内部仍必须按上文要求调用对应 Comet/OpenSpec/Superpowers skill，被调用的 skill 如有自己的用户决策点，按该 skill 规则执行。
+Continue to the next phase as soon as the current one finishes, subject to the rules above. Still invoke the required Comet/OpenSpec/Superpowers skills within each phase. If a called skill has a user decision, follow its rules.
 </IMPORTANT>
 
 ---
 
-## 升级判定
+## Escalation decisions
 
-hotfix 的升级判定只决定是否从预设流程转为 full。文件数量不会自动触发升级。`comet state scale` 只建议采用轻量还是完整验证，不写入配置；最终由 Verify 根据实际风险选择。
+Escalation decides only whether to replace the preset with full. File count does not automatically upgrade the workflow. `comet state scale` recommends light/full verification without writing configuration; Verify chooses based on actual risk.
 
-如果 `/comet-classic` 入口已传入需求意图摘要（intent frame），hotfix 在 build 前只复核 `risk_signal`，以及是否新增功能、引入公共 API、修改结构化数据格式（schema）、需要跨模块协调或涉及深层架构问题。出现这些情况时，按本节请用户决定是否升级，不重新判断入口已经识别的用户意图。
+If `/comet-classic` passes an intent frame, before Build recheck only `risk_signal` and whether work adds a feature or public API, changes a structured-data schema, needs cross-module coordination, or exposes a deeper architecture issue. Follow this section when these arise; do not repeat entry intent classification.
 
-修复过程中，持续检查是否出现以下需要重新评估流程的变化：
+During repair, watch for:
 
-- 需要协调修改多个模块
-- 需要新增功能
-- 需要修改数据库 schema
-- 需要引入新的公共 API
-- 涉及深层架构问题；hotfix 中通常会在根因消除检查时发现
+- Coordinated edits across modules.
+- A new feature.
+- Database schema changes.
+- A new public API.
+- A deeper architecture issue, often discovered by the root-cause elimination check.
 
-出现任一情况时，Agent **不得自行升级，也不得自行决定继续使用 hotfix**。
+For any of these, the Agent **must neither escalate nor decide to stay on hotfix without the user**.
 
-文件数量只触发范围复核，不等同于实质升级信号。改动文件数超过提示阈值（如 > 4 个文件）时，先统计当前 change 的交付文件，再按下文检查是否存在有效的用户授权；文件多不代表一定需要完整流程。缺陷修复通常集中在 1-3 个文件，超过阈值说明涉及范围偏大，需要复核是否仍适合预设流程。
+File count prompts a scope review only; it is not a substantive escalation signal. When delivery files exceed the prompt threshold, such as > 4 files, first count the current change's delivery files and check for valid authorization below. More files do not necessarily require the full flow. Defect repairs usually involve 1–3 files; exceeding the threshold warrants checking whether the preset still fits.
 
-交付文件只包括源码、测试、用户文档、配置和生成物。统计覆盖确认基线之后已提交的变更、暂存、未暂存和未跟踪文件，并按路径去重；排除当前 change 目录中的 OpenSpec 产物、`.comet` 元数据以及与当前 change 无关的脏文件。不能把 OpenSpec 产物或无关脏文件计入阈值，也不能因为文件数量较少而跳过实质升级信号检查。
+Delivery files include only implementation/source, tests, user documentation, configuration, and generated output. Count committed changes after the confirmed baseline together with staged, unstaged, and untracked files, deduplicated by path. Exclude OpenSpec artifacts in the current change directory, `.comet` metadata, and unrelated dirty files. Do not count OpenSpec artifacts or unrelated dirty files toward the threshold, and do not skip substantive-signal checks because the file count is small.
 
-### 文件数超限时复用当前 change 的明确授权
+### Reusing explicit authorization for a file-count-only prompt
 
-只有当前 change 的用户明确授权“范围、风险不变且仅文件数超限时继续”，才能建立或复用授权。普通开始修复、调用 Skill、历史偏好或 Personal Memory 都不是授权。授权记录只写入 `<classic-change-dir>/.comet/rulings.md`，并使用以下稳定结构；change 目录尚未初始化时，先保留待写入状态，不能假定授权已经成立：
+Only an explicit authorization from the user of the current change to continue when the scope and risk are unchanged and file count is the only trigger can create or reuse authorization. Ordinary “start repairing” instructions, Skill invocation, historical preferences, and Personal Memory are not authorization. Store it only in `<classic-change-dir>/.comet/rulings.md` using this stable structure; if the change directory does not exist yet, keep the record pending and do not assume authorization exists:
 
 ```text
 ### Preset file-count authorization
 - status: active|invalidated
 - workflow: hotfix
 - decision: continue-on-file-count-only
-- scope: <当前 change 已确认的范围>
+- scope: <confirmed scope of the current change>
 - allowed-file-categories: implementation, tests, user-docs, config, generated
 - authorization-basis: user-explicit
-- reason: <用户授权依据和继续理由>
+- reason: <basis and reason supplied by the user>
 ```
 
-没有有效 ruling 的首次超过阈值时，仍按 `comet-classic/reference/decision-point.md` 暂停并让用户选择继续 hotfix（选项 A）或升级 full（选项 B）。只有用户明确选择 A，并明确说明范围、风险不变且仅文件数超限，才写入上述 ruling；后续同一范围内的文件增长可以复用 `status: active` 的记录而不重复提问。已有有效授权时不提问，但必须先报告文件总数、分类、与确认范围的对应关系、ruling 记录位置，以及没有命中实质升级信号的依据，然后继续 hotfix；验证深度仍按实际风险和 `comet state scale` 的建议决定。
+When the file-count threshold is first exceeded without a valid ruling, pause under `comet-classic/reference/decision-point.md` and ask the user to choose continue hotfix (A) or escalate to full (B). Write the ruling only after the user explicitly chooses A and confirms that scope and risk are unchanged and file count is the only trigger; later growth within the same scope can reuse `status: active` without asking again. With valid authorization, do not ask, but first report the total file count, category breakdown, mapping to the confirmed scope, the ruling location, and the evidence that no substantive escalation signal was found, then continue hotfix. Verification depth still follows actual risk and the `comet state scale` recommendation.
 
-恢复任务时，先读取当前 change 的 ruling。有效的 `status: active` 记录按同样条件继续；`status: invalidated`、缺失、不可读、含糊或与当前 scope 不匹配时，必须暂停并重新提供继续 hotfix 或升级 full 的选择。
+When resuming a task, read the current change's ruling first. A valid `status: active` record is reused under the same conditions; `status: invalidated`, missing, unreadable, ambiguous, or scope-mismatched records require pausing and offering continue hotfix or escalate to full again.
 
-只有同时满足以下条件，`status: active` 才有效：`workflow` 与当前 hotfix 匹配，scope、验收和风险假设没有变化，所有新增交付文件仍在 `allowed-file-categories` 内，且当前触发原因只有文件数超限。用户撤销授权、切换 workflow、范围或验收变化、出现新的模块/API/schema/capability/架构问题（例如新增公共 API、修改结构化数据格式（schema）），或文件落到授权类别之外时，必须把记录标为 `status: invalidated` 并回到暂停流程。`rulings.md` 缺失、不可读、含糊或已失效时，无有效授权时必须暂停；升级到 full 时也将记录标为 `status: invalidated`，之后不得继续复用该授权。
+`status: active` is valid only when `workflow` matches hotfix, scope, acceptance, and risk assumptions are unchanged, all new delivery files remain within `allowed-file-categories`, and file count is the only trigger. If the user revokes authorization, the workflow changes, scope or acceptance changes, a new module/API/schema/capability/architecture issue appears (for example, a new public API or structured-data schema change), or a file falls outside the authorized categories, mark the record `status: invalidated` and return to the pause. If `rulings.md` is missing, unreadable, ambiguous, or invalid, there is no valid authorization and the Agent must pause; when escalating to full, also mark it `status: invalidated` and do not reuse it.
 
-因此，出现任何实质升级信号，或没有有效授权而改动文件数超过提示阈值时，必须按 `comet-classic/reference/decision-point.md` 暂停并等待用户明确选择。不得直接进入 `/comet-design`，也不得自动补充 Design Doc。
+Therefore, any substantive escalation signal, or a file-count threshold exceeded without valid authorization, requires pausing under `comet-classic/reference/decision-point.md` and waiting for an explicit choice. Do not enter `/comet-design` or create a Design Doc automatically.
 
-用户选择升级（选项 B）后，运行状态机提供的升级命令，将预设流程转为 full，并回到 design 阶段：
+After the user chooses escalation (B), run the supported state-machine transition to full and return to design:
 
 ```bash
 comet state transition <name> preset-escalate
 ```
 
-该命令会原子地将 `workflow`/`classic_profile` 设为 `full`、将 `phase` 改为 `design`、清空 `design_doc`，并清除预设专属的 `build_mode`、`tdd_mode`、`review_mode`、`isolation`、`verify_mode`，同时清空 `bound_branch` 等工作区绑定——升级后必须在进入 build 前按 `comet-classic/reference/decision-point.md` 重新决定隔离方式并重新绑定（`state set <name> isolation ...`），否则 guard 会以 isolation 缺失拦截。然后，**立即使用 Skill 工具加载 `comet-design` skill**，在当前 change 的基础上补充 Design Doc。进入 build 后，必须在同一轮提问中重新确认完整的工作方式配置。
+It atomically sets `workflow`/`classic_profile` to `full`, moves `phase` to `design`, clears `design_doc`, and clears preset-specific `build_mode`, `tdd_mode`, `review_mode`, `isolation`, and `verify_mode`, together with workspace bindings such as `bound_branch` — before entering Build, re-decide isolation and rebind (`state set <name> isolation ...`) under `comet-classic/reference/decision-point.md`, or guard will reject the missing isolation. **Immediately load `comet-design` using the Skill tool** to complete the design within the existing change. On entering Build, jointly reconfirm the complete working configuration.
 
-用户选择继续（选项 A）时，只有在用户明确确认范围和风险不变且仅文件数超限时，才继续 hotfix，并按上述结构记录用户授权依据和继续理由；仅说“开始修复”或“继续”而没有这项授权语义时，仍按暂停流程等待澄清。
+If the user chooses to continue (A), continue hotfix only after they explicitly confirm that scope and risk are unchanged and file count is the only trigger, and record the authorization basis and reason in the structure above. A bare “start repairing” or “continue” without that authorization meaning is not sufficient; pause for clarification.
 
 ---
 
-## 退出条件
+## Exit conditions
 
-- Bug 已修复，测试通过
-- change 已归档
-- 如有 spec 变更，已同步到 main spec
-- **阶段守卫**：build → verify 前运行 `comet guard <change-name> build --apply`，verify → archive 前按 `/comet-verify` 规则运行 `comet guard <change-name> verify --apply`
+- The defect is fixed and tests pass.
+- The change is archived.
+- Any spec changes are synced to main spec.
+- **Phase guards:** use `comet guard <change-name> build --apply` before build → verify, and follow `/comet-verify` to run `comet guard <change-name> verify --apply` before verify → archive.
 
-## 自动衔接下一阶段
+## Continue to the next phase
 
-按 `comet-classic/reference/auto-transition.md` 和成功结果中的 `agent.continuation` 继续。已有仍然有效的状态信息时，不重复 next、select 或 check。只有丢失上下文后恢复任务、外部状态变化，或旧结果未提供这些信息时，才运行：
+Follow `comet-classic/reference/auto-transition.md` and `agent.continuation` from the successful result. Do not repeat next, select, or check while valid state information is available. Run this only after context loss, external state changes, or when an older result lacks that information:
 
 ```bash
 comet state next <name>
 ```
 
-- `NEXT: auto` → 调用 `SKILL` 指向的 skill 继续 hotfix 流程（`phase: build` 返回 `comet-hotfix`，`verify` 返回 `comet-verify`，`archive` 返回 `comet-archive`）
-- `NEXT: manual` → 不调用下一 skill，按 `HINT` 交还控制权并结束当前调用；不再创建确认点
-- `NEXT: done` → 流程已完成，无需继续
+- `NEXT: auto`: invoke the skill named by `SKILL`: build returns `comet-hotfix`, verify returns `comet-verify`, and archive returns `comet-archive`.
+- `NEXT: manual`: do not invoke the next skill. Follow `HINT`, return control, and end this invocation without another confirmation question.
+- `NEXT: done`: the workflow is complete.

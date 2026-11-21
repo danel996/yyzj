@@ -1,75 +1,75 @@
-# Comet 子代理开发规则
+# Comet Subagent Development Rules
 
-规范路径：`comet-classic/reference/subagent-dispatch.md`
+Canonical path: `comet-classic/reference/subagent-dispatch.md`
 
-在 `build_mode: subagent-driven-development` 下，或 autonomous 需要委派任务、安排审查时，读取本文件。前者先加载同名 Superpowers Skill，再执行这里的规则；autonomous 直接执行，不要求加载外部执行 Skill。执行方式、任务验收、复查次数上限和五阶段收尾仍由 Classic 规定。外部 Skill 完成任务后返回 comet-build，不再自行追加 final review，也不调用 finishing-a-development-branch。
+Read for `build_mode: subagent-driven-development`, or when autonomous needs delegation or review. The former loads the matching Superpowers Skill before applying these rules; autonomous applies them directly without an external execution Skill. Classic defines the execution method, task acceptance, recheck limits, and five-phase completion. External Skills return to comet-build after execution, without adding final review or invoking finishing-a-development-branch.
 
-## Runtime 与任务权威
+## Runtime and task authority
 
-SDK 与 Compat 共用本节的任务读取、稳定 ID、勾选和协调记录命令。它们只操作 `tasks.md`、计划中的任务显示及协调记录，不推进 Run、不提交检查、不批准阶段。SDK 的阶段、Action 和决定始终以当前 Run 为准；进度记录成功不等于 Build 完成，仍须使用当前 continuation 的完成命令。恢复时先读取 Run，再核对任务、平台会话与协调记录。
+Task reads, stable IDs, completion, plan synchronization, and coordinator checkpoints support SDK and Compat. These tools update tasks.md, mapped plan progress, and coordination records without advancing an SDK Run or replacing approvals and check receipts. On recovery, identify the current Run first, then reconcile the original platform sessions, tasks, and checkpoints. Finish Build through the current continuation.
 
-## 开始前核对任务
+## Check Tasks Before Starting
 
-1. 读取一次计划、确认的设计和 `comet state check <name> build --json` 返回的配置。范围、文件或配置变化后刷新相应材料。
-2. 开始前检查计划：它不能与规格、验收要求或全局约束冲突。能通过查看仓库解决的疑问自行调查；涉及目标或授权变化的问题，集中向用户询问。
-3. 优先使用本轮入口返回的任务摘要；需要逐项需求和 ID 时，才运行 `comet state tasks <name> --json`。任务完成状态只以 `tasks.md` 为准。根据依赖关系选择 task ID，不用行号、顺序或可能变化的标题匹配任务。
-4. `needsIds: true` 时运行 `comet state tasks <name> --assign-ids --json`，更新受影响的交接文件和计划中的任务对应关系。保留已有 ID。旧计划中仍有复选框时，按 context-recovery.md 核对实际实现、检查结果和审查记录，明确 ID 对应关系后再同步。不能因为未勾选就重复实施，也不能擅自丢弃旧计划中额外存在的实际任务。
+1. Read the plan, confirmed design, and configuration from `comet state check <name> build --json` once. Refresh relevant material after scope, file, or configuration changes.
+2. Perform one plan preflight: the plan must not contradict specifications, acceptance, or global constraints. Investigate questions answerable from the repository; batch user questions for conflicts affecting goals or authorization.
+3. Use the entry task summary first. Run `comet state tasks <name> --json` only for individual requirements and IDs. `tasks.md` is the sole completion authority; select task IDs by dependency, not line number, order, or mutable title.
+4. For `needsIds: true`, run `comet state tasks <name> --assign-ids --json` and refresh affected handoff and mappings. Preserve existing IDs. Reconcile legacy checkboxes with actual implementation, checks, and review under context-recovery.md, then synchronize explicit ID mappings. Unchecked items do not trigger reimplementation; genuine extra tasks are not silently discarded.
 
-主会话负责分配任务、整合改动和验收，不能与仍在工作的实现子代理（implementer）同时修改同一范围。subagent-driven-development 模式下，主会话不能代替子代理编写实现；autonomous 可以先明确收回已分配的任务、核对已有成果并保存检查点，再自行实施。确认改动已出现在当前工作区并验收通过后继续，不逐个任务询问。用户要求暂停、授权存在歧义，或出现下述阻塞情况时，停止受影响的工作。
+The main session coordinates dispatch, integration, and acceptance without concurrently editing an active implementer's scope. Under subagent-driven-development it does not implement tasks itself. Autonomous may implement after explicitly withdrawing delegation, inspecting existing work, and saving a checkpoint. Continue after work is visible in the current workspace and accepted, without asking between tasks. Stop affected work for a user-requested pause, unclear authorization, or the blockers below.
 
-## 如何分组和分配任务
+## Grouping and Assigning Tasks
 
-默认按可以独立验收的结果分配任务。同一模块中，使用相同局部上下文且依赖关系明确的关联任务，可以组成范围明确的一组任务，由同一个实现子代理连续完成。分配时明确 taskIds、允许修改的范围、执行顺序、验收要求和反馈时机。不要机械地限定为 2–3 个小任务，也不要向同一会话无限追加任务。
+Assign tasks by independently acceptable outcomes. Related tasks in the same module, with shared local context and known dependencies, may form a clearly scoped group completed consecutively by one implementer. Specify taskIds, allowed scope, execution order, acceptance requirements, and reporting times when assigning it. Do not mechanically limit groups to 2–3 small tasks or add tasks to one session indefinitely.
 
-任务分组不会改变任务 ID。仍须逐 ID 报告、验收和勾选，不能因一项通过就把整组标为完成。thorough 允许同一个实现子代理继续工作，但每个任务仍须独立审查。出现范围变化、依赖冲突或新风险时，暂停受影响的任务，先核对已完成部分，再调整后续任务安排；不能擅自追加任务。
+A task group does not change task IDs. Report, accept, and check off each ID; one passing task does not complete the whole group. thorough permits implementer reuse but retains independent per-task review. Pause affected tasks on scope changes, dependency conflicts, or new risks. Reconcile completed work before adjusting subsequent assignments; do not silently add tasks.
 
-同一组任务可以交给同一个实现子代理，修复优先返回原会话。出现以下任一情况时，先保存检查点，再停止复用该会话：任务跨模块或范围明显变化；上下文过多，无法可靠保留约束；会话无法恢复；连续两次反馈仍是同一阻塞，且没有新增实现或证据。恢复前先调查原因，只交接尚未完成的任务和反馈；不能无限新建会话反复审查。审查子代理（reviewer）始终独立于实现子代理，不能让负责实现的同一角色审查自己的代码。子代理不再向下派发任务，由主会话统一协调。
+Reuse an implementer within its assigned group; return fixes to the original session first. Save a checkpoint and end reuse when tasks cross modules or scope changes substantially, context pressure prevents reliable retention of constraints, the session cannot be recovered, or two consecutive reports repeat the same blocker without new implementation/evidence. Investigate before recovery and hand off only unfinished tasks and feedback. Do not create unlimited new sessions for repeated review. Reviewers remain independent of implementers; an implementer cannot review its own code. Subagents do not nest dispatch; the main session coordinates it.
 
-## 交接与证据
+## Handoff and Evidence
 
-给子代理的说明只包含当前任务需要的内容：task ID 与完整需求、计划和设计的引用、允许修改的范围、依赖的接口、配置中的产物语言、必须执行的检查，以及反馈格式。较长的需求、报告和审查反馈，通过外部 Skill 支持的文件方式交接；主会话只保留路径和必要摘要，不反复粘贴累计对话。模型沿用用户与平台配置，根据可用能力分配角色，不要求固定的模型名称。
+Send only what the current task needs: task ID and full requirement, plan/design references, allowed scope, dependency interfaces, configured artifact language, required checks, and the report format. Use file handoff supported by the external Skill for long requirements, reports, and feedback. Retain paths and necessary summaries in the main session rather than repeatedly pasting accumulated history. Follow user/platform model configuration and assign roles by available capabilities, not fixed model names.
 
-实现子代理返回 `DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT`，并逐 task ID 列出修改的文件、提交引用、检查命令与实际结果、未完成内容和发现的风险。它只负责实现和自测，不勾选任务。主会话确认文件和提交已出现在当前工作区后，才能验收；在隔离副本中完成的改动，必须先整合回来。
+Implementers report `DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT`, with files, commit references, check commands and actual results, unfinished work, and risk signals per task ID. They implement and self-test, but do not check off tasks. The main session confirms files and commits are visible in the current workspace before acceptance; integrate isolated copies first.
 
-若 `tdd_mode: tdd`，负责实现和修复的子代理必须提供实际执行的 RED 失败命令、GREEN 通过命令和结果摘要，并确认 RED 的失败原因正是待实现的行为。autonomous 无需加载外部 TDD Skill；其他策略在新的独立上下文中加载 test-driven-development，已有完整上下文时不重复加载。证据缺失时，只补充现在可以执行的验证，并如实说明历史证据缺口；不能回退代码伪造 RED。direct 不要求逐项提供 RED/GREEN，但仍须执行相关检查并保留缺陷回归证据。
+With `tdd_mode: tdd`, implementers and fix agents provide genuine, cause-matched RED failure and GREEN success commands and summaries. Autonomous does not require an external TDD Skill; other strategies load test-driven-development in the independent context. Do not reload intact context. Complete verifiable missing checks and honestly report historical gaps; never revert code to fabricate RED. Direct does not require per-task RED/GREEN, but still requires relevant checks and bug-regression evidence.
 
-## 风险与复查次数
+## Risk and Recheck Limits
 
-以下情况需要进一步检查风险：跨模块协调；认证、授权、加密、SQL、外部输入或凭证；并发、锁、共享可变状态；数据/schema 迁移；公共 API 变化；子代理返回 DONE_WITH_CONCERNS。主会话必须同时核对实际 diff 和子代理报告。改动超过 200 行时进一步检查复杂度，不能只凭行数判断风险。机械性改动或生成文件本身不导致升级，但其对应源码、安装行为和运行时接口要求仍须审查。
+Assess risk further for cross-module coordination; authentication, authorization, cryptography, SQL, external input or credentials; concurrency, locks, shared mutable state; data/schema migration; public API changes; or DONE_WITH_CONCERNS. The main session checks actual diff against self-report. More than 200 lines prompts complexity inspection but does not determine risk alone. Mechanical/generated changes do not automatically escalate; their source logic, installation behavior, and runtime interface requirements still require review.
 
-| `review_mode` | Build 任务审查                                                         | 修复后复查上限 |
-| ------------- | ---------------------------------------------------------------------- | -------------- |
-| `off`         | 不自动分配审查子代理                                                   | 0              |
-| `standard`    | 仅审查有风险的任务，由同一个审查子代理检查是否符合规格以及代码质量     | 1 轮           |
-| `thorough`    | 每个任务都由独立的审查子代理检查是否符合规格以及代码质量，并逐 ID 验收 | 2 轮           |
+| `review_mode` | Build Task Review                                                                              | Rereview Limit After Fixes |
+| ------------- | ---------------------------------------------------------------------------------------------- | -------------------------- |
+| `off`         | No automatic reviewer                                                                          | 0                          |
+| `standard`    | Risk tasks only; one reviewer checks specification compliance and code quality                 | 1 round                    |
+| `thorough`    | Independent review of specification compliance and code quality for each task, accepted per ID | 2 rounds                   |
 
-这里的安排取代外部 Skill 默认的审查步骤，不另外叠加一套审查。初审必须读取实际需求、diff 和证据，不能只看实现摘要。复查只覆盖未解决问题、修复及新增风险，不重新分析全部需求，也不重新计算已用复查次数。已经有可信检查结果时，先核对它是否仍适用；只有证据不足、输入发生变化或出现新风险时，才补充检查。
+These arrangements replace the external Skill's default review steps rather than adding another review process. Initial review reads actual requirements, diff, and evidence, not just implementation summaries. Rechecks cover unresolved findings, fixes, and new risks without repeating all requirement analysis or resetting rounds already used. Check whether trustworthy existing results still apply; add checks only for insufficient evidence, changed inputs, or new risks.
 
-审查子代理应保持独立判断，不能预先要求它忽略某类问题。CRITICAL/IMPORTANT 问题必须解决；达到复查次数上限后仍未解决的，记录为 `BLOCKED`，请用户决定下一步。`off` 不允许忽略测试失败、异常调试协议或用户明确要求。只有实际核对并证明现有实现已经满足要求，才能记录理由后关闭该问题，不能凭乐观推断判定通过。
+Reviewers remain neutral; do not prohibit findings in advance. Resolve CRITICAL/IMPORTANT issues; after exhausting rereview rounds, record `BLOCKED` and return the decision to the user. `off` does not waive test failures, the Debug Gate, or explicit user requests. Close a finding as already satisfied only after actual inspection, recording rationale rather than optimistic inference.
 
-## 验收任务并保存进度
+## Accept Tasks and Save Progress
 
-主会话按 context-recovery.md 的 schemaVersion:1 JSON 示例，使用 `comet state checkpoint <name> --file <json-path>` 保存协调状态。Runtime 检查数据后生成 Markdown，不手工维护 subagent-progress.md。读取结果为 `{checkpoint, stale}`；stale 时先核对实际成果。分配任务前、取得会话 ID 后，以及审查、验收或遇到阻塞时，都要保存记录。普通反馈可以合并保存，已验收的任务不重复分配。检查点不能作为另一套任务完成清单。
+Follow the schemaVersion:1 JSON example in context-recovery.md and save coordination with `comet state checkpoint <name> --file <json-path>`. Runtime validates and generates Markdown; do not manually maintain subagent-progress.md. Read `{checkpoint, stale}` and inspect actual work when stale. Persist before dispatch, after receiving the session ID, and at review/acceptance/blocked boundaries. Ordinary reports may be coalesced; never redispatch accepted members. Checkpoints are not a second completion list.
 
-不超出规格、可以撤回的实现决定可自主处理。把影响后续工作的决定、依据和关联 task ID 保存到 `<classic-change-dir>/.comet/rulings.md`，在外部 Skill 的临时文件被清理前，保存必要结论和证据引用。扩大范围、修改规格或验收要求、接受重要缺陷、安全例外，以及会改变外部系统的操作，仍需用户授权。不能仅依靠临时会话或外部 Skill 的内部目录恢复工作。
+Reversible implementation decisions within specifications may be made autonomously. Save decisions affecting subsequent work, their rationale, and task IDs in `<classic-change-dir>/.comet/rulings.md`; preserve necessary conclusions and evidence references before upstream temporary files are cleaned. Expanding scope, changing specifications or acceptance, accepting important defects, security exceptions, and external side effects still require user authorization. Temporary sessions or upstream internal directories cannot be the sole recovery source.
 
-逐项按配置验收后，使用本次读取的 revision 记录完成：
+After per-task acceptance under the configuration, use the inspected revision to record completion:
 
 ```bash
 comet state task-complete <name> <task-id> --json
 ```
 
-此命令只记录完成状态，不能替代验收。因需求变更而被拒绝时，重新读取任务和受影响的设计，核对实现是否仍符合要求，不能只换成新 revision 就盲目重试。仅更新完成状态不会改变 revision；命令支持幂等重试。按已有提交策略保存进度，不要求每个小任务都单独创建一次进度提交。
+This command records completion; it does not replace acceptance. If changed requirements cause rejection, reread tasks and affected design and reassess, rather than blindly retrying with a new revision. Completion-only changes do not alter revision; the command may be retried idempotently. Follow existing commit policy without mechanical per-microtask progress commits.
 
-所有任务验收完成后，立即返回 `comet-build` 执行退出检查。Build 不追加覆盖整个分支的审查；由 `comet-verify` 按 `review_mode` 完成唯一一次最终集成审查，再由 Archive 收尾。
+After all tasks are accepted, immediately return to `comet-build` exit checks. Build does not add a whole-branch reviewer; `comet-verify` performs the only final integrated review under review_mode, then Archive closes the workflow.
 
-## 中断恢复
+## Interrupted Recovery
 
-按 context-recovery.md 获取入口返回的最新状态信息；coordination 摘要不足时，才用 `comet state checkpoint <name>` 读取详情，必要时按引用读取 rulings。核对 revision、实际提交、文件和证据后，从原阶段继续，保留有效审查结果和已用复查次数。
+Obtain current entry state through context-recovery.md. Read `comet state checkpoint <name>` only when coordination summaries are insufficient; load referenced rulings as needed. Reconcile revision, actual commits, files, and evidence, then resume the original step with valid reviews and previously used recheck rounds intact.
 
-- 未勾选但已有实现的任务，先核对验收，不重复实现；已提交但未验收的任务保持未完成。
-- 一组任务中只恢复尚未验收的任务；已完成任务以 tasks.md 为准，旧计划中的对应复选框只同步显示状态。
-- 任务被删、改名或需求变化时先重新映射和判断影响；缺少映射不能猜成第一个未勾选任务。
-- 检查点缺失时先调查当前工作树和历史；仅对确认未实现的任务新建派发，不能把“无检查点”当作“无实现”。
-- 任务分配失败或会话不可用时，记录实际原因，停止对应任务的执行与审查，并按恢复流程处理；不能擅自改变用户选定的执行方式。
-- 全部任务完成时返回 `comet-build`，不恢复旧的 Build final-review/final-fix 状态。
+- For unchecked but implemented tasks, verify acceptance without reimplementing; committed but unaccepted tasks remain incomplete.
+- Restore only unaccepted tasks in the assigned group. tasks.md remains authoritative; mapped legacy plan checkboxes only display its completion state.
+- Reconcile mapping and impact when tasks are deleted, renamed, or changed. Missing mapping cannot be guessed as the first unchecked task.
+- If checkpoints are missing, inspect the working tree and history first. Dispatch implementation only for confirmed missing work; no checkpoint does not mean no implementation.
+- Record dispatch/session failures and stop the affected loop, then follow recovery without silently changing the selected strategy.
+- Return to comet-build when all tasks are complete; do not restore old Build final-review/final-fix states.

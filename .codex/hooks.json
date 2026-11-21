@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const r=require('node:child_process').spawnSync(process.execPath,JSON.parse(Buffer.from('WyJEOlxcY29kZVxceXl6alxcLmFnZW50c1xcc2tpbGxzXFxjb21ldFxcc2NyaXB0c1xcY29tZXQtaG9vay1yb3V0ZXIubWpzIiwiLS1wbGF0Zm9ybSIsImNvZGV4IiwiLS1wcm9qZWN0LXJvb3QiLCJEOlxcY29kZVxceXl6aiJd','base64').toString()),{stdio:'inherit'});process.exit(r.status??1)\""
+          }
+        ]
+      }
+    ]
+  }
+}

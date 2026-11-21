@@ -1,5 +1,5 @@
 interface:
-  display_name: 'Comet 手动代码审查'
-  short_description: '只读审查当前 change，报告问题及依据，不推进工作流'
+  display_name: 'Comet Manual Code Review'
+  short_description: 'Review the current change without writing or advancing workflow'
 policy:
   allow_implicit_invocation: false

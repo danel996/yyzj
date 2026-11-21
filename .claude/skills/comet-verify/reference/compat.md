@@ -1,202 +1,204 @@
-# comet-verify Compat 操作
+# comet-verify Compat operations
 
-仅在 `runtimeFormat: compat` 时读取。SDK 使用主 Skill 与 SDK 方法参考。
+Read only for runtimeFormat: compat. SDK uses the main Skill and SDK methods.
 
-## 前置条件
+## Prerequisites
 
-- 代码已提交（阶段 3 完成）
-- tasks.md 全部任务已完成
+- Code is committed; Phase 3 is complete.
+- Every task in tasks.md is complete.
 
-## 步骤
+## Steps
 
-### 0a. 设置输出语言
+### 0a. Set the output language
 
-验证报告使用本轮入口返回的 configuration.language，不再单独查询语言字段。
+Use configuration.language from this invocation's entry result for the report. Do not query the language field separately.
 
-### 0b. 入口状态验证（Entry Check）
+### 0b. Validate entry state
 
-按 `comet-classic/reference/scripts.md` 使用正式支持的 `comet` CLI，执行以下入口验证。从任意入口恢复任务时，先按 `comet-classic/reference/context-recovery.md` 检查恢复状态：
+Use the supported `comet` CLI in `comet-classic/reference/scripts.md` for these checks. When resuming from any entry, first follow `comet-classic/reference/context-recovery.md`:
 
 ```bash
 comet state select <change-name>
 comet state check <change-name> verify --json
 ```
 
-上一阶段 guard 已成功返回本阶段状态信息时，直接使用其中的状态与 `agent.continuation` 继续，不重复 select/check；恢复任务、工作区变化或外部状态变化时，才执行上述入口验证。根据入口返回的 layout、configuration、nextAction、任务信息和协作进度摘要继续。已有检查结果和集成审查仍然有效时，只补未完成的工作，不重新执行整个阶段。丢失上下文后恢复任务，需要完整记录时，使用 --recover --details --json。验证失败时，处理返回的具体原因。
+When the previous phase's guard already returned this phase's state, continue from that state and `agent.continuation` without repeating select/check; run the entry checks above only when resuming, after workspace changes, or after external state changes. Continue from the returned layout, configuration, nextAction, task information, and coordination summary. If checks and the integration review remain valid, finish only the missing work instead of rerunning the phase. After context loss, use --recover --details --json when full records are needed. Handle the reported cause of any failure.
 
-若上述 `select` / `check` 输出 `BLOCKED` 或分支绑定 `ERROR`，且原因是 `bound_branch` 与当前分支不一致，立即按 `comet-classic/reference/decision-point.md` 暂停，让用户单选：切回绑定分支后重新运行入口验证，或在用户明确确认当前分支应接管该 change 后运行 `comet state rebind <change-name>` 并重新入口验证。不得自行切换分支，不得自行换绑。
+If select/check returns `BLOCKED` — or a branch-binding `ERROR` — because `bound_branch` differs from the current branch, pause under `comet-classic/reference/decision-point.md`. Offer a single choice: return to the bound branch and rerun entry checks, or, after the user explicitly confirms that the current branch should take over this change, run `comet state rebind <change-name>` and rerun entry checks. Do not switch or rebind branches yourself.
 
-**按已记录结果继续**：`verify_result` 已为 `pass` 时，进入 archive；在归档提交和最终分支处理完成前，`branch_status` 保持 `pending`。`verify_result` 为 `pending` 时，先核对已有报告和检查结果，再从未完成的检查继续。
+**Continue from recorded results:** If `verify_result` is `pass`, proceed to archive. Keep `branch_status` at `pending` until the archive commit and final branch handling are complete. If `verify_result` is `pending`, inspect existing reports and results, then resume unfinished checks.
 
-丢失上下文后恢复任务时，按 `evidence.scopes` 处理：标记为 `revalidated` 的本地结果可以复用；标记为 `rerun-required` 的部分需要重新检查。已经完成且仍然有效的需求分析与审查，不重复执行。外部检查不能假定具有幂等性，也不能假定其环境一直不变。
+After context loss, follow `evidence.scopes`: reuse local results marked `revalidated`; rerun the parts marked `rerun-required`. Do not repeat completed requirements analysis or reviews that still apply. Do not assume external checks are idempotent or their environments remain unchanged.
 
-### 1. 改动规模评估
+### 1. Assess the change size
 
-执行规模评估：
+Run:
 
 ```bash
 comet state scale <change-name>
 ```
 
-脚本统计任务数、增量规格数和变更文件数，只返回 light/full 建议，不修改 `verify_mode`。使用 `--json` 读取 `data.recommendation`、`data.selected` 和 `data.metrics`。已有验证模式时保留；尚未选择时，根据风险确定模式，再用 `comet state set <change-name> verify_mode <light|full>` 明确记录。满足以下任一条件时，规模评估建议 full：任务数 > 3、delta spec 能力数 > 1、变更文件数 > 8。
+The script counts tasks, delta specs, and changed files, returning a light/full recommendation without changing `verify_mode`. Use `--json` for `data.recommendation`, `data.selected`, and `data.metrics`. Preserve an already selected mode. Otherwise, choose based on risk and record it with `comet state set <change-name> verify_mode <light|full>`. Scale recommends full if any of these hold: tasks > 3, delta-spec capabilities > 1, or changed files > 8.
 
-`comet state scale` 会自行从 plan 的 `base-ref` 解析提交基线，并在 plan 不可用时回退到状态中的 `base_ref`；Verify 不再重复读取 plan frontmatter 或手工拼接第二套规模评估。
+`comet state scale` resolves the baseline from the plan's `base-ref`, falling back to state `base_ref` when the plan is unavailable. Do not reread plan frontmatter or build a second scale calculation manually.
 
-验证开始前，按 `comet-classic/reference/dirty-worktree.md` 协议检查并处理未提交改动。verify 阶段的特殊处理：
+Before verification, inspect uncommitted changes under `comet-classic/reference/dirty-worktree.md`. Apply these Verify-specific rules:
 
-1. 未提交改动明确属于当前 change 时，将这些改动纳入本次验证；继续验证，但不在 verify 阶段修改或提交实现、测试、tasks、delta spec 或 Design Doc。纯文档编辑（comet-build 定义的中性文档集：仓库根目录的 Markdown 与 `LICENSE`/`NOTICE`/`AUTHORS`，以及 `docs/`、`doc/`、`documentation/`、`.github/` 下的 Markdown/`.txt`/`.rst`，OpenSpec 与 Superpowers 产物除外）可以在 verify 阶段正常完成——它们不是实现写入，默认不作废检查证据，也不需要 `verify-fail`
-2. 未提交改动只是 verify 本阶段的产物时，例如验证报告草稿，可以继续在 verify 阶段完成并记录状态
-3. 未提交改动表明代码已经实现、但 tasks.md 尚未勾选时，说明 build 的任务记录落后于实现；直接运行 `verify-fail` 返回 build，核对已有结果并更新任务状态，不得询问是否接受未完成任务
-4. 无法确认未提交改动的归属，或改动属于其他 change 时，按 dirty-worktree 协议说明为何需要停止；不要在尚未确定归属时让用户选择“继续/忽略”
+1. Include uncommitted changes clearly belonging to this change in the verification input. Continue verifying, but do not modify or commit implementation, tests, tasks, delta spec, or the Design Doc in Verify. Documentation-only edits (the neutral document set defined in comet-build: Markdown plus `LICENSE`/`NOTICE`/`AUTHORS` at the repository root, and Markdown/`.txt`/`.rst` under `docs/`, `doc/`, `documentation/`, `.github/`, excluding OpenSpec and Superpowers artifacts) may be completed normally in Verify — they are not implementation writes, they do not invalidate check evidence by default, and they do not require `verify-fail`.
+2. If uncommitted changes are Verify artifacts, such as a draft report, continue completing them and recording state in Verify.
+3. If implementation exists but tasks.md is unchecked, Build's task record is behind the code. Run `verify-fail` directly to return to Build, inspect evidence, and update task state. Do not ask whether to accept unfinished tasks.
+4. If ownership cannot be established or the changes belong to another change, report the stopping condition from dirty-worktree. Do not offer “continue/ignore” before ownership is known.
 
-需要回到 build 修复或补齐状态时运行：
-
-```bash
-comet state transition <change-name> verify-fail
-```
-
-**调整验证模式**：如 Agent 或用户认为自动评估结果不合适，可随时通过 `comet state set <change-name> verify_mode <light|full>` 修改验证模式。
-
-不能因为改动小就省略风险检查。涉及认证授权、数据迁移、并发、公共 API 或跨模块接口约定时，必须验证对应的风险场景；轻量验证无法覆盖时，改用 full。
-
-### 1b. 验证失败自动修复与例外决策
-
-验证失败时，读取最新入口返回的连续失败次数和 nextAction；只有字段缺失时，才查询 `comet state get <change-name> verify_failures`，不能把缺失当作零。前 3 次可修复的失败自动回到 build：先报告失败项，再运行 `comet state transition <change-name> verify-fail`，然后调用 `/comet-build`，只补未完成的实现、检查、审查或任务勾选，不重复已经完成的实施。
-
-报告必须列出：
-
-- 失败项
-- 是否属于 CRITICAL 或 IMPORTANT（构建失败、测试失败、安全问题、核心验收场景失败、简化代码审查发现的正确性/安全/边界问题）
-- 推荐处理方式
-
-**无法确定严重程度时**，使用较低级别。仅对构建失败、测试失败、安全问题使用 CRITICAL；明确影响核心验收或正确性的项使用 IMPORTANT；模糊或不确定的问题标为 WARNING 或 SUGGESTION。
-
-按以下方式处理：
-
-- **CRITICAL/IMPORTANT 或范围内可明确修复的问题**：未达到上限时，自动回到 build 修复；不额外询问“是否修复”，也不允许接受偏差
-- **WARNING/SUGGESTION 且修复会引入行为、范围或风险取舍**：按 `comet-classic/reference/decision-point.md` 让用户选择修复或接受偏差；接受时必须在验证报告中记录原因和影响范围
-- **WARNING/SUGGESTION 且修复安全、范围局部、不涉及取舍**：未达到上限时自动修复，不因级别较低而强制停顿
-
-只有接受 WARNING/SUGGESTION 偏差或第 4 次失败后的策略选择才是用户决策点。当前 `verify_failures >= 3` 时不得自动执行下一次 `verify-fail`；按协议只提供「继续修复」或「停止当前 workflow 并寻求外部决策」两个选项。用户选择继续后才记录下一次失败并回到 build。CRITICAL/IMPORTANT 始终不可豁免。
-
-### 2. 读取验证所需的产物
-
-按当前验收项读取需要的 OpenSpec 源文件和交接上下文。由 Agent 对照实际修改判断哪些检查仍然适用；文件变化不自动撤回验收。上下文缺失时补读源文件，不使用 hash、FRESH/STALE 或编辑复核记录证明内容。
-
-autonomous 直接按本 Skill 执行实际检查并记录结果，不强制加载外部验证 Skill；其他策略使用 Skill 工具加载 Superpowers `verification-before-completion`。任何策略都不能仅凭自评宣布验证通过。
-
-Verify 负责整个 change 的唯一最终集成代码审查。Build 只保留任务级或分段审查；在按 `verify_mode` 分支执行前，先对包含 Build 审查修复在内的最终 diff 执行一次集成审查：
-
-- `review_mode: off`：跳过自动代码审查，并在验证报告中记录原因
-- `review_mode: standard|thorough`：安排独立审查者（reviewer）审查整个 change，核对需求、实际代码差异、检查结果和修复情况，重点检查正确性、安全和边界条件。autonomous 无需外部审查 Skill，其他策略加载一次 requesting-code-review。已有审查覆盖当前最终 diff 且仍然有效时，直接复用；输入变化后只补查受影响的部分，不无条件重做整轮。无法进行独立审查时停止，不能用实现代理（implementer）的自评代替
-
-集成审查发现 CRITICAL/IMPORTANT 问题时按 Step 1b 返回 Build；非 CRITICAL 偏差按 Step 1b 的取舍规则处理。然后按 `verify_mode` 分支执行：
-
-### 2a. 轻量验证（小改动）
-
-按以下 7 项进行检查：
-
-1. tasks.md 全部任务已完成 `[x]`
-2. 改动文件与 tasks.md 描述一致（`git diff --stat` / `git diff --cached --stat` / `git diff --stat <base-ref>...HEAD` 对照 tasks 内容）；中性文档集内的纯文档编辑在对照结果旁说明即可，不作为实现不一致处理
-3. 编译通过（由 Agent 核对已有 Build 结果是否适用；失效时补跑）
-4. 相关测试通过
-5. 无明显安全问题（无硬编码密钥、无新增 unsafe 操作）
-6. 最终集成代码审查已通过，或非 full autonomous 的 `review_mode: off` 跳过原因已记录；full autonomous 不允许跳过独立审查
-7. 核心成功场景、关键失败和边界场景，以及本次涉及的高风险功能要求均已验证通过；小改动也不可省略
-
-按[普通命令与检查](../../comet/reference/platform-execution.md)使用平台工具执行普通命令、核对原任务与副作用、判断结果是否适用，并提交实际报告。Comet 不重复执行检查，不维护普通命令的内容快照、进程监管或恢复机制。 light/full 均覆盖各自验收要求。Build 结果仍适用时直接引用，不凭旧对话中的“通过”跳过。失败、超时、未执行和未知结果分别说明。报告路径用 `comet state set <change-name> verification_report <report-ref>` 登记。
-
-集成代码审查的输入限定为本次改动 diff、tasks.md 和必要测试结果；它不替代 spec 覆盖率、Design Doc 一致性或漂移检查。`review_mode: off` 只跳过自动 code review，不跳过构建、测试、安全检查或异常调试协议。
-
-**通过标准**：7 项全部 OK，无 CRITICAL 或 IMPORTANT 问题。
-
-**不通过时**：报告失败项并按 Step 1b 分类。未达到自动修复上限且问题必须或适合修复时，直接执行以下命令回到 build 阶段，然后调用 `/comet-build`：
+To return to Build for repairs or missing state:
 
 ```bash
 comet state transition <change-name> verify-fail
 ```
 
-**报告格式**：简表列出 7 项检查结果、证据引用及 PASS/FAIL。
+**Adjust verification mode:** If the Agent or user considers the automatic recommendation unsuitable, change the mode with `comet state set <change-name> verify_mode <light|full>`.
 
-**跳过项**（不在轻量验证中检查）：
+Small changes do not waive risk checks. Authentication/authorization, data migrations, concurrency, public APIs, and cross-module interface requirements need their relevant risk scenarios verified. Use full when light cannot cover them.
 
-- 逐条统计全部规格场景的覆盖情况（核心和高风险场景仍必查）
-- 深入比对实现与 Design Doc 的一致性
-- 不影响正确性、安全或边界条件的代码写法一致性建议
-- 检查 delta spec 与 Design Doc 是否已不一致
+### 1b. Repair verification failures and handle user decisions
 
-### 2b. 完整验证（大改动）
+On failure, read the consecutive failure count and nextAction from the latest entry. Query `comet state get <change-name> verify_failures` only if the field is missing; do not treat a missing field as zero. Automatically return to Build for the first 3 repairable failures: report the failure, run `comet state transition <change-name> verify-fail`, then invoke `/comet-build` to finish only missing implementation, checks, reviews, or task marks. Do not repeat completed work.
 
-当规模评估结果为"大"时：
+Report:
 
-**立即执行：** 使用 Skill 工具加载 `openspec-verify-change` 技能。禁止跳过此步骤。
+- The failed items.
+- Whether they are CRITICAL or IMPORTANT: build/test failures, security issues, core acceptance failures, or correctness/security/edge-case issues from the simplified code review.
+- The recommended response.
+
+**When severity is uncertain**, use the lower level. Use CRITICAL only for build failures, test failures, or security issues. Use IMPORTANT for definite effects on core acceptance or correctness. Mark vague or uncertain issues WARNING or SUGGESTION.
+
+Handle them as follows:
+
+- **CRITICAL/IMPORTANT or a clearly repairable in-scope issue:** return to Build automatically while below the limit. Do not add “should I fix it?” approval or allow the deviation to be accepted.
+- **WARNING/SUGGESTION whose fix changes behavior, scope, or risk tradeoffs:** follow `comet-classic/reference/decision-point.md` and let the user choose repair or acceptance. Record the reason and affected scope if accepted.
+- **WARNING/SUGGESTION with a safe, local fix and no tradeoff:** repair automatically while below the limit; low severity alone does not require a pause.
+
+Accepting WARNING/SUGGESTION deviations or choosing a strategy after the fourth failure requires a user decision. When current `verify_failures >= 3`, do not automatically run another `verify-fail`. Offer only “Continue repairing” or “Stop this workflow and seek an external decision.” Record the next failure and return to Build only after the user chooses to continue. CRITICAL/IMPORTANT findings can never be waived.
+
+### 2. Read the artifacts needed for verification
+
+When verification needs OpenSpec artifacts, use the handoff status already returned by entry. Run this only if entry lacks the current comparison:
+
+The Agent reads the current requirements, implementation and actual check results and decides which checks remain applicable. File edits do not automatically withdraw approval or require revalidation. After context loss, reload the required source text; a handoff summary cannot replace unread acceptance criteria.
+
+Autonomous executes the actual checks and records results through this Skill without requiring another verification Skill; other strategies load Superpowers verification-before-completion. Self-assessment alone cannot establish success.
+
+Verify owns the single final integration code review for the whole change. Build retains task or section reviews. Before selecting the verify_mode branch, review the final diff including Build review fixes:
+
+- With review_mode off, record why automatic code review was skipped.
+- With review_mode standard or thorough, use an independent reviewer to examine requirements, actual diffs, checks and fixes, focusing on correctness, security and edge cases. Autonomous needs no external review Skill; other strategies load requesting-code-review once. Reuse a still-applicable review covering the final diff and inspect only affected parts after input changes. Stop if independent review is unavailable; the implementer's self-review cannot replace it.
+
+Return CRITICAL/IMPORTANT findings to Build under Step 1b. Handle other deviations under the same decision rules, then select the verification mode.
+
+### 2a. Light verification
+
+Check all 7 items:
+
+1. Every tasks.md task is completed `[x]`.
+2. Changed files match tasks.md; compare task content against `git diff --stat` / `git diff --cached --stat` / `git diff --stat <base-ref>...HEAD`. Documentation-only edits in the neutral document set are reported next to the comparison instead of being treated as an implementation mismatch.
+3. Compilation passes; the Agent judges whether Build results still apply and reruns only invalidated checks.
+4. Relevant tests pass.
+5. No obvious security issues, such as hard-coded secrets or new unsafe operations.
+6. Final integration review passes, or its omission under non-full-autonomous `review_mode: off` is recorded. Full autonomous cannot skip independent review.
+7. Core success, important failure/edge cases, and the high-risk requirements affected by this change all pass. Small changes may not omit these.
+
+Follow [ordinary commands and checks](../../comet/reference/platform-execution.md). Use platform tools, inspect original tasks and side effects, judge result applicability, and submit actual reports. Comet does not repeat checks or maintain ordinary-command content snapshots, supervision, or recovery. Light and full verification retain their acceptance requirements. Reference applicable Build results directly. Describe failures, timeouts, omitted checks, and unknown results separately. Register the report with `comet state set <change-name> verification_report <report-ref>`.
+
+The integration review uses this change's diff, tasks.md, and necessary test results. It does not replace spec coverage, Design Doc consistency, or divergence checks. `review_mode: off` skips only automatic code review, not builds, tests, security checks, or the debugging protocol.
+
+**Pass criteria:** all 7 items pass, with no CRITICAL or IMPORTANT issues.
+
+**On failure:** report and classify under Step 1b. If repair is required or suitable and the automatic limit has not been reached, return to Build and invoke `/comet-build`:
+
+```bash
+comet state transition <change-name> verify-fail
+```
+
+**Report:** use a compact table for all 7 results, evidence references, and PASS/FAIL.
+
+**Not included in light verification:**
+
+- A scenario-by-scenario coverage count for all specs; core and high-risk scenarios remain mandatory.
+- Detailed comparison of implementation against the Design Doc.
+- Code-pattern consistency suggestions unrelated to correctness, security, or edge cases.
+- Delta-spec/Design-Doc divergence detection.
+
+### 2b. Full verification
+
+When the size assessment selects a large change:
+
+**Required now:** Load `openspec-verify-change` using the Skill tool. Do not skip this step.
 
 <!-- external-openspec-skill-override -->
 
-**外部 OpenSpec Skill 适配规则：** 加载后只采用其验证方法。直接运行官方 CLI、采用固定 cwd 或读写固定 OpenSpec 目录的指令，都必须改为通过 `comet classic openspec -- <args...>` 执行，并使用路径解析器返回的 `<classic-*>` 逻辑根目录。
+**Adapt external OpenSpec instructions:** Use its verification method only. Replace direct official CLI calls, fixed cwd, and fixed physical OpenSpec paths with `comet classic openspec -- <args...>` and resolver-provided `<classic-*>` logical roots.
 
-技能加载后，按其指引验证。检查项：
+Follow the skill and check:
 
-1. tasks.md 全部任务已完成（`[x]`）
-2. 实现符合 `<classic-change-dir>/design.md` 高层设计决策
-3. 实现符合 Design Doc（`docs/superpowers/specs/` 下的技术设计文档）
-4. 能力规格场景全部通过
-5. proposal.md 目标已满足
-6. delta spec 与 design doc 无矛盾（若 Build 阶段有增量修改 spec，检查 design doc 是否有对应记录）
-7. `docs/superpowers/specs/` 关联的设计文档可定位（文件存在且与当前 change 相关）
+1. Every tasks.md task is completed `[x]`.
+2. Implementation follows the high-level decisions in `<classic-change-dir>/design.md`.
+3. Implementation follows the Design Doc, the technical design document under `docs/superpowers/specs/`.
+4. All capability-spec scenarios pass.
+5. proposal.md goals are met.
+6. Delta spec and Design Doc do not conflict; if Build updated the spec, check for corresponding design records.
+7. The linked design document under `docs/superpowers/specs/` exists and belongs to this change.
 
-验证不通过时：报告缺失项并按 Step 1b 分类。未达到自动修复上限且缺失项可在当前 change 内补齐时，直接执行以下命令回到 build 阶段，然后调用 `/comet-build`：
+On failure, report missing items and classify them under Step 1b. If they can be completed within this change and the automatic repair limit has not been reached, return to Build and invoke `/comet-build`:
 
 ```bash
 comet state transition <change-name> verify-fail
 ```
 
-**Spec 漂移处理**（用户决策点）：
+**Resolve spec divergence with the user:**
 
-- 若检查项 6 发现矛盾（delta spec 有内容但 design doc 未体现），**必须以单选题形式暂停、展示处理方式并等待用户选择**，不得自动选择。选项：
-  - 选项 A：在 design doc 追加 "Implementation Divergence" 节记录偏差原因。选项 A 属于 verify 阶段允许产物；写入后不得因该 design doc 变更再次触发 Step 1b dirty-worktree 决策。由 Agent 判断该文档变化是否影响既有结果，只补必要检查、记录实际结果，再运行 `comet guard <change-name> verify --apply`
-  - 选项 B：用户选择 B 后，运行 `comet state transition <change-name> verify-fail`，然后调用 `/comet-build`；由 `/comet-build` 的 Spec 增量更新规则加载 Superpowers `brainstorming` 更新 Design Doc + delta spec
-  - 选项 C：确认偏差可接受，继续验证（归档时 design doc 将标记为 `superseded-by-main-spec`）
+- If item 6 finds content in delta spec that the Design Doc does not reflect, **pause, present a single-choice question, and wait for the user**. Do not choose automatically. Include:
+  - A: append an “Implementation Divergence” section explaining the deviation to the Design Doc. This is an allowed Verify artifact; do not trigger another Step 1b dirty-worktree decision because of this design edit. The Agent judges whether that document change affects previous results, runs only necessary checks, records actual results, then runs `comet guard <change-name> verify --apply`.
+  - B: run `comet state transition <change-name> verify-fail` after the user chooses B, then invoke `/comet-build`. Build loads Superpowers `brainstorming` under its spec-update rules to update the Design Doc + delta spec.
+  - C: accept the deviation and continue verification. Archive will mark the Design Doc `superseded-by-main-spec`.
 
-### 3. 记录验证证据
+### 3. Record verification evidence
 
-验证报告必须保存为文件，并在 `.comet.yaml` 中记录路径。verify 阶段不处理、合并或丢弃分支，也不写入 `branch_status: handled`。归档还会修改 spec 和元数据，这些修改必须包含在最终提交中，因此分支收尾统一由 `/comet-archive` 在归档提交后执行。不要手动设置 `verify_result: pass`，由阶段守卫 `--apply` 更新状态并推进阶段。
+Save the report as a file and record its path in `.comet.yaml`. Do not handle, merge, or discard branches in Verify, or write `branch_status: handled`. Archive still produces spec and metadata changes that must be in the final commit, so `/comet-archive` handles branches after that commit. Do not manually set `verify_result: pass`; the phase guard with `--apply` updates state and advances.
 
 ```bash
 comet state set <change-name> verification_report docs/superpowers/reports/YYYY-MM-DD-<change-name>-verify.md
 ```
 
-使用文件工具创建 `docs/superpowers/reports/` 和报告文件，不依赖 POSIX 专用目录命令。
+Create `docs/superpowers/reports/` and the report with file tools, not POSIX-only directory commands.
 
-## 退出条件
+## Exit conditions
 
-- 验证报告通过
-- `.comet.yaml` 中 `verification_report` 指向已存在的验证报告文件
-- `.comet.yaml` 中 `branch_status` 仍为 `pending`
-- **阶段守卫**：运行 `comet guard <change-name> verify --apply`，全部 PASS 后由守卫通过 `comet state transition verify-pass` 推进到 `phase: archive`（此步骤更新 `phase` 字段，与 `auto_transition` 无关）
+- The verification report passes.
+- `.comet.yaml` `verification_report` points to an existing report file.
+- `branch_status` remains `pending`.
+- **Phase guard:** run `comet guard <change-name> verify --apply`. After all checks pass, the guard uses `comet state transition verify-pass` to advance to `phase: archive`, independently of `auto_transition`.
 
-验证证据完成后，运行阶段守卫推进 phase（此步骤与 `auto_transition` 无关）：
+After recording all evidence, advance with the guard:
 
 ```bash
 comet guard <change-name> verify --apply
 ```
 
-状态文件自动更新为 `phase: archive`、`verify_result: pass`、`verified_at: YYYY-MM-DD`。
+State becomes `phase: archive`, `verify_result: pass`, and `verified_at: YYYY-MM-DD`.
 
-## 上下文压缩恢复
+## Recover after context compaction
 
-按 `comet-classic/reference/context-recovery.md` 执行，phase 参数为 `verify`。
+Follow `comet-classic/reference/context-recovery.md` with phase `verify`.
 
-## 自动衔接下一阶段
+## Continue to the next phase
 
-按 `comet-classic/reference/auto-transition.md` 和成功结果中的 `agent.continuation` 继续。已有仍然有效的状态信息时，不重复 next、select 或 check。只有丢失上下文后恢复任务、外部状态变化，或旧结果未提供这些信息时，才运行：
+Follow `comet-classic/reference/auto-transition.md` and `agent.continuation` from the successful result. Do not repeat next, select, or check while valid state information is available. Run this only after context loss, external state changes, or when an older result lacks that information:
 
 ```bash
 comet state next <change-name>
 ```
 
-- `NEXT: auto` → 调用 `SKILL` 指向的 skill 进入下一阶段
-- `NEXT: manual` → 不调用下一 skill，按 `HINT` 交还控制权并结束当前调用；不再创建确认点
-- `NEXT: done` → 流程已完成，无需继续
+- `NEXT: auto`: invoke the skill named by `SKILL`.
+- `NEXT: manual`: do not invoke the next skill. Follow `HINT`, return control, and end this invocation without another confirmation question.
+- `NEXT: done`: the workflow is complete.
 
-注意：无论 NEXT 为 auto 还是 manual，归档都必须有用户的明确授权。首次归档时，按 comet-archive 请用户确认；恢复时，核对已保存的 delivery 记录，已有选择仍然有效就不重复询问。验证通过本身不代表用户已授权归档。
+Archive always requires explicit user authorization, whether NEXT is auto or manual. On first archive, obtain confirmation under comet-archive. On recovery, inspect saved delivery records and do not repeat a still-valid choice. Passing verification alone does not authorize archive.

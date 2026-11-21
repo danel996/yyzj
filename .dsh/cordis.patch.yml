@@ -1,0 +1,5 @@
+- insert:
+    - id: comet-workflow-guard
+      name: "@deepseek-ai/dsh-hooks-claude-code"
+      config:
+        configPath: D:/code/yyzj/.dsh/hooks.json

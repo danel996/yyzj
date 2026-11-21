@@ -47,6 +47,14 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 **不能删**：`.pixi/` 必须保持相对位置不变。不要只拷源码——`.pixi/` 在 `.gitignore` 里，
 克隆下来不会有解释器。推荐用 U 盘/压缩包整目录复制。
 
+#### 复制时漏了 `.pixi` 目录
+
+运行时就是 `.pixi/` 本身，**没有安装步骤**。如果复制时漏了它，`check.bat` 会直接报
+`Bundled interpreter not found`。处理办法是把 `.pixi` 目录补齐（重新整目录复制），
+而不是临时去装 Python——`.bat` 不会回退到系统解释器。
+
+`requirements.txt` 仅在开发机上重建 `.pixi` 环境时作为版本对照，现场用不到。
+
 ### 1.3 启动与首次配置
 
 现场启动 `serve.bat`。首次配置：
@@ -87,14 +95,6 @@ OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → �
 > 配置与运行以 `config/yyzj.db` 和页面为准；现场步骤与页面入口的细节见
 > [`docs/现场与Mock运行.md`](docs/现场与Mock运行.md)。
 
-### 1.4 没有 `.pixi` 目录时
-
-运行时就是 `.pixi/` 本身，**没有安装步骤**。如果复制时漏了它，`check.bat` 会直接报
-`Bundled interpreter not found`。处理办法是把 `.pixi` 目录补齐（重新整目录复制），
-而不是临时去装 Python——`.bat` 不会回退到系统解释器。
-
-`requirements.txt` 仅在开发机上重建 `.pixi` 环境时作为版本对照，现场用不到。
-
 ### 1.5 其他命令
 
 不用批处理时，直接 `python run.py <命令>`（参数含义见 `python run.py help`）：
@@ -103,6 +103,7 @@ OPC 未连接时，卡片会显示“连接中”，并在“更多操作 → �
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `python run.py test`                               | pytest（用临时 `var/` 和小模型，不影响正式数据）                                            |
 | `python run.py reset`                              | 清空整个 `var/`；`reset --face <id>` 只清某个面，`reset --all` 清所有面工作区                 |
+| `python run.py export`                             | 导出当前工作面全部刀为标准逐刀 xlsx；默认落盘 `var/faces/<id>/exports/`，`--out <path>` 可指定文件 |
 | `python run.py trainer once --face <id> --mode full` | 立即训练指定工作面一次，不跑守护进程                                                     |
 | `python run.py trainer bootstrap --face <id> --algorithm LightGBM` | 训练指定面的 LightGBM 初始版本                                            |
 | `python run.py trainer recognizer --face <id>` | 按面训练切刀识别模型（候选版本，需在页面启用） |
@@ -301,7 +302,9 @@ check.bat
 | `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**根目录 `.pixi/` 完整运行环境（含 `.pyc`）** | 子目录下的 `.pixi/`（如 `algorithms/lightgbm/.pixi/`）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
-`.code-review-graph/`，并跳过外部参考目录的符号链接；开发包还会排除 `*.pyc`。
+`.code-review-graph/`，以及本机 Agent 工具与工作流目录 `.claude/`、`.opencode/`、`.agents/`、
+`.comet/`、`.codex/`、`.worktrees/`、本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
+开发包还会排除 `*.pyc`。
 部署包保留根目录 `.pixi/` 内的全部文件，避免破坏自带解释器；各算法子目录下的
 `.pixi/` 是开发环境，两种包都不会打包。
 
@@ -483,7 +486,7 @@ python run.py trainer bootstrap --face alz-40108-opc-prod --algorithm RF_LSTM
 - 两个面首次部署时，建议先分别创建工作面、完成 OPC 配置，再重启一次 `serve` 让两个面都加载，然后分别导入历史并提交训练；
 - 全局并发由 `[train] max_parallel_jobs`、`max_parallel_algorithms` 控制，并按 CPU/内存自适应下调；
   默认 8 是上限，内存或核数不足时会降到更低；需要强制 8 路时设 `parallel_adaptive=false`；
-- 每个 worker 独立进程、独立日志（`var/logs/jobs/<job>-<算法>.log`），取消任务只终止当前批次的 worker；
+- 每个 worker 独立进程；任务日志按任务号写在 `var/logs/jobs/<job_id>.log`，取消任务只终止当前批次的 worker；
 - `trainer-child.log` 每次拉起 trainer 前超过 8 MB 就轮转（保留 3 份），trainer 的控制台输出不再重复写入它；
 - 每面业务库打开时只比对关键表列名。结构对不上直接报“业务库结构与程序不一致”，由人删除 `var/faces/<id>/` 后按首次部署流程重建，不做任何自动迁移；
 - 8 路并行不是 8 倍速；总 CPU 工作量不变，收益主要是缩短等待和避免 PINN 等长任务独占训练器。
@@ -653,7 +656,7 @@ serve.bat
 > 多工作面下，每个面的支架数、推进距离和历史表由工作面配置决定。下面统计量来自
 > 40109（172 台）历史数据，只用于说明数据形态；现场 221 台工作面需用该面历史表重新统计。
 
-- 宽表 `datas/40109总推进距离矿压数据.xlsx`：`相对刀数, 推进距离/m, 进刀时间, 1#..172#`；`datas/40109总推进距离矿压数据集.xlsx` 是其展开形式，各算法的独立 `main.py` 统一读取这份长表。
+- 宽表 `datas/40109总推进距离矿压数据.xlsx`：`相对刀数, 推进距离/m, 进刀时间, 1#..172#`。RF_LSTM、LightGBM、PB_HGB 的独立 `main.py` 读取展开后的长表（列 `工作面距离/m, 工作面长度/m, 顶板压力/Mpa`）；长表文件 `datas/40109总推进距离矿压数据集.xlsx` **不随仓库提供**，需要从宽表展开后自己放入，或用 `--data` 指定（LightGBM 的路径是硬编码的）。PINN 的 `main.py` 直接读宽表。
 - 割一刀间隔中位约 1.25 h、均值约 2.5 h。
 - 异常比例：`-1` 约 2.1%，0–5 MPa（移架/未初撑）约 1.9%，与上一刀完全相同（疑似卡死）约 1.7%，历史最大约 52.1 MPa。
 - 有效值均值 32.4 MPa、标准差 5.3，P5/P50/P95 = 26.8/31.8/41.8；工作面两端支架偏低（约 25 MPa）。
@@ -806,14 +809,21 @@ algorithms/                 算法集成包（外部研究者交付 main.py，�
     models.py               RF + LSTM + 线性融合，训练/微调/推理
     bundle.py               版本包读写：rf.joblib / lstm.keras / meta.json
     horizon_eval.py         多步误差增长离线评估（研究用）
+    plugin.py               统一算法接口（训练器/服务调用）
+    predictor.py            下一刀推理
+    main.py                 独立训练/评估脚本（支持 --fast / --demo）
   lightgbm/                 算法：轻量级梯度提升树
     main.py                 原研究脚本（数据读取、特征、训练、评估）
     adapter.py              平台适配：cuts→长表特征、训练/评估、下一刀推理
     bundle.py               版本包读写：point/low/high.joblib + meta.json
+    plugin.py               统一算法接口（训练器/服务调用）
+    predictor.py            下一刀推理
   pinn/                     算法：物理信息神经网络
     main.py                 原单文件训练/预测/评估脚本
     adapter.py              平台适配：cuts→网格、按面训练/迁移导入、下一刀推理
     bundle.py               版本包读写：member_*.pt + scaler.joblib + meta.json
+    plugin.py               统一算法接口（训练器/服务调用）
+    predictor.py            下一刀推理
     artifacts/cache/        旧 40109 预训练成员与评估缓存（仅迁移/回归）
   pb_hgb/                   算法：物理基线+HGB 修正模型
     features.py             物理基线（EWMA）+ 修正特征（训练与推理共用）
@@ -824,11 +834,15 @@ algorithms/                 算法集成包（外部研究者交付 main.py，�
     main.py                 独立训练/评估脚本（支持 --fast / --demo）
     zhijia_5min.py          5 分钟头：压力预测、80% 区间、移架预警
     zhijia_forecast.py      前方压力水平 + 监测系统 Excel 读取
+    zhijia_nextcut.py       下一刀独立研究脚本
+    demo_nextcut.py         下一刀演示脚本
     models/                 实验一参数与权重（*.joblib 未纳入 git）
     shuju/                  现场导出的 5 分钟 Excel（未纳入 git；与 models/ 是兄弟目录）
 yyzj/
   config.py                从配置库构造 Config + 全部默认值
   config_store.py          中心配置库读写（faces/global_config/jobs/processes/audit_log）
+  logs.py                  统一日志：控制台 + var/logs/ 轮转文件
+  maintenance.py           检修窗口与 OPC 时钟的共享纯函数
   core/
     algorithm_spec.py      算法注册表门面（实际清单在 algorithms/registry.py）
     algorithms.py          统一推理协议（Predictor）与加载入口
@@ -838,10 +852,14 @@ yyzj/
     exporter.py            从库导出标准逐刀 xlsx
     evaluate.py            MAE/RMSE/覆盖率指标与 CDF 图
     bundle.py              版本包工具（可用性判断、清理、算法识别）
-  storage/db.py            每面本地库：cuts / model_versions / predictions / settings / events / opc_gaps / opc_minutes / cut_anchors / numbering_state
+    cancel.py              训练任务的协作式取消信号
+    recognizer_contract.py 识别内核输入契约常量
+    recognizer_spec.py     识别器注册表元数据
+  storage/db.py            每面本地库：cuts / model_versions / predictions / settings / events / opc_gaps / opc_minutes / cut_anchors / numbering_state / counters
   ingest/
     opcua/client.py        OPC UA 批量读取、重连与 demo 指令节点
     opcua/loop.py          采集 → 识别器（CutTracker 子类）→ Service.ingest_cut
+    opcua/clock.py         OPC 服务器时间与本地时钟的偏移
     opcua/probe.py         页面“测试连接”诊断探针
     recognizer/tracker.py  平台层 CutTracker：刀号编号、锚点、投递、state
     recognizer/plugins.py  识别器扫描与加载（recognizers/*/plugin.py）
@@ -874,6 +892,8 @@ var/                       运行期数据（不入库，可删掉重建）
 ```
 
 代码不读取项目根目录以外的路径；所有相对路径都以项目根目录为基准解析。配置库路径可用 `--config-db` 或 `YYZJ_CONFIG_DB` 指定。
+
+> 结构树省略各包的 `__init__.py`；`yyzj/` 与 `algorithms/` 下的其余文件按目录实际内容列出。
 
 ---
 
@@ -922,6 +942,7 @@ var/                       运行期数据（不入库，可删掉重建）
 | `[review] pending_block_alert` | `50` | 按现场审核能力改 | 待处理积压告警阈值；达到后大屏标红并推送一次告警 |
 | `[algorithm] RF_LSTM` | `true` | 停用算法时改 `false` | 算法启用开关；禁用后不加载、不进大屏勾选列表，`/predict` 与 `/train` 返回“算法未启用” |
 | `[algorithm] LightGBM` / `PINN` / `PB_HGB` | `true` / `true` / `true` | 停用算法时改 `false` | 新算法启用开关；同样影响大屏勾选列表与训练/预测请求 |
+| `[algorithm] primary` | `RF_LSTM` | 需要换默认算法时改 | 未指定算法时使用的主算法；该算法未启用时退到第一个已启用算法 |
 | `[pb_hgb] half_life` | `22.0` | 调整物理基线时改 | PB_HGB 的 EWMA 半衰期（刀）；改后需重训 PB_HGB |
 | `[pb_hgb] hgb_*` | `max_iter=200` 等 | 调参时改 | PB_HGB 的 HGB 超参与分位/共形参数；改后需重训 |
 | `[train] max_parallel_algorithms` | `8` | 现场机器较弱时调低 | 全局同时训练的算法进程上限；2 个面 × 4 个算法 = 8 |
@@ -947,6 +968,8 @@ var/                       运行期数据（不入库，可删掉重建）
 | `[source] url` | `opc.tcp://...` | 现场 OPC UA 地址；mock 时指向本机端口 |
 | `[source] namespace_index` | `2` | 现场命名空间索引 |
 | `[source] timeout_seconds` | `15` | 连接/请求超时（秒） |
+| `[source] security_policy` | `None` | OPC UA 安全策略；现场按服务器要求选择，非 `None` 时需要证书 |
+| `[source] username` / `password` | 空 | OPC UA 登录凭据；留空表示匿名连接 |
 | `[source] node_id_mode` | `string` | 当前只支持 `string`（字符串 NodeId）；`browse` 会拒绝 |
 | `[source] node_id_template` | `ns={namespace};s=shields/{index}/sensor/{point_id}` | 字符串 NodeId 模板 |
 | `[source] index_start/end/step` | `1 / 221 / 1` | 支架编号范围；长度必须等于 `n_supports` |
@@ -986,7 +1009,7 @@ var/                       运行期数据（不入库，可删掉重建）
 | 分组（`yyzj/config.py`） | 关键项 | 作用 / 相关位置 |
 | --- | --- | --- |
 | `AppCfg` | `default_face=""`、`opc_mode="all"` | 多工作面默认面与 OPC 连接模式 |
-| `FaceCfg` | `id`、`name`、`n_supports`、`step_m`、`support_spacing_m`、`history_xlsx` | 工作面基本信息；多面时由 `faces` 表覆盖 |
+| `FaceCfg` | `id`、`name`、`n_supports`、`step_m`、`support_spacing_m`、`face_length_m`、`history_xlsx`、`nominal_cut_minutes` | 工作面基本信息；多面时由 `faces` 表覆盖。`nominal_cut_minutes`（默认 90）只在历史表缺进刀时间时用于计算刀间隔 |
 | `PathsCfg` | `var_dir="var"`、`workspaces_dir="var/faces"` | 全局运行目录与多面工作区根 |
 | `SourceCfg` | `type="opcua"`、`url`、`namespace_index`、`node_id_template`、`index_start/end`、`points`、`refresh_seconds`、`time_step_seconds`、`demo_cut_seconds`、`demo_interval_seconds`、`tag` | OPC UA 数据源（现场或 mock）；只支持 opcua |
 | `RecognizerCfg` | `id`、`state`、`decision_minutes`、`start_cut`、`base_distance_m`、`maintenance_start_hour/end_hour`、`pressure_min/max`、`fill_value`、`threshold`、`min_gap_bins`、`valid_ratio_min` | 切刀识别内核参数；由 `faces` 表记录覆盖；模型路径由 `recognizer/registry.py` 解析 |
@@ -994,7 +1017,7 @@ var/                       运行期数据（不入库，可删掉重建）
 | `AlgorithmCfg` | `RF_LSTM=true`、`LightGBM=true`、`PINN=true`、`PB_HGB=true` | 算法启用开关（`core/algorithms.py`、`server/service.py`）；禁用后不加载、不进大屏勾选列表 |
 | `PbHgbCfg` | `half_life=22.0`、`hgb_max_iter=200`、`hgb_learning_rate=0.08`、`hgb_max_leaf_nodes=31`、`hgb_min_samples_leaf=40`、`hgb_l2=1.0`、`low_quantile=0.1`、`high_quantile=0.9`、`conformal_q=None` | PB_HGB 训练超参（`algorithms/pb_hgb/models.py`）；在“设置 → 通用参数 → PB_HGB”修改，改后需重训 PB_HGB |
 | `ReviewCfg` | `default_mode="hybrid"`、`max_invalid_ratio=0.08`、`max_over_range=8`、`stuck_cuts=3`、`jump_mpa=15`、`max_excluded_ratio=0.15`、`upgrade_excluded_ratio=0.08`、`sample_rate=0.04`、`escalate_on_regression=true`、`dev_mpa=4.0`、`dev_supports=12`、`pending_block_alert=50` | 数据检查阈值（`core/quality.py`）、审核风险升级（`server/service.py`）、积压告警；在“设置 → 通用参数 → 审核规则”修改 |
-| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、候选版本推荐与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `algorithms/rf_lstm/models.py`，`lags` 会随模型包保存，改它需要重训 |
+| `TrainCfg` | `lags=5`、`train_every_n_cuts=30`、`holdout_cuts=30`、`full_retrain_hours=24`、`promote_tolerance=0.02`、`promote_min_rounds=2`、`baseline_margin=0.03`、`lstm_units=32`、`lstm_epochs=30`、`finetune_epochs=3`、`refit_epochs=2`、`batch_size=256`、`rf_trees=150`、`rf_max_depth=14`、`train_window_cuts=0`、`bootstrap_holdout_ratio=0.2`、`poll_seconds=5`、`auto_start_trainer=true`、`max_parallel_algorithms=8`、`max_parallel_jobs=4`、`parallel_adaptive=true`、`parallel_training=false` | 训练超参、候选版本推荐与并行调度（`trainer/core.py`、`trainer/runner.py`）；RF_LSTM 模型结构在 `algorithms/rf_lstm/models.py`，`lags` 会随模型包保存，改它需要重训 |
 | `ServerCfg` | `allowed_origins=[]` | 跨域白名单，默认同源放行；前后端分离调试或大屏嵌到别站时再加 |
 
 ### 4.3 运行时设置（改在大屏，不在文件里）
@@ -1096,6 +1119,7 @@ var/                       运行期数据（不入库，可删掉重建）
 | `POST /system/restart`                           | `{confirm:true, reason?}`；仅在 `serve.bat`/守护下优雅重启，否则 409 |
 | `POST /predict?face=<id>&algorithm=RF_LSTM\|LightGBM\|PINN\|PB_HGB` | `{supports?, history?:[{values:[n_supports]}...]}`；不传 history 用库中最新数据，固定预测下一刀；返回的 `target_cut` / `gap_cuts` 与大屏推送同一口径（跳号标定后 = 标定的下一刀，`gap_cuts` 为缺口刀数）。`history` 支持 `RF_LSTM` / `PB_HGB`；LightGBM/PINN/PB_HGB 额外返回 80% 区间 |
 | `GET /predict/latest?face=<id>`                  | 新刀到达时预先算好的下一刀预测；`series` 为每个算法的 `n_supports` 值，`missing` 记录未产出曲线的算法及原因，顶层 `values` 取主算法 |
+| `GET /predictions/{cut_no}?face=<id>`            | 当初对第 `cut_no` 刀做的预测，按算法返回 `values` / `model_version` / `base_cut`；供输出面板做“同一刀实测 vs 预测”对比 |
 | `GET /cuts?from_cut=&to_cut=&limit=`             | 历史刀（含审核状态）                                                                                                                                      |
 | `GET /cuts/latest`                               | 最新一刀                                                                                                                                                  |
 | `GET /history/cuts`                              | 历史刀列表（不含各支架读数；默认最多 20000 刀；详情复用 `/review/cuts/{cut_no}`）                                                                                           |
@@ -1139,7 +1163,7 @@ var/                       运行期数据（不入库，可删掉重建）
 
 | 路径 | 内容 | 说明 |
 | --- | --- | --- |
-| `var/faces/<id>/yyzj.db` | 每面本地库 | `cuts`（每刀 `n_supports` 个读数 + 状态 + 数据检查结果）、`model_versions`（含 `algorithm`）、`predictions`（主键含 `algorithm`）、`settings`、`events`、`opc_gaps`（采集中断记录）、`opc_minutes`（原始分钟证据）、`cut_anchors`/`numbering_state`（编号锚点与水位） |
+| `var/faces/<id>/yyzj.db` | 每面本地库 | `cuts`（每刀 `n_supports` 个读数 + 状态 + 数据检查结果）、`model_versions`（含 `algorithm`）、`predictions`（主键含 `algorithm`）、`settings`、`events`、`opc_gaps`（采集中断记录）、`opc_minutes`（原始分钟证据）、`cut_anchors`/`numbering_state`（编号锚点与水位）、`counters`（版本号等递增计数） |
 | `var/faces/<id>/exports/` | 导出文件 | 命令行 `run.py export` 的落盘位置；界面「导出数据」直接下载，不落盘；导出文件由现场自行保管 |
 | `var/faces/<id>/models/vNNNN/` | 每面版本包 | `rf.joblib` / `lstm.keras` / `hgb.joblib` 等，按算法不同 |
 | `var/faces/<id>/recognizer_state.json` | 切刀识别状态 | OPC UA 面的候选刀、判断记录、预热窗口；不同面不能共用 |
@@ -1171,7 +1195,7 @@ var/                       运行期数据（不入库，可删掉重建）
 - 多工作面联调：`/api/v1/faces`、`?face=`、`/ws/realtime?face=`、前端选择器、每面独立 DB/模型均已验证。
 - OPC UA mock：逐刀回放 40109 第 401–422 刀真实压力，识别、入库、WebSocket、算法预测、审核和训练数据链路均正常（2026-11-18 联调：22 刀刀号连续，每刀四算法预测齐全）；刀号标定可用。
 - 联调覆盖：OPC mock + serve + trainer 同时运行，新刀实时推送；数据检查、忽略支架、确认/作废、批量确认/作废、模型上线/回滚与大屏热加载均在浏览器中验证。
-- 当前测试：`pytest` **257 passed, 1 skipped**；前端 `npm run test` **78 passed（14 个测试文件）**，`npm run typecheck` / `build` 通过（2026-11-19）。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面配置、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、演示回滚、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
+- 当前测试：`pytest` **259 passed, 1 skipped**；前端 `npm run test` **86 passed（15 个测试文件）**，`npm run typecheck` / `build` 通过（2026-11-21）。测试覆盖无未来信息泄漏、推理窗口一致性、清洗与数据检查规则、数据检查拦截/忽略分流、审核风险升级（定期抽检/失效支架占比/模型误差/预测偏差）、批量作废、审核流与积压标记、连续两轮上线、版本清理保留 `meta.json`、多工作面配置、OPC mock 联通与地址空间、左右压力独立性、首/中/尾探针、HTTP/WS、历史数据接口与 purge-sim、演示回滚、静态资源缓存/压缩、旧库迁移中断恢复与 `created_at` 两种格式。
 - 阶段 1–4 已完成；OPC UA 接入与多工作面已完成；现场 OPC UA 地址、点位、模型精度和 Windows 服务化部署仍待现场确认。
 
 > 早期门限为验证 10–20 刀、单轮通过即上线，实测几分钟内连续更替多个版本；因此改为 30 刀触发、30 刀验证、连续两轮通过、至少优于基线 3%。阈值与状态机见 2.6 节。

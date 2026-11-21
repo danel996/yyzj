@@ -3,11 +3,16 @@
 现场排查“偶尔卡顿一段时间、随后集中推送”一类问题时，控制台内容很容易被刷掉，
 必须同时落盘。服务进程与训练器分别写 ``serve.log`` / ``trainer.log``，便于按时间对照：
 训练器的重训练与服务的推理卡顿往往发生在同一时间点。
+
+日志里一律不写项目绝对路径（消息和堆栈都按项目根目录截断成相对路径）：现场日志经常
+被截图或贴进工单，``C:\\Users\\<账号>\\Desktop\\系统\\var\\...`` 既暴露机器目录，也
+让人分不清是哪份代码在跑。
 """
 from __future__ import annotations
 
 import logging
 import os
+import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -18,6 +23,35 @@ _MAX_BYTES = 8 * 1024 * 1024
 _BACKUP_COUNT = 5
 _HANDLER_MARK = "_yyzj_log_handler"
 NO_CONSOLE_ENV = "YYZJ_NO_CONSOLE_LOG"
+
+# 项目根目录（yyzj/logs.py 的上两级）；日志里的绝对路径都按它截断
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# 两种写法都要认：日志里可能混着 C:\a\b 与 C:/a/b
+_ROOT_TEXTS = (str(PROJECT_ROOT), PROJECT_ROOT.as_posix())
+
+
+def strip_project_path(text: str) -> str:
+    """把文本里的项目绝对路径换成相对路径，其他机器的绝对路径原样保留。
+
+    例：``C:\\Users\\x\\Desktop\\系统\\var\\logs\\serve.log`` → ``var\\logs\\serve.log``；
+    堆栈里的 ``File "…\\yyzj\\ingest\\opcua\\loop.py", line 750`` → ``File "yyzj\\ingest\\opcua\\loop.py"``。
+    """
+    if not text:
+        return text
+    out = str(text)
+    for root in _ROOT_TEXTS:
+        # 先连分隔符一起吃掉，避免截断后留下 “\var\logs” 这种前导反斜杠
+        out = re.sub(re.escape(root) + r"[\\/]", "", out, flags=re.IGNORECASE)
+        out = re.sub(re.escape(root), ".", out, flags=re.IGNORECASE)   # 只剩根目录本身
+    return out
+
+
+class RelativePathFormatter(logging.Formatter):
+    """格式化后再截断路径：消息、堆栈（``record.exc_info``）一起处理。"""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return strip_project_path(super().format(record))
+
 
 # TensorFlow / matplotlib 等首次导入会打大量 INFO，现场不需要
 _NOISY_LOGGERS = ("tensorflow", "absl", "matplotlib", "PIL", "urllib3", "asyncio", "asyncua")
@@ -59,7 +93,7 @@ def setup_logging(var_dir, name: str = "serve", level: str | int | None = None,
     if any(getattr(h, _HANDLER_MARK, False) for h in root.handlers):
         return root
 
-    formatter = logging.Formatter(_FORMAT, _DATE_FORMAT)
+    formatter = RelativePathFormatter(_FORMAT, _DATE_FORMAT)
     logs_dir = Path(var_dir) / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
 

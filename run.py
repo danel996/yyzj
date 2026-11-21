@@ -107,7 +107,13 @@ def cmd_check(argv: list[str] | None = None) -> int:
             return 1
         config_db = argv[i + 1]
     kind = interpreter_kind()
-    print(f"解释器：{sys.executable}（{kind}）")
+    # 自检输出经常被截图/贴进工单：项目内的路径一律按项目根目录截断成相对路径
+    try:
+        from yyzj.logs import strip_project_path
+    except Exception:                    # 连日志模块都坏了也要能把自检跑完
+        def strip_project_path(text):
+            return str(text)
+    print(f"解释器：{strip_project_path(sys.executable)}（{kind}）")
     ok = check_python()
     if kind != "项目自带 .pixi":
         print("！ 当前不是项目自带的解释器。现场请用 .pixi\\envs\\default\\python.exe，"
@@ -123,7 +129,7 @@ def cmd_check(argv: list[str] | None = None) -> int:
         from yyzj.config import load_config
         cfg = load_config(config_db=config_db)
         from yyzj.core.algorithms import enabled_algorithms
-        print(f"√ 配置库 {cfg.config_db}：默认工作面 {cfg.app.default_face or '（空）'}，"
+        print(f"√ 配置库 {strip_project_path(cfg.config_db)}：默认工作面 {cfg.app.default_face or '（空）'}，"
               f"监听 {cfg.server.host}:{cfg.server.port}")
         from yyzj.ingest.recognizer import plugins
         specs = plugins.scan()
@@ -152,7 +158,7 @@ def cmd_check(argv: list[str] | None = None) -> int:
                 ok = False
             print(f"  · face={fid} {fc.face.name or '-'}：{fc.face.n_supports} 台支架，"
                   f"source=opcua，算法={', '.join(enabled_algorithms(fc)) or '无'}")
-            print(f"    {fc.db_path.exists() and '√' or '·'} 本地库 {fc.db_path}")
+            print(f"    {fc.db_path.exists() and '√' or '·'} 本地库 {strip_project_path(fc.db_path)}")
             try:
                 from yyzj.storage.db import Db
                 if fc.db_path.exists():
@@ -299,7 +305,11 @@ def cmd_export(argv: list[str]) -> int:
     except ValueError as exc:
         print(f"× {exc}")
         return 1
-    print(f"√ 已导出：{path}")
+    try:
+        from yyzj.logs import strip_project_path
+    except Exception:
+        strip_project_path = str
+    print(f"√ 已导出：{strip_project_path(path)}")
     return 0
 
 

@@ -368,6 +368,8 @@ package-deploy.bat
 默认 INFO；需要更细的线程与缓存信息时，启动前设置环境变量 `YYZJ_LOG_LEVEL=DEBUG`（或在 `.bat` 里加一行 `set YYZJ_LOG_LEVEL=DEBUG`）。
 日志目录随 `var/` 一起由 `python run.py reset` 清空，不会进入仓库。
 
+**日志里不写项目绝对路径**：消息和异常堆栈里的项目路径一律按项目根目录截断成相对路径（`C:\Users\<账号>\Desktop\系统\var\logs\serve.log` → `var\logs\serve.log`，堆栈里是 `File "yyzj\ingest\opcua\loop.py", line 750`）。现场日志经常被截图或贴进工单，绝对路径既暴露机器目录，也让人分不清是哪份代码在跑；实现见 `yyzj/logs.py` 的 `strip_project_path` / `RelativePathFormatter`，`run.py check` 与 `run.py export` 的提示同样处理。别的盘、别的机器的路径原样保留，不会被乱改。
+
 日志文件为 UTF-8（新建文件带 BOM），可直接用记事本、VS Code 打开；在 cmd 里用 `type` 查看前先 `chcp 65001`，否则中文会按 GBK 显示成乱码。
 
 ---
@@ -847,7 +849,7 @@ algorithms/                 算法集成包（外部研究者交付 main.py，�
 yyzj/
   config.py                从配置库构造 Config + 全部默认值
   config_store.py          中心配置库读写（faces/global_config/jobs/processes/audit_log）
-  logs.py                  统一日志：控制台 + var/logs/ 轮转文件
+  logs.py                  统一日志：控制台 + var/logs/ 轮转文件；行内路径按项目根目录截断
   maintenance.py           检修窗口与 OPC 时钟的共享纯函数
   core/
     algorithm_spec.py      算法注册表门面（实际清单在 algorithms/registry.py）

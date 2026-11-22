@@ -1,0 +1,37 @@
+{
+  "schema": "comet.classic.archive-manifest.v2",
+  "execution": {
+    "workflow": {
+      "id": "comet-classic-tweak",
+      "version": "2",
+      "hash": "518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65"
+    },
+    "runId": "dashboard-output-next-cut-prediction",
+    "actionId": "dashboard-output-next-cut-prediction:9",
+    "attempt": 1,
+    "inputHash": "dc4ba368159b856f57d1bf7d12f1b345ed1618b2bcbcf48afb301f88c9ccad9d",
+    "claimToken": "portable-6c25208953a7a37aa8f7987e58c43a1965a6beddb33b82259cf5bf1e105b06db"
+  },
+  "activeRef": "openspec/changes/dashboard-output-next-cut-prediction",
+  "archiveRef": "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction",
+  "stateRef": "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/comet-state.yaml",
+  "paths": [
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/.comet/archive-requirements.json",
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/.openspec.yaml",
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/design.md",
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/proposal.md",
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/specs/dashboard-pressure-table/spec.md",
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/tasks.md",
+    "openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction/walkthrough.html",
+    "openspec/specs/dashboard-pressure-table/spec.md"
+  ],
+  "sourcePaths": [
+    "openspec/changes/dashboard-output-next-cut-prediction/.comet/archive-requirements.json",
+    "openspec/changes/dashboard-output-next-cut-prediction/.openspec.yaml",
+    "openspec/changes/dashboard-output-next-cut-prediction/design.md",
+    "openspec/changes/dashboard-output-next-cut-prediction/proposal.md",
+    "openspec/changes/dashboard-output-next-cut-prediction/specs/dashboard-pressure-table/spec.md",
+    "openspec/changes/dashboard-output-next-cut-prediction/tasks.md",
+    "openspec/changes/dashboard-output-next-cut-prediction/walkthrough.html"
+  ]
+}

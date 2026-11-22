@@ -107,8 +107,18 @@ describe('预测面板标题与副标题', () => {
   });
 });
 
-describe('输出面板表头（同一刀对比）', () => {
-  it('表头为「#K 实测 vs #K 预测（基准 #K−1）」', () => {
-    expect(outputPanelSub(420)).toBe('#420 实测 vs #420 预测（基准 #419）');
+describe('输出面板表头（当前刀实测 vs 下一刀预测）', () => {
+  it('表头为「#K 实测 vs #K+1 预测（基准 #K）」', () => {
+    expect(outputPanelSub(420, prediction({ target_cut: 421, base_cut: 420 })))
+      .toBe('#420 实测 vs #421 预测（基准 #420）');
+  });
+
+  it('标定跨缺口时使用实际目标刀与基准刀', () => {
+    expect(outputPanelSub(420, prediction({ target_cut: 431, base_cut: 420 })))
+      .toBe('#420 实测 vs #431 预测（基准 #420）');
+  });
+
+  it('没有预测时给出等待文案', () => {
+    expect(outputPanelSub(420, null)).toBe('等待下一刀预测…');
   });
 });

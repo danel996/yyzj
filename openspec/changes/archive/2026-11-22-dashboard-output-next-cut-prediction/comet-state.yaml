@@ -1,0 +1,1103 @@
+# comet-execution: managed-run
+change_id: 08d015df-84d9-4c3d-af14-91c5cf6bd40c
+workflow: tweak
+language: zh-CN
+phase: archive
+context_compression: off
+build_mode: direct
+build_pause: null
+subagent_dispatch: null
+tdd_mode: direct
+review_mode: off
+isolation: current
+verify_mode: light
+auto_transition: true
+base_ref: d764308fbf6e38752b0db9aeb9570366e9a29049
+design_doc: null
+plan: null
+verify_result: pass
+verify_failures: 0
+verification_report: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+branch_status: pending
+created_at: 2026-11-22
+verified_at: 2026-11-22
+archive_confirmation: confirmed
+archived: true
+bound_branch: master
+run_checkpoint:
+  schema: comet.workflow-run-checkpoint.v1
+  hash: 655f70838f5142af99a1cbb92a0ba2554c34eda9a682a434756d62b93aa6e69d
+  run:
+    protocolVersion: 1
+    schemaVersion: 1
+    runId: dashboard-output-next-cut-prediction
+    revision: 1
+    workflow:
+      id: comet-classic-tweak
+      version: "2"
+      hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+    definitionHashes:
+      '["comet-classic-tweak","2"]': 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+    initialStateHash: 26d0626b52663e636e3f2ee06fe44c699d6fef5ae88fe835ebf4851cc062a13b
+    input:
+      change: dashboard-output-next-cut-prediction
+      changeDir: openspec/changes/dashboard-output-next-cut-prediction
+      workspaceBaseline:
+        ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+    state:
+      archiveConfirmation: confirmed
+      archived: true
+      autoTransition: true
+      baseRef: d764308fbf6e38752b0db9aeb9570366e9a29049
+      boundBranch: master
+      branchStatus: pending
+      buildMode: direct
+      buildPause: null
+      checkEpoch: 5
+      classicMigration: null
+      classicProfile: null
+      contextCompression: off
+      createdAt: 2026-11-22
+      designDoc: null
+      directOverride: null
+      handoffContext: null
+      handoffHash: null
+      isolation: current
+      language: zh-CN
+      phase: archive
+      plan: null
+      reviewMode: off
+      subagentDispatch: null
+      tddMode: direct
+      verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+      verifiedAt: 2026-11-22
+      verifyFailures: 0
+      verifyMode: light
+      verifyResult: pass
+      workflow: tweak
+    status: running
+    sequence: 10
+    actions:
+      - attempt: 1
+        claim:
+          executorId: comet-classic-guard
+          token: portable-5ab79880f436e363cae4223fe64c3a651cc20b313182fcfae3ce734a1810e406
+        executionOrigin:
+          workflow:
+            hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+            id: comet-classic-tweak
+            version: "2"
+        id: dashboard-output-next-cut-prediction:1
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs: {}
+        inputHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+        outcome:
+          actionId: dashboard-output-next-cut-prediction:1
+          attempt: 1
+          claimToken: portable-5ab79880f436e363cae4223fe64c3a651cc20b313182fcfae3ce734a1810e406
+          inputHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+          outcomeId: 9eb5f7f2-b506-422a-8d31-688e511e641c
+          output:
+            event: open-complete
+            requirementsEvidence:
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 3e5a830c19511c5c70f659744815fac9a1d0f6ebec4b6cc2993fb3facf79ef13
+            outcomeId: 9eb5f7f2-b506-422a-8d31-688e511e641c
+        reconciliations: []
+        ref: comet-tweak
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: succeeded
+        stepId: tweak.open
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          sessionId: classic-builder/dashboard-output-next-cut-prediction:3/1
+          token: portable-0f684daec7f95b4a5d29a7c26660faa3d53d4ce10addce4bcdb11aa8ac09e1d3
+        executionOrigin:
+          workflow:
+            hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+            id: comet-classic-tweak
+            version: "2"
+        id: dashboard-output-next-cut-prediction:3
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.open:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.open.evidence:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+        inputHash: 0f0b3a3955158ccf3681a473f544c7a7145bb2f676c8b608ef4e720fb2633458
+        outcome:
+          actionId: dashboard-output-next-cut-prediction:3
+          attempt: 1
+          claimToken: portable-0f684daec7f95b4a5d29a7c26660faa3d53d4ce10addce4bcdb11aa8ac09e1d3
+          inputHash: 0f0b3a3955158ccf3681a473f544c7a7145bb2f676c8b608ef4e720fb2633458
+          outcomeId: 5de00102-0a98-43e8-a25b-1878cc9cab82
+          output:
+            checks:
+              - name: npm --prefix web run check
+                note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                  成功（web/dist）。
+                result: passed
+            event: build-complete
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: fb51318e135bc101f3754f3ddbee7c7b41d938ce477893c610dffff7d4bb63ff
+            outcomeId: 5de00102-0a98-43e8-a25b-1878cc9cab82
+        reconciliations: []
+        ref: comet-build
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: succeeded
+        stepId: tweak.build.execute
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-guard
+          token: portable-0c1701efa0d6dcc7871fde009ed0946a290c28bc39265a0014d2ad65a49cd2dd
+        executionOrigin:
+          workflow:
+            hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+            id: comet-classic-tweak
+            version: "2"
+        id: dashboard-output-next-cut-prediction:4
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.build.execute:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+            tweak.open:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.open.evidence:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+        inputHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+        outcome:
+          actionId: dashboard-output-next-cut-prediction:4
+          attempt: 1
+          claimToken: portable-0c1701efa0d6dcc7871fde009ed0946a290c28bc39265a0014d2ad65a49cd2dd
+          inputHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+          outcomeId: 24de3c9a-e914-4183-ac91-39c6408fcf2b
+          output:
+            checks:
+              - name: npm --prefix web run check
+                note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                  成功（web/dist）。
+                result: passed
+              - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                  --strict
+                note: change 校验 valid=true，无 issue。
+                result: passed
+            event: verification-ready
+            verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 20b544a240f4fa4134a4b8a1c5d816d19b229912a181e20f18fe6f41d2a8229a
+            outcomeId: 24de3c9a-e914-4183-ac91-39c6408fcf2b
+        reconciliations: []
+        ref: comet-verify
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: succeeded
+        stepId: tweak.verify.run
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-state
+          token: portable-c1ff86739d90ac402d322919a0b0ad1fded551c8143484b5c2aa602af2c2b56a
+        executionOrigin:
+          workflow:
+            hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+            id: comet-classic-tweak
+            version: "2"
+        id: dashboard-output-next-cut-prediction:6
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.build.execute:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+            tweak.open:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.open.evidence:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.verify.report.evidence:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+            tweak.verify.run:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        inputHash: 74b515714a46ff6a75c99441e2cf354f21e34bab86e447a3cf26940b51326f0d
+        outcome:
+          actionId: dashboard-output-next-cut-prediction:6
+          attempt: 1
+          claimToken: portable-c1ff86739d90ac402d322919a0b0ad1fded551c8143484b5c2aa602af2c2b56a
+          inputHash: 74b515714a46ff6a75c99441e2cf354f21e34bab86e447a3cf26940b51326f0d
+          outcomeId: e38eae26-69f6-4be2-a77a-e48f90f6b12b
+          output:
+            summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+            targetBranch: master
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: b8b39fe0471bb7f4f6ad429d7631a9ce43a6fc57ceed42afef158ab5d48cfa91
+            outcomeId: e38eae26-69f6-4be2-a77a-e48f90f6b12b
+        reconciliations: []
+        ref: comet-archive
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: succeeded
+        stepId: tweak.archive.prepare
+        type: invoke_skill
+      - attempt: 1
+        claim:
+          executorId: comet-classic-archive-preflight
+          token: portable-fffb6f12fdafa9a7d06565e4b2f47405449c348ea53c66630b522d073d69fba2
+        executionOrigin:
+          workflow:
+            hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+            id: comet-classic-tweak
+            version: "2"
+        id: dashboard-output-next-cut-prediction:8
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.archive.confirm:
+              choice: local
+              proposal:
+                input:
+                  change: dashboard-output-next-cut-prediction
+                  changeDir: openspec/changes/dashboard-output-next-cut-prediction
+                  workspaceBaseline:
+                    ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+                outputs:
+                  tweak.archive.prepare:
+                    summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                    targetBranch: master
+            tweak.archive.prepare:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+            tweak.build.execute:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+            tweak.open:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.open.evidence:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.verify.report.evidence:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+            tweak.verify.run:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        inputHash: 8dba13cd5bb8fe5a74e6048c2ce3535b24a7efa1c8c71a2fea074abb28b7deaa
+        outcome:
+          actionId: dashboard-output-next-cut-prediction:8
+          attempt: 1
+          claimToken: portable-fffb6f12fdafa9a7d06565e4b2f47405449c348ea53c66630b522d073d69fba2
+          inputHash: 8dba13cd5bb8fe5a74e6048c2ce3535b24a7efa1c8c71a2fea074abb28b7deaa
+          outcomeId: 0d522a2a-3f24-46e3-9c8b-17002e27a748
+          output:
+            baseCommit: d764308fbf6e38752b0db9aeb9570366e9a29049
+            deliveryAction: local
+            deliveryPaths:
+              - README.md
+              - docs/界面术语表.md
+              - web/src/api/index.ts
+              - web/src/api/types.ts
+              - web/src/utils/panelTitle.spec.ts
+              - web/src/utils/panelTitle.ts
+              - web/src/views/dashboard/components/OutputPanel.spec.ts
+              - web/src/views/dashboard/components/OutputPanel.vue
+            targetBranch: master
+            verifiedBranch: master
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: d449d1d45f3cb5dd2536ffdc65bb65f2473d24103f1e61143b840ec5271fee36
+            outcomeId: 0d522a2a-3f24-46e3-9c8b-17002e27a748
+        reconciliations: []
+        ref: classic-archive-preflight
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: succeeded
+        stepId: tweak.archive.preflight
+        type: call_tool
+      - attempt: 1
+        claim:
+          executorId: comet-classic-archive
+          token: portable-6c25208953a7a37aa8f7987e58c43a1965a6beddb33b82259cf5bf1e105b06db
+        executionOrigin:
+          workflow:
+            hash: 518d3e8e12eb39899775cb7d2ddcc7ddeba10cb1f1d43cff7b03f2ca61a70c65
+            id: comet-classic-tweak
+            version: "2"
+        id: dashboard-output-next-cut-prediction:9
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.archive.confirm:
+              choice: local
+              proposal:
+                input:
+                  change: dashboard-output-next-cut-prediction
+                  changeDir: openspec/changes/dashboard-output-next-cut-prediction
+                  workspaceBaseline:
+                    ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+                outputs:
+                  tweak.archive.prepare:
+                    summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                    targetBranch: master
+            tweak.archive.preflight:
+              baseCommit: d764308fbf6e38752b0db9aeb9570366e9a29049
+              deliveryAction: local
+              deliveryPaths:
+                - README.md
+                - docs/界面术语表.md
+                - web/src/api/index.ts
+                - web/src/api/types.ts
+                - web/src/utils/panelTitle.spec.ts
+                - web/src/utils/panelTitle.ts
+                - web/src/views/dashboard/components/OutputPanel.spec.ts
+                - web/src/views/dashboard/components/OutputPanel.vue
+              targetBranch: master
+              verifiedBranch: master
+            tweak.archive.prepare:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+            tweak.build.execute:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+            tweak.open:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.open.evidence:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.verify.report.evidence:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+            tweak.verify.run:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        inputHash: dc4ba368159b856f57d1bf7d12f1b345ed1618b2bcbcf48afb301f88c9ccad9d
+        outcome:
+          actionId: dashboard-output-next-cut-prediction:9
+          artifacts: []
+          attempt: 1
+          claimToken: portable-6c25208953a7a37aa8f7987e58c43a1965a6beddb33b82259cf5bf1e105b06db
+          inputHash: dc4ba368159b856f57d1bf7d12f1b345ed1618b2bcbcf48afb301f88c9ccad9d
+          outcomeId: 4449593e-2345-45ec-b4b3-fbb4f063c9b8
+          output:
+            archiveDirectory: openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction
+          status: succeeded
+        protocolVersion: 1
+        receipts:
+          - hash: 0955453b0bcb415766a0c12bad84492bb4ff35925acfd9d34d3b85a9c297578d
+            outcomeId: 4449593e-2345-45ec-b4b3-fbb4f063c9b8
+        reconciliations: []
+        ref: classic-archive
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: succeeded
+        stepId: tweak.archive.execute
+        type: call_tool
+      - attempt: 1
+        id: dashboard-output-next-cut-prediction:10
+        input:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.archive.confirm:
+              choice: local
+              proposal:
+                input:
+                  change: dashboard-output-next-cut-prediction
+                  changeDir: openspec/changes/dashboard-output-next-cut-prediction
+                  workspaceBaseline:
+                    ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+                outputs:
+                  tweak.archive.prepare:
+                    summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                    targetBranch: master
+            tweak.archive.execute:
+              archiveDirectory: openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction
+            tweak.archive.preflight:
+              baseCommit: d764308fbf6e38752b0db9aeb9570366e9a29049
+              deliveryAction: local
+              deliveryPaths:
+                - README.md
+                - docs/界面术语表.md
+                - web/src/api/index.ts
+                - web/src/api/types.ts
+                - web/src/utils/panelTitle.spec.ts
+                - web/src/utils/panelTitle.ts
+                - web/src/views/dashboard/components/OutputPanel.spec.ts
+                - web/src/views/dashboard/components/OutputPanel.vue
+              targetBranch: master
+              verifiedBranch: master
+            tweak.archive.prepare:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+            tweak.build.execute:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+            tweak.open:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.open.evidence:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+            tweak.verify.report.evidence:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+            tweak.verify.run:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        inputHash: e79ce1b6d616033c1cb2802dcc1a3445f87b92ba05a6e8f4ba5a010ec7b1f1fb
+        protocolVersion: 1
+        receipts: []
+        reconciliations: []
+        ref: comet-archive
+        requiredCapabilities: []
+        retry: manual
+        runId: dashboard-output-next-cut-prediction
+        status: pending
+        stepId: tweak.archive.deliver
+        type: invoke_skill
+    actionContexts:
+      dashboard-output-next-cut-prediction:1:
+        results: {}
+        sequence: 1
+      dashboard-output-next-cut-prediction:10:
+        results:
+          tweak.archive.confirm:
+            sequence: 7
+            value:
+              choice: local
+              proposal:
+                input:
+                  change: dashboard-output-next-cut-prediction
+                  changeDir: openspec/changes/dashboard-output-next-cut-prediction
+                  workspaceBaseline:
+                    ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+                outputs:
+                  tweak.archive.prepare:
+                    summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                    targetBranch: master
+          tweak.archive.execute:
+            sequence: 9
+            value:
+              archiveDirectory: openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction
+          tweak.archive.preflight:
+            sequence: 8
+            value:
+              baseCommit: d764308fbf6e38752b0db9aeb9570366e9a29049
+              deliveryAction: local
+              deliveryPaths:
+                - README.md
+                - docs/界面术语表.md
+                - web/src/api/index.ts
+                - web/src/api/types.ts
+                - web/src/utils/panelTitle.spec.ts
+                - web/src/utils/panelTitle.ts
+                - web/src/views/dashboard/components/OutputPanel.spec.ts
+                - web/src/views/dashboard/components/OutputPanel.vue
+              targetBranch: master
+              verifiedBranch: master
+          tweak.archive.prepare:
+            sequence: 6
+            value:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.verify.report.evidence:
+            sequence: 5
+            value:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          tweak.verify.run:
+            sequence: 4
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        sequence: 10
+      dashboard-output-next-cut-prediction:3:
+        results:
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+        sequence: 3
+      dashboard-output-next-cut-prediction:4:
+        results:
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+        sequence: 4
+      dashboard-output-next-cut-prediction:6:
+        results:
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.verify.report.evidence:
+            sequence: 5
+            value:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          tweak.verify.run:
+            sequence: 4
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        sequence: 6
+      dashboard-output-next-cut-prediction:8:
+        results:
+          tweak.archive.confirm:
+            sequence: 7
+            value:
+              choice: local
+              proposal:
+                input:
+                  change: dashboard-output-next-cut-prediction
+                  changeDir: openspec/changes/dashboard-output-next-cut-prediction
+                  workspaceBaseline:
+                    ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+                outputs:
+                  tweak.archive.prepare:
+                    summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                    targetBranch: master
+          tweak.archive.prepare:
+            sequence: 6
+            value:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.verify.report.evidence:
+            sequence: 5
+            value:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          tweak.verify.run:
+            sequence: 4
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        sequence: 8
+      dashboard-output-next-cut-prediction:9:
+        results:
+          tweak.archive.confirm:
+            sequence: 7
+            value:
+              choice: local
+              proposal:
+                input:
+                  change: dashboard-output-next-cut-prediction
+                  changeDir: openspec/changes/dashboard-output-next-cut-prediction
+                  workspaceBaseline:
+                    ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+                outputs:
+                  tweak.archive.prepare:
+                    summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                    targetBranch: master
+          tweak.archive.preflight:
+            sequence: 8
+            value:
+              baseCommit: d764308fbf6e38752b0db9aeb9570366e9a29049
+              deliveryAction: local
+              deliveryPaths:
+                - README.md
+                - docs/界面术语表.md
+                - web/src/api/index.ts
+                - web/src/api/types.ts
+                - web/src/utils/panelTitle.spec.ts
+                - web/src/utils/panelTitle.ts
+                - web/src/views/dashboard/components/OutputPanel.spec.ts
+                - web/src/views/dashboard/components/OutputPanel.vue
+              targetBranch: master
+              verifiedBranch: master
+          tweak.archive.prepare:
+            sequence: 6
+            value:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.verify.report.evidence:
+            sequence: 5
+            value:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          tweak.verify.run:
+            sequence: 4
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        sequence: 9
+    waits:
+      - id: dashboard-output-next-cut-prediction:7
+        stepId: tweak.archive.confirm
+        sequence: 7
+        status: resolved
+        proposal:
+          input:
+            change: dashboard-output-next-cut-prediction
+            changeDir: openspec/changes/dashboard-output-next-cut-prediction
+            workspaceBaseline:
+              ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+          outputs:
+            tweak.archive.prepare:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+        proposalHash: 06f8e1e8e70b91ef935ba0691ce018128d08f61b9ed18078a4d548b0ebed9d6a
+        choices:
+          - local
+          - push
+          - pr
+          - reverify
+          - later
+        results:
+          tweak.archive.prepare:
+            sequence: 6
+            value:
+              summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+              targetBranch: master
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.verify.report.evidence:
+            sequence: 5
+            value:
+              contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+              ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          tweak.verify.run:
+            sequence: 4
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        decision:
+          id: classic-archive-06f8e1e8e70b91ef935ba0691ce018128d08f61b9ed18078a4d548b0ebed9d6a-local
+          choice: local
+          proposalHash: 06f8e1e8e70b91ef935ba0691ce018128d08f61b9ed18078a4d548b0ebed9d6a
+    evidenceWaits:
+      - id: dashboard-output-next-cut-prediction:2
+        stepId: tweak.open.evidence
+        sequence: 2
+        kind: classic-open-artifacts
+        status: resolved
+        results:
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+        receipt:
+          ref: openspec/changes/dashboard-output-next-cut-prediction
+          contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+          submissionId: 24de126b-49d2-4388-87d6-da15b1ca9c94
+      - id: dashboard-output-next-cut-prediction:5
+        stepId: tweak.verify.report.evidence
+        sequence: 5
+        kind: classic-verification-report
+        status: resolved
+        results:
+          tweak.build.execute:
+            sequence: 3
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+              event: build-complete
+          tweak.open:
+            sequence: 1
+            value:
+              event: open-complete
+              requirementsEvidence:
+                ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.open.evidence:
+            sequence: 2
+            value:
+              contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+              ref: openspec/changes/dashboard-output-next-cut-prediction
+          tweak.verify.run:
+            sequence: 4
+            value:
+              checks:
+                - name: npm --prefix web run check
+                  note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                    成功（web/dist）。
+                  result: passed
+                - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                    --strict
+                  note: change 校验 valid=true，无 issue。
+                  result: passed
+              event: verification-ready
+              verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+        receipt:
+          ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+          contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+          submissionId: 440ec0e3-fa90-4e55-aaa3-443fff5a42c8
+    ready: []
+    joins: {}
+    outputs:
+      tweak.archive.confirm:
+        sequence: 7
+        value:
+          choice: local
+          proposal:
+            input:
+              change: dashboard-output-next-cut-prediction
+              changeDir: openspec/changes/dashboard-output-next-cut-prediction
+              workspaceBaseline:
+                ref: a8dc7d0d-fe0a-489a-9b5e-2e1ad27febe9
+            outputs:
+              tweak.archive.prepare:
+                summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+                targetBranch: master
+      tweak.archive.execute:
+        sequence: 9
+        value:
+          archiveDirectory: openspec/changes/archive/2026-11-22-dashboard-output-next-cut-prediction
+      tweak.archive.preflight:
+        sequence: 8
+        value:
+          baseCommit: d764308fbf6e38752b0db9aeb9570366e9a29049
+          deliveryAction: local
+          deliveryPaths:
+            - README.md
+            - docs/界面术语表.md
+            - web/src/api/index.ts
+            - web/src/api/types.ts
+            - web/src/utils/panelTitle.spec.ts
+            - web/src/utils/panelTitle.ts
+            - web/src/views/dashboard/components/OutputPanel.spec.ts
+            - web/src/views/dashboard/components/OutputPanel.vue
+          targetBranch: master
+          verifiedBranch: master
+      tweak.archive.prepare:
+        sequence: 6
+        value:
+          summary: 大屏支架立柱压力数据表的预测列改为下一刀预测并删除偏差列；归档本 change，交付前端与文档修改。
+          targetBranch: master
+      tweak.build.execute:
+        sequence: 3
+        value:
+          checks:
+            - name: npm --prefix web run check
+              note: typecheck (vue-tsc --noEmit) 通过；vitest 16 个测试文件、96 个测试全部通过；vite build
+                成功（web/dist）。
+              result: passed
+          event: build-complete
+      tweak.open:
+        sequence: 1
+        value:
+          event: open-complete
+          requirementsEvidence:
+            ref: openspec/changes/dashboard-output-next-cut-prediction
+      tweak.open.evidence:
+        sequence: 2
+        value:
+          contentHash: 7475ed5bdc5e7dbab19fb7c6e392f86d26a49cbb971c4a738210eb9b84e61755
+          ref: openspec/changes/dashboard-output-next-cut-prediction
+      tweak.verify.report.evidence:
+        sequence: 5
+        value:
+          contentHash: 2daee6f371559e128bf421faf1be47962b4c27efa7bec1f106736533d2014d31
+          ref: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+      tweak.verify.run:
+        sequence: 4
+        value:
+          checks:
+            - name: npm --prefix web run check
+              note: typecheck (vue-tsc --noEmit) 通过；vitest 17 个测试文件、98 个测试全部通过；vite build
+                成功（web/dist）。
+              result: passed
+            - name: comet classic openspec -- validate dashboard-output-next-cut-prediction
+                --strict
+              note: change 校验 valid=true，无 issue。
+              result: passed
+          event: verification-ready
+          verificationReport: docs/superpowers/reports/2026-11-22-dashboard-output-next-cut-prediction-verify.md
+    children: []
+    lineage: []
+  sourceRevision: 17
+  sourceHash: ee9f0c32e8258be9eea2807e9054deef4ffaa7e7b93fc5360b8fcfa3122cbb15
+direct_override: null
+handoff_context: null
+handoff_hash: null
+classic_profile: null
+classic_migration: null
+check_epoch: 5

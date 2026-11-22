@@ -118,17 +118,6 @@ export interface AlgorithmSeries {
   hi?: CutValues | null;
 }
 
-/** 当初对某一刀做的预测（GET /predictions/{cut_no}）：输出面板“#K 实测 vs #K 预测”用 */
-export interface CutPredictions {
-  face: string;
-  cut_no: number;
-  algorithms: Record<string, {
-    values: CutValues;
-    model_version: string | null;
-    base_cut: number | null;
-  }>;
-}
-
 /** 算法状态（/status.algorithms、WS algorithms_updated） */
 export interface AlgorithmStatus {
   algorithm?: string;

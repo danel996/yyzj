@@ -6,7 +6,7 @@ import type { HydraulicCut, LiveReading, Prediction } from '@/api/types';
  * 当前刀 K = 最近识别出的那一刀；做过刀号标定时取标定值。
  * 实测面板显示第 K 刀，预测面板显示第 K+1 刀（基准第 M 刀 = 库内末刀）。
  *
- * 该口径同时被 HydraulicPanel（标题/副标题）与 OutputPanel（同一刀对比）使用，
+ * 该口径同时被 HydraulicPanel（标题/副标题）与 OutputPanel（当前刀实测 + 下一刀预测）使用，
  * 抽成纯函数便于三种情况（有 live / 没有 live / 跳号）单元测试。
  */
 
@@ -91,10 +91,11 @@ export function predictionPanelSub(prediction: Prediction | null | undefined): s
   return parts.join(' · ');
 }
 
-/** 输出面板表头：`#K 实测 vs #K 预测（基准 #K−1）`。 */
-export function outputPanelSub(cutNo: number | null): string {
-  if (cutNo === null) return '实测等待';
-  return `#${cutNo} 实测 vs #${cutNo} 预测（基准 #${cutNo - 1}）`;
+/** 输出面板表头：`#K 实测 vs #N 预测（基准 #M）`，N/M 取实际预测目标与基准刀。 */
+export function outputPanelSub(cutNo: number | null, prediction: Prediction | null | undefined): string {
+  if (!prediction || typeof prediction.target_cut !== 'number') return '等待下一刀预测…';
+  if (cutNo === null) return `#${prediction.target_cut} 预测（基准 #${prediction.base_cut}）`;
+  return `#${cutNo} 实测 vs #${prediction.target_cut} 预测（基准 #${prediction.base_cut}）`;
 }
 
 /** 只取“时:分:秒”，兼容 'YYYY-MM-DD HH:MM:SS' 与 ISO 字符串。 */

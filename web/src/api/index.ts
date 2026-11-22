@@ -4,7 +4,6 @@ import type {
   AnchorApplyResult,
   CutAnchorInfo,
   CutDetail,
-  CutPredictions,
   CutSummary,
   DemoResetResult,
   DemoStartResult,
@@ -258,13 +257,6 @@ export const setCutAnchor = (
 ) =>
   http
     .post<AnchorApplyResult>(`/faces/${encodeURIComponent(id)}/anchor`, body)
-    .then((r) => r.data);
-
-/** 当初对第 cutNo 刀做的预测（每个算法一条）：输出面板做同一刀对比（#K 实测 vs #K 预测）。
- *  第 K+1 刀的预测只在预测面板显示，不从这里取。 */
-export const fetchCutPredictions = (cutNo: number) =>
-  http
-    .get<CutPredictions>(`/predictions/${encodeURIComponent(cutNo)}`)
     .then((r) => r.data);
 
 export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000) =>

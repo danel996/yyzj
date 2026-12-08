@@ -137,13 +137,7 @@ const rows = computed<OutputRow[]>(() => {
   });
 });
 
-const subText = computed(() => {
-  const head = outputPanelSub(cutNo.value, store.prediction);
-  const versions = store.predictionSeries
-    .map((series) => `${algorithmShort(series.algorithm)} ${series.version || '-'}`)
-    .join(' · ');
-  return versions ? `${head} · ${versions}` : head;
-});
+const subText = computed(() => outputPanelSub(cutNo.value, store.prediction));
 </script>
 
 <style scoped>

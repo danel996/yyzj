@@ -91,11 +91,11 @@ export function predictionPanelSub(prediction: Prediction | null | undefined): s
   return parts.join(' · ');
 }
 
-/** 输出面板表头：`#K 实测 vs #N 预测（基准 #M）`，N/M 取实际预测目标与基准刀。 */
+/** 输出面板表头：`#K 实测 vs #N 预测`，N 取实际预测目标刀。 */
 export function outputPanelSub(cutNo: number | null, prediction: Prediction | null | undefined): string {
   if (!prediction || typeof prediction.target_cut !== 'number') return '等待下一刀预测…';
-  if (cutNo === null) return `#${prediction.target_cut} 预测（基准 #${prediction.base_cut}）`;
-  return `#${cutNo} 实测 vs #${prediction.target_cut} 预测（基准 #${prediction.base_cut}）`;
+  if (cutNo === null) return `#${prediction.target_cut} 预测`;
+  return `#${cutNo} 实测 vs #${prediction.target_cut} 预测`;
 }
 
 /** 只取“时:分:秒”，兼容 'YYYY-MM-DD HH:MM:SS' 与 ISO 字符串。 */

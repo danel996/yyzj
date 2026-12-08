@@ -705,6 +705,8 @@ async def opcua_face_loop(rt, registry, hub, publish, run):
                               last_error=sticky_error["msg"] if sticky_error else None,
                               last_error_at=sticky_error["at"] if sticky_error else None)
                 await clock.sync(reader)
+                # 断线重连后标记时间轴缺口：下一个判断周期跳过补空 bin，保住预热窗口
+                await run(recognizer.mark_reconnect_gap)
                 rt.opc_update(clock=clock.snapshot())
                 in_maintenance = False
                 next_due = time.monotonic()

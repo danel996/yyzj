@@ -406,6 +406,7 @@ class CutTracker:
         self.st['quiet'] = 0
         self.st['active_peak'] = 0.0
         self.st['maintenance_gap'] = True
+        self.st["maintenance_gap_after"] = None
         self.st['maintenance_paused_at'] = self.st.get('last_minute')
         self.save()
 
@@ -421,6 +422,18 @@ class CutTracker:
         self.st['quiet'] = 0
         self.st['active_peak'] = 0.0
         self.st['maintenance_gap'] = True
+        self.st["maintenance_gap_after"] = None
+        self.save()
+
+    def mark_reconnect_gap(self):
+        """OPC 断线重连：标记时间轴缺口，下一个判断周期跳过补空 bin。
+
+        与 resume_after_maintenance 不同，不清 minute_history/活动锁——网络瞬断不该重置判刀状态。
+        长断线重连后若不标记，_finish_minute 会按 5 分钟一格补空 bin，80 窗有效历史被挤光，
+        warmup 从 36 掉到个位数，要再等 3 小时才恢复判刀。
+        """
+        self.st['maintenance_gap'] = True
+        self.st["maintenance_gap_after"] = self.st.get("last_minute")
         self.save()
 
     def _minute_record(self, frame):
@@ -502,8 +515,11 @@ class CutTracker:
             # 最后 80 个 bin 全部冲成空值，恢复后的第一刀特征严重失真。
             step = self.decision_minutes
             bins=self.st['bins']
-            if self.st.get('maintenance_gap'):
-                self.st['maintenance_gap'] = False
+            gap_after = self.st.get("maintenance_gap_after")
+            if self.st.get("maintenance_gap") and (
+                    gap_after is None or stamp > pd.Timestamp(gap_after)):
+                self.st["maintenance_gap"] = False
+                self.st.pop("maintenance_gap_after", None)
             elif bins:
                 last=pd.Timestamp(bins[-1]['t'])
                 gap_minutes = (stamp - last).total_seconds() / 60.0

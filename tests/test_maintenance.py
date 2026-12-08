@@ -129,3 +129,34 @@ def test_cut_service_pause_resume_skips_gap(tmp_path):
     assert svc.st["bins"][-1]["t"] == "2026-11-13 16:00:00"
     assert all(b["l"][0] == 30.0 for b in svc.st["bins"])
     assert svc.st["maintenance_gap"] is False
+
+
+def test_reconnect_gap_survives_pre_gap_pending_minute(tmp_path):
+    """断线重连后，断线前未完成的 pending 分钟不能先消费掉缺口标记。"""
+    svc = CutService(
+        DEFAULT_MODEL, tmp_path / "state.json", supports=172, advance=0.865,
+        start_cut=1, base_distance=0.0, decision_minutes=5,
+        maintenance_start_hour=8, maintenance_end_hour=16,
+        maintenance_enabled=False,
+    )
+    fake = {"t": "2026-11-13 07:55:00", "l": [30.0] * 172, "r": [30.0] * 172,
+            "received_supports": 172}
+    svc.st["bins"] = [dict(fake) for _ in range(80)]
+    svc.st["last_minute"] = "2026-11-13 08:00:00"  # 判断周期边界
+    svc._decision = lambda rec: None
+    svc.mark_reconnect_gap()
+
+    # 断线前遗留的 pending 先完成：stamp <= gap_after，不得消费缺口标记
+    pre = {"t": "2026-11-13 08:00:00", "l": [30.0] * 172, "r": [30.0] * 172,
+           "received_supports": 172}
+    svc._finish_minute(pre)
+    assert svc.st["maintenance_gap"] is True
+
+    # 重连后的第一分钟：跳过整段空 bin，80 窗有效历史保留
+    post = {"t": "2026-11-13 16:00:00", "l": [31.0] * 172, "r": [31.0] * 172,
+            "received_supports": 172}
+    svc._finish_minute(post)
+    assert svc.st["maintenance_gap"] is False
+    assert len(svc.st["bins"]) == 80
+    assert all(b["l"][0] != 30.0 or b["t"] == pre["t"] for b in svc.st["bins"])
+    assert svc.warmup_status()["effective"] == 80

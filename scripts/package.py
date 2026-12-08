@@ -7,6 +7,8 @@ dev    : source package, excludes .pixi/ (root and nested), var/, web/node_modul
 deploy : field package, keeps only the root .pixi/ (bundled runtime); nested .pixi/,
          var/, web/node_modules/ are excluded
 
+Both modes exclude workflow artifacts: openspec/ and skills-lock.json.
+
 Both modes keep algorithm source only: per-algorithm exclusions are declared in
 ``algorithms/registry.py`` (``package_exclude``). The built-in recognizer plugins
 under recognizers/ (code + built-in models) are always kept whole; copy a new
@@ -33,10 +35,12 @@ from algorithms.registry import ALGORITHM_SPECS
 
 # Directories excluded in both modes (root-level or web/node_modules).
 # Agent 工具配置与本地索引不属于交付内容：`.claude` / `.opencode` / `.agents` / `.comet` /
-# `.codex` / `.dsh` / `.omp` 是本机工作流数据，`.codegraph` 是本机代码索引（约 300 MB）。
+# `.codex` / `.dsh` / `.omp` 是本机工作流数据，`.codegraph` 是本机代码索引（约 300 MB）；
+# `openspec` 是需求/变更文档，`skills-lock.json` 是技能锁文件，均不随包发布。
 ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
-                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp"}
+                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec"}
+ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
 
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
 _ALGORITHM_EXCLUDES = [
@@ -65,7 +69,7 @@ def _ignore_factory(mode: str):
             # 外部参考目录通常是符号链接；打包时一律不跟随、不复制。
             if (Path(dir_path) / name).is_symlink():
                 ignored.add(name)
-            elif name in ALWAYS_EXCLUDE:
+            elif name in ALWAYS_EXCLUDE or name in ALWAYS_EXCLUDE_FILES:
                 ignored.add(name)
             elif name == "node_modules" and base == ROOT / "web":
                 ignored.add(name)

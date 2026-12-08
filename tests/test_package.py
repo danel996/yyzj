@@ -26,6 +26,17 @@ def test_builtin_recognizer_model_is_packaged():
         assert "README.md" not in ignored
 
 
+def test_workflow_artifacts_not_packaged():
+    """Claude/Agent/Comet/OpenSpec 工作流目录与技能锁文件不随包发布。"""
+    root = str(ROOT)
+    names = [".claude", ".agents", ".comet", "openspec", "skills-lock.json", "README.md"]
+    for mode in ("dev", "deploy"):
+        ignored = _ignore_factory(mode)(root, names)
+        for name in names[:-1]:
+            assert name in ignored, (mode, name)
+        assert "README.md" not in ignored
+
+
 def test_algorithm_package_excludes_are_declared_in_registry():
     pb_models = str(ROOT / "algorithms" / "pb_hgb" / "models")
     ignored = _ignore_factory("deploy")(pb_models, ["hgb.joblib", "params_5min.json"])

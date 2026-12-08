@@ -34,8 +34,7 @@ algorithms/pinn/artifacts/cache/preproc_*.npz
 # ===== 工具 / 系统 =====
 # Reasonix 会话元数据
 .reasonix/
-# Agent 工具配置：目录整体入库，但本机路径/个人覆盖不入库
-.claude/settings.local.json
+# Claude Code 本地设置不入库（其它目录规则在文件末尾统一声明）
 # CodeGraph 本地索引（约 300 MB，机器本地重建）
 .codegraph/
 .idea/
@@ -77,3 +76,11 @@ config/
 .comet-state.lock
 .comet-state-transaction.json
 # <<< Comet managed project state <<<
+
+# ===== Agent / 工作流目录（整体忽略，不入库、不打包）=====
+.claude/
+.agents/
+.comet/
+openspec/
+# 这些必须放在 Comet 托管块之后：块内 !/.comet/ 与 !/.comet/config.yaml 是反向放行，
+# 放在块前会被覆盖，导致 .comet/config.yaml 仍被跟踪。

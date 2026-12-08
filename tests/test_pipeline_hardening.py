@@ -176,4 +176,4 @@ def test_per_face_review_override_does_not_change_global(tmp_path):
     # 阻塞类安全阈值不允许按面放宽
     assert fresh.for_face("40109").review.max_invalid_ratio == 0.08
     assert fresh.review.jump_mpa == 15.0
-    assert fresh.review.sample_rate == 0.04
+    assert fresh.review.sample_rate == 0  # 默认关闭软升级抽样

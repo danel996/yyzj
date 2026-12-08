@@ -34,7 +34,7 @@ def test_sampling_is_deterministic_and_in_expected_range(cfg):
 def test_review_status_risk_upgrade(cfg):
     base = _qc()
     n = cfg.face.n_supports
-    no_sample = _cfg(cfg, sample_rate=0)
+    no_sample = _cfg(cfg, sample_rate=0, upgrade_excluded_ratio=0.08)  # 显式测试旧软线边界
 
     assert _review_status(no_sample, base, "hybrid", 1) == ("auto_approved", None)
     assert _review_status(no_sample, base, "manual", 1) == ("pending", "manual")
@@ -54,7 +54,7 @@ def test_review_status_risk_upgrade(cfg):
 
 def test_excluded_ratio_upgrade_alert_stays_level0(cfg, tmp_path):
     """15 个支架（8.7%）被自动剔除 → 待审，但告警仍是 0 级剔除通知，不是红色质检异常。"""
-    c = _cfg(cfg, sample_rate=0, escalate_on_regression=False, dev_supports=0)
+    c = _cfg(cfg, sample_rate=0, upgrade_excluded_ratio=0.08, escalate_on_regression=False, dev_supports=0)
     db = Db(tmp_path / "review.db")
     svc = Service(c, db)
     n = c.face.n_supports

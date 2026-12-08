@@ -338,17 +338,17 @@ class ReviewCfg:
     jump_mpa: float = 15.0
     # 自动剔除的支架占比超过该值时，升级为整刀拦截（excluded）转待审
     max_excluded_ratio: float = 0.15
-    # 软升级线：自动剔除占比超过该值（但仍低于 max_excluded_ratio）时，hybrid 也转待审；
-    # 不改变 quality.py 的拦截规则，只影响审核状态
-    upgrade_excluded_ratio: float = 0.08
+    # 软升级线：自动剔除占比超过该值时 hybrid 转待审；默认与 max_excluded_ratio 对齐，
+    # 即软升级实质关闭（硬拦截线先触发），仅保留按面按需下调的能力。
+    upgrade_excluded_ratio: float = 0.15
     # 正常刀确定性抽样进待审的比例；0 关闭，1 全部抽样。按 cut_no 的哈希判定，重放结果一致
-    sample_rate: float = 0.04
+    sample_rate: float = 0
     # 连续多刀实测 MAE 高于“沿用上一刀”基线时，是否把当刀自动升级为待审
-    escalate_on_regression: bool = True
+    escalate_on_regression: bool = False
     # 单支架预测值与实测值偏差超过该值（MPa）的个数达到 dev_supports 时，自动升级为待审
     dev_mpa: float = 4.0
     # 偏差升级所需的支架数；0 关闭该规则
-    dev_supports: int = 12
+    dev_supports: int = 0
     # 待审积压告警阈值：待审刀数达到该值后在大屏标红，并推送一次积压告警
     pending_block_alert: int = 50
 

@@ -1147,6 +1147,25 @@ def create_app(cfg: Config, source=None, background: bool = True,
         return {"face": rt.cfg.face.id,
                 "items": await run(rt.db.list_minutes, rt.cfg.face.id, start, end, limit)}
 
+    @api.get("/opc/fingerprint")
+    async def opc_fingerprint(hours: int = Query(6, ge=1, le=168),
+                              rt=Depends(rt_dep)):
+        """原始分钟证据的冻结体检：只回指纹，不回 221 路数组。
+
+        frozen=true 表示窗口内行数足够但快照完全相同——采集在写、数据源没动。
+        """
+        latest = await run(rt.db.latest_minute, rt.cfg.face.id)
+        if not latest:
+            return {"face": rt.cfg.face.id, "rows": 0, "distinct": 0,
+                    "first": None, "last": None, "unchanged_minutes": 0, "frozen": False}
+        t_end = heatmap.parse_time(latest)
+        if t_end is None:
+            raise HTTPException(422, f"最近分钟时间格式无法识别：{latest}")
+        t_start = t_end - timedelta(hours=int(hours))
+        fp = await run(rt.db.minute_fingerprint, rt.cfg.face.id,
+                       t_start.strftime("%Y-%m-%d %H:%M:%S"), latest)
+        return {"face": rt.cfg.face.id, **fp}
+
     @api.get("/opc/heatmap")
     async def opc_heatmap(hours: int = Query(heatmap.DEFAULT_HOURS, ge=1, le=heatmap.MAX_HOURS),
                           start: str | None = None, end: str | None = None,

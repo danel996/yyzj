@@ -18,6 +18,7 @@ import type {
   Job,
   ModelInfo,
   ModelList,
+  OpcFingerprint,
   OpcHeatmap,
   OpcMinuteRow,
   OpcStatus,
@@ -263,6 +264,10 @@ export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000) =>
   http
     .get<{ face: string; items: OpcMinuteRow[] }>('/opc/minutes', { params: { start, end, limit } })
     .then((r) => r.data);
+
+/** 原始分钟证据的冻结体检：frozen=true 表示采集在写、数据源没动 */
+export const fetchOpcFingerprint = (hours = 6) =>
+  http.get<OpcFingerprint>('/opc/fingerprint', { params: { hours } }).then((r) => r.data);
 
 /** 刀号标定辅助热力图：默认以最近一条分钟证据为终点往前 hours 小时；给了 start/end 用起止时间 */
 export const fetchOpcHeatmap = (

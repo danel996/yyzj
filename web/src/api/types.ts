@@ -825,6 +825,17 @@ export interface OpcMinuteRow {
   right: Array<number | null>;
 }
 
+/** /opc/fingerprint：原始分钟证据的冻结体检（只回指纹，不回 221 路数组） */
+export interface OpcFingerprint {
+  face: string;
+  rows: number;
+  distinct: number;
+  first: string | null;
+  last: string | null;
+  unchanged_minutes: number;
+  frozen: boolean;
+}
+
 /** /opc/heatmap 上的一刀：bin 是所在时间片下标 */
 export interface HeatmapCut {
   cut_no: number;

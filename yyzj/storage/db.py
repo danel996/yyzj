@@ -463,6 +463,36 @@ class Db:
             r = c.execute("SELECT MAX(minute) FROM opc_minutes WHERE face_id=?", (face_id,)).fetchone()
         return str(r[0]) if r and r[0] else None
 
+    def minute_fingerprint(self, face_id, start=None, end=None, limit=20000) -> dict:
+        """Raw minute evidence health check: fingerprints only, never the 221-channel arrays.
+
+        When ingestion is alive but the OPC source is frozen, row count keeps growing
+        while the number of distinct snapshots stays at 1 — those two values expose it.
+        """
+        q = "SELECT minute, left, right FROM opc_minutes WHERE face_id=?"
+        args: list = [face_id]
+        if start:
+            q += " AND minute>=?"; args.append(str(start))
+        if end:
+            q += " AND minute<=?"; args.append(str(end))
+        q += " ORDER BY minute DESC LIMIT ?"; args.append(int(limit))
+        with self.conn() as c:
+            rows = c.execute(q, args).fetchall()
+        if not rows:
+            return {"rows": 0, "distinct": 0, "first": None, "last": None,
+                    "unchanged_minutes": 0, "frozen": False}
+        newest = (rows[0]["left"], rows[0]["right"])
+        unchanged = 0
+        for r in rows:  # newest first: count minutes with the same snapshot
+            if (r["left"], r["right"]) != newest:
+                break
+            unchanged += 1
+        distinct = len({(r["left"], r["right"]) for r in rows})
+        return {"rows": len(rows), "distinct": distinct,
+                "first": rows[-1]["minute"], "last": rows[0]["minute"],
+                "unchanged_minutes": unchanged,
+                "frozen": unchanged >= 30}  # 整窗或最近30分钟冻结都算
+
     def cuts_between(self, face_id, start, end) -> list[dict]:
         """时间窗内的刀（只取刀号、时间、距离，不带 172 路读数），按时间升序。"""
         with self.conn() as c:

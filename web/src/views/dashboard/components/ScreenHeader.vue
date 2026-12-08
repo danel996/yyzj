@@ -75,8 +75,9 @@
           </div>
           <div v-if="store.opcStatusError" class="opc-error">刷新失败：{{ store.opcStatusError }}</div>
 
-          <div v-if="maintenanceAction" class="opc-actions">
-            <el-button size="small" :loading="maintenanceBusy" @click="toggleMaintenance">
+          <div class="opc-actions">
+            <el-button size="small" @click="rawDialogVisible = true">查看原始数据</el-button>
+            <el-button v-if="maintenanceAction" size="small" :loading="maintenanceBusy" @click="toggleMaintenance">
               {{ maintenanceAction }}
             </el-button>
           </div>
@@ -126,6 +127,7 @@
       <span class="time-display">{{ clock.text }}</span>
     </div>
     <CutAnchorDialog v-model="anchorVisible" :face-id="store.faceId" @saved="onAnchorSaved" />
+    <OpcRawDialog v-model="rawDialogVisible" :face-id="store.faceId" />
   </div>
 </template>
 
@@ -137,6 +139,7 @@ import { entryAllowed } from '@/utils/faceState';
 import { useScreenStore } from '@/store/modules/screen';
 import { useClock } from '@/composables/useClock';
 import CutAnchorDialog from './CutAnchorDialog.vue';
+import OpcRawDialog from './OpcRawDialog.vue';
 
 /**
  * 顶栏：系统标题 + 工作面名称/选择器 + OPC 状态 + 历史数据 / 设置下拉 + 时钟。
@@ -156,6 +159,7 @@ const store = useScreenStore();
 const clock = useClock(computed(() => store.opcStatus?.clock.offset_seconds ?? 0));
 const router = useRouter();
 const anchorVisible = ref(false);
+const rawDialogVisible = ref(false);
 
 /** 设置下拉菜单（T18）：数据审核 / 模型管理 / 刀号标定各自打开正确的抽屉或对话框 */
 function onSettingsCommand(command: string) {

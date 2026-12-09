@@ -1727,17 +1727,23 @@ def create_app(cfg: Config, source=None, background: bool = True,
     @api.post("/train")
     async def train(req: TrainReq, rt=Depends(rt_dep)):
         enabled = enabled_algorithms(rt.cfg)
-        algorithm = req.algorithm or (enabled[0] if enabled else DEFAULT_MAIN)
-        if algorithm not in enabled:
-            raise HTTPException(422, f"算法未启用：{algorithm}（见工作面配置）")
+        if not enabled:
+            raise HTTPException(422, "工作面未配置启用算法")
+        # 未指定 algorithm = 训练全部启用算法；params.algorithms 由 trainer 解析为一批任务。
+        algorithms = [req.algorithm] if req.algorithm else list(enabled)
+        for algorithm in algorithms:
+            if algorithm not in enabled:
+                raise HTTPException(422, f"算法未启用：{algorithm}（见工作面配置）")
+        params = {"algorithms": algorithms, "parallel": bool(rt.cfg.train.parallel_training)}
         try:
-            job = await run(jobs.submit, "train", rt.face_id, algorithm=algorithm, mode=req.mode)
+            job = await run(jobs.submit, "train", rt.face_id,
+                            algorithm=algorithms[0], mode=req.mode, params=params)
         except profile_service.ProfileError as exc:
             raise _profile_error(exc) from None
         hub.publish(rt.face_id, "train_progress", {"stage": "queued", "mode": req.mode,
-                                                   "algorithm": algorithm,
-                                                   "message": "训练请求已提交，等待训练器处理"})
-        return {"id": job["id"], "status": "queued", "algorithm": algorithm, "job": job}
+                                                   "algorithms": algorithms,
+                                                   "message": f"训练请求已提交：{', '.join(algorithms)}"})
+        return {"id": job["id"], "status": "queued", "algorithms": algorithms, "job": job}
 
     # ---------- 任务 / 训练器 / 系统 ----------
     @api.get("/jobs")

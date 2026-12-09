@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 import pytest
+from yyzj.core.algorithms import enabled_algorithms
 from fastapi.testclient import TestClient
 
 from yyzj.core import bundle, data
@@ -218,6 +219,18 @@ def test_version_pruning_keeps_meta(cfg, bootstrapped):
     assert all((cfg.models_dir / v / "meta.json").exists() for v in gone)   # meta 保留
     assert (cfg.models_dir / active["version"] / "rf.joblib").exists()
     assert not core.bundle.available(cfg.models_dir, gone[0])
+
+
+def test_train_request_without_algorithm_trains_all_enabled(client, cfg):
+    """未指定算法时，POST /train 应把所有启用算法放进同一批任务。"""
+    res = client.post("/api/v1/train", json={"mode": "finetune"})
+    assert res.status_code == 200
+    body = res.json()
+    enabled = enabled_algorithms(cfg)
+    assert body["algorithms"] == enabled
+    job = client.app.state.store.get_job(body["id"])
+    assert job["params"]["algorithms"] == enabled
+    assert job["params"]["parallel"] is False
 
 
 def test_train_request_and_purge_sim(client, cfg, bootstrapped):

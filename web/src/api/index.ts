@@ -161,7 +161,8 @@ export const fetchTrainRequests = () => http.get<TrainRequest[]>('/train/request
 
 export const requestTrain = (mode: 'finetune' | 'full', algorithm?: string) =>
   http
-    .post<{ id: number; status: string; algorithm?: string }>('/train', algorithm ? { mode, algorithm } : { mode })
+    .post<{ id: number; status: string; algorithms: string[] }>('/train',
+                                                                algorithm ? { mode, algorithm } : { mode })
     .then((r) => r.data);
 
 // ---------- 工作面配置 ----------

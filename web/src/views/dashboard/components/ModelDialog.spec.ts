@@ -97,7 +97,7 @@ describe('ModelDialog 版本列表', () => {
     wrapper.unmount();
   });
 
-  it('训练按钮作用于筛选的算法；选“全部”时取面板勾选的第一个', async () => {
+  it('训练按钮作用于筛选的算法；选“全部”时训练全部启用算法', async () => {
     const store = useScreenStore();
     store.selectedAlgorithms = ['PB_HGB'];
     const wrapper = await openDialog();
@@ -106,7 +106,7 @@ describe('ModelDialog 版本列表', () => {
 
     train().click();
     await flushPromises();
-    expect(api.requestTrain).toHaveBeenLastCalledWith('finetune', 'PB_HGB');
+    expect(api.requestTrain).toHaveBeenLastCalledWith('finetune', undefined);
 
     await clickFilter('PINN');
     train().click();

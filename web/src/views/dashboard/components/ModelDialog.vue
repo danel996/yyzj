@@ -70,8 +70,8 @@
       <div class="dialog-row">
         <el-button @click="handleTrain('finetune')">立即增量训练</el-button>
         <el-button @click="handleTrain('full')">立即全量训练</el-button>
-        <span class="train-target" title="训练按钮作用的算法：版本列表选了某个算法就训练它，选“全部”时训练面板勾选的第一个算法">
-          训练对象 <b>{{ algorithmShortText(trainAlgorithm) }}</b>
+        <span class="train-target" title="训练按钮作用的算法：版本列表选了某个算法就训练它，选“全部”时训练全部已启用算法">
+          训练对象 <b>{{ trainTarget ? algorithmShortText(trainTarget) : '全部启用算法' }}</b>
         </span>
         <span class="train-state">{{ trainState }}</span>
       </div>
@@ -178,10 +178,8 @@ const page = ref(1);
 const algorithmOptions = computed(() => algorithmsIn(models.value));
 const filteredModels = computed(() => filterByAlgorithm(models.value, algorithmFilter.value));
 const pageRows = computed(() => paginate(filteredModels.value, page.value));
-/** 训练按钮的作用对象：列表选了算法就训练它，否则取面板勾选的第一个 */
-const trainAlgorithm = computed(
-  () => algorithmFilter.value || store.selectedAlgorithms[0] || store.algorithmOptions[0] || 'RF_LSTM'
-);
+/** 训练按钮的作用对象：列表选了算法就训练它，否则训练全部已启用算法 */
+const trainTarget = computed(() => algorithmFilter.value);
 const form = reactive<Settings>({ ...store.settings });
 
 const sourceText = computed(() => {
@@ -326,8 +324,8 @@ async function handleSaveSettings() {
 }
 
 async function handleTrain(mode: TrainMode) {
-  // 只提交当前启用的算法（系统算法配置决定可选集合）
-  const algorithm = trainAlgorithm.value;
+  // 未指定 algorithm 时后端训练全部已启用算法；版本列表筛选则只训练该算法
+  const algorithm = trainTarget.value || undefined;
   await act(async () => {
     await requestTrain(mode, algorithm);
     await loadModels();

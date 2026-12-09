@@ -98,6 +98,13 @@ def _progress_callback(store, job_id: int, algorithm: str):
     return _progress
 
 
+def _apply_runtime_train_settings(fc, db) -> None:
+    """把 web 设置页保存的训练门槛写入本轮 worker 的 cfg.train。"""
+    settings = core.load_settings(fc, db)
+    fc.train.promote_tolerance = float(settings["promote_tolerance"])
+    fc.train.baseline_margin = float(settings["baseline_margin"])
+
+
 def _run(args) -> dict:
     store = ConfigStore(args.config_db)
     cfg = load_config(store=store)
@@ -108,6 +115,8 @@ def _run(args) -> dict:
         raise RuntimeError(f"工作面 {args.face} 不在当前配置中，可能已被删除")
     fc = cfg.for_face(args.face)
     db = Db(fc.db_path)
+    # 上线门槛由 web 设置页配置，train_once 从 cfg.train 读取；worker 在训练前应用。
+    _apply_runtime_train_settings(fc, db)
     algorithm = args.algorithm or DEFAULT_MAIN
     job_id = int(args.job or 0)
     cancel = None

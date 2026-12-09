@@ -41,6 +41,8 @@ def settings_defaults(cfg: Config) -> dict:
     return {
         "review_mode": cfg.review.default_mode,
         "train_every_n_cuts": cfg.train.train_every_n_cuts,
+        "promote_tolerance": cfg.train.promote_tolerance,
+        "baseline_margin": cfg.train.baseline_margin,
         "warn_mpa": cfg.alerts.warn_mpa,
         "danger_mpa": cfg.alerts.danger_mpa,
         # 面板勾选的算法集合（全局共享）；默认取 [algorithm] 的启用集合

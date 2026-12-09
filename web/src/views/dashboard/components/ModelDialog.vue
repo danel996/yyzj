@@ -46,6 +46,38 @@
       </div>
 
       <div class="dialog-row">
+        <span>上线门槛</span>
+        <span>挑战者 MAE ≤ 当前冠军的</span>
+        <el-input-number
+          v-model="championRatioPercent"
+          :min="100"
+          :max="200"
+          :precision="0"
+          controls-position="right"
+          style="width: 88px"
+          title="挑战者 MAE 相对当前冠军 MAE 的上限；120% 表示最多差 20%，100% 表示不能比当前差"
+        />
+        <span>% ；≤ 沿用上一刀基线的</span>
+        <el-input-number
+          v-model="baselineRatioPercent"
+          :min="0"
+          :max="200"
+          :precision="0"
+          controls-position="right"
+          style="width: 88px"
+          title="挑战者 MAE 相对 persistence 基线的上限；100% 表示不差于基线，110% 表示允许比基线差 10%"
+        />
+        <span>%</span>
+      </div>
+
+      <div class="dialog-row threshold-hint">
+        <span>数值越大越容易通过：100% = 与参照持平；小于 100% = 必须更好；大于 100% = 允许更差。</span>
+      </div>
+      <div class="dialog-row threshold-hint">
+        <span>数据质量差时建议 120% / 110%；恢复后收紧到 100% / 97%。验证 MAE 越低越好：同时低于当前版本与基线才是真提升；介于两者之间按门槛放行；高于两者属质量回退，仅临时放宽。</span>
+      </div>
+
+      <div class="dialog-row">
         <span>预警</span>
         <el-input-number
           v-model="form.warn_mpa"
@@ -182,6 +214,16 @@ const pageRows = computed(() => paginate(filteredModels.value, page.value));
 const trainTarget = computed(() => algorithmFilter.value);
 const form = reactive<Settings>({ ...store.settings });
 
+/** 门槛按“挑战者 MAE 占参照 MAE 的百分比”展示；保存时换算回 0–1 比例。 */
+const championRatioPercent = computed({
+  get: () => Math.round((1 + (form.promote_tolerance ?? 0.20)) * 100),
+  set: (value: number | undefined) => { form.promote_tolerance = (value ?? 120) / 100 - 1; }
+});
+const baselineRatioPercent = computed({
+  get: () => Math.round((1 - (form.baseline_margin ?? -0.10)) * 100),
+  set: (value: number | undefined) => { form.baseline_margin = 1 - (value ?? 110) / 100; }
+});
+
 const sourceText = computed(() => {
   const source = store.source;
   if (source === 'sim') return '仿真';
@@ -287,6 +329,8 @@ function fillSettings() {
   const s = store.settings;
   form.review_mode = s.review_mode;
   form.train_every_n_cuts = s.train_every_n_cuts;
+  form.promote_tolerance = s.promote_tolerance ?? 0.20;
+  form.baseline_margin = s.baseline_margin ?? -0.10;
   form.warn_mpa = s.warn_mpa;
   form.danger_mpa = s.danger_mpa;
 }
@@ -316,6 +360,8 @@ async function handleSaveSettings() {
     () =>
       store.saveSettings({
         train_every_n_cuts: form.train_every_n_cuts,
+        promote_tolerance: form.promote_tolerance ?? 0.20,
+        baseline_margin: form.baseline_margin ?? -0.10,
         warn_mpa: form.warn_mpa,
         danger_mpa: form.danger_mpa
       }),
@@ -447,6 +493,12 @@ defineExpose({ open, close, toggle });
 .train-target {
   font-size: 11px;
   color: #90caf9;
+}
+
+.threshold-hint {
+  color: #8a94a6;
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .model-pager {

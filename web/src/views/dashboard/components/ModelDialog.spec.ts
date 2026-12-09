@@ -16,7 +16,8 @@ const api = vi.hoisted(() => ({
   fetchModels: vi.fn(async () => ({ active: null, items: state.items })),
   fetchTrainRequests: vi.fn(async () => []),
   activateModel: vi.fn(async () => ({})),
-  requestTrain: vi.fn(async () => ({ id: 1, status: 'queued' }))
+  requestTrain: vi.fn(async () => ({ id: 1, status: 'queued' })),
+  putSettings: vi.fn(async (patch: Record<string, unknown>) => patch)
 }));
 vi.mock('@/api', () => api);
 
@@ -36,6 +37,7 @@ describe('ModelDialog 版本列表', () => {
     setActivePinia(createPinia());
     api.activateModel.mockClear();
     api.requestTrain.mockClear();
+    api.putSettings.mockClear();
     confirm.mockClear();
     state.items = [
       version('v0006', 'PINN', 'active'),
@@ -94,6 +96,28 @@ describe('ModelDialog 版本列表', () => {
     expect(text).toContain('当前在线的 LightGBM v0004');
     expect(text).not.toContain('v0006');                                  // 不会拿别的算法的在线版本比较
     expect(api.activateModel).toHaveBeenCalledWith('v0005');
+    wrapper.unmount();
+  });
+
+  it('训练门槛按相对百分比展示：默认 120% / 110%', async () => {
+    const wrapper = await openDialog();
+    const rows = Array.from(document.querySelectorAll('.model-dialog .dialog-row'));
+    const row = rows.find((el) => el.textContent?.includes('挑战者 MAE ≤'));
+    const values = Array.from(row!.querySelectorAll('input')).map((el) => (el as HTMLInputElement).value);
+    expect(values).toEqual(['120', '110']);
+    wrapper.unmount();
+  });
+
+  it('保存设置时提交训练门槛比例', async () => {
+    const wrapper = await openDialog();
+    const save = () => Array.from(document.querySelectorAll('.model-dialog .el-button'))
+      .find((el) => el.textContent?.trim() === '保存设置') as HTMLElement;
+    save().click();
+    await flushPromises();
+    expect(api.putSettings).toHaveBeenCalledWith(expect.objectContaining({
+      promote_tolerance: 0.2,
+      baseline_margin: -0.1
+    }));
     wrapper.unmount();
   });
 

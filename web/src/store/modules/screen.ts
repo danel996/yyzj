@@ -23,6 +23,8 @@ import { SURFACE_WINDOW_CUTS, algorithmText, sortAlgorithms } from '@/constants/
 const DEFAULT_SETTINGS: Settings = {
   review_mode: 'hybrid',
   train_every_n_cuts: 30,
+  promote_tolerance: 0.20,
+  baseline_margin: -0.10,
   warn_mpa: 35,
   danger_mpa: 38,
   algorithms: []

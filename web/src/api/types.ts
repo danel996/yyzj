@@ -186,6 +186,10 @@ export interface LiveMae {
 export interface Settings {
   review_mode: ReviewMode;
   train_every_n_cuts: number;
+  /** 挑战者 MAE 相对当前冠军的上限：1 + 该值（0.20 = UI 120%） */
+  promote_tolerance?: number;
+  /** 挑战者 MAE 相对“沿用上一刀”基线的上限：1 - 该值（-0.10 = UI 110%） */
+  baseline_margin?: number;
   warn_mpa: number;
   danger_mpa: number;
   /** 面板勾选的算法集合（全局共享，写入 settings 表） */

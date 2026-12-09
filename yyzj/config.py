@@ -369,12 +369,13 @@ class TrainCfg:
     train_window_cuts: int = 0
     # 距上次非 rejected 的全量训练超过该小时数，且新增数据达到阈值时，触发全量重训
     full_retrain_hours: float = 24.0
-    # 挑战者 MAE 允许比当前冠军差的比例（0.02 = 2%）
-    promote_tolerance: float = 0.02
+    # 挑战者 MAE 相对当前冠军的上限：1 + 该值（0.20 = 允许比冠军差 20%，UI 显示 120%）
+    promote_tolerance: float = 0.20
     # 同一冠军 + 同一训练方式需连续通过的轮数
     promote_min_rounds: int = 2
-    # 挑战者需比“沿用上一刀”基线至少好多少比例（0.03 = 3%）
-    baseline_margin: float = 0.03
+    # 挑战者 MAE 相对“沿用上一刀”基线的上限：1 - 该值。
+    # -0.10 = 允许比基线差 10%（UI 显示 110%）；数据质量差时临时放宽，恢复后收紧到 0.03。
+    baseline_margin: float = -0.10
     # LSTM 隐藏层单元数；会随模型包保存，修改后需重新训练
     lstm_units: int = 32
     # 全量训练时 LSTM 的训练轮数

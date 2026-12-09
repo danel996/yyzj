@@ -94,6 +94,8 @@ class BatchRejectReq(BaseModel):
 class SettingsReq(BaseModel):
     review_mode: Literal["hybrid", "manual"] | None = None
     train_every_n_cuts: int | None = Field(None, ge=1, le=1000)
+    promote_tolerance: float | None = Field(None, ge=0, le=1)
+    baseline_margin: float | None = Field(None, ge=-1, le=1)
     warn_mpa: float | None = Field(None, gt=0, lt=100)
     danger_mpa: float | None = Field(None, gt=0, lt=100)
     # 面板勾选的算法集合（全局共享）；至少 1 个，且必须是已注册算法

@@ -7,6 +7,8 @@ dev    : source package, excludes .pixi/ (root and nested), var/, web/node_modul
 deploy : field package, keeps only the root .pixi/ (bundled runtime); nested .pixi/,
          var/, web/node_modules/ are excluded
 
+Both modes run `npm run build` in web/ before staging so web/dist is always current.
+
 Both modes exclude workflow artifacts: openspec/ and skills-lock.json.
 
 Both modes keep algorithm source only: per-algorithm exclusions are declared in
@@ -21,6 +23,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import shutil
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -100,6 +103,18 @@ def _write_zip(source: Path, target: Path) -> None:
                 zf.write(path, arc)
 
 
+
+def _build_web() -> None:
+    """在打包前重建前端产物；失败立即中止，避免打进过期 dist。"""
+    npm = shutil.which("npm.cmd") or shutil.which("npm")
+    if not npm:
+        raise RuntimeError("未找到 npm，请先安装 Node/npm 或确保 npm 在 PATH 中")
+    print("Building web dist (npm run build)...", flush=True)
+    subprocess.run([npm, "run", "build"], cwd=ROOT / "web", check=True)
+    if not (ROOT / "web" / "dist" / "index.html").is_file():
+        raise RuntimeError("npm run build 成功但未生成 web/dist/index.html")
+
+
 def build(mode: str, dry_run: bool = False) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = ROOT / "packages"
@@ -113,6 +128,8 @@ def build(mode: str, dry_run: bool = False) -> Path:
         print(f"output: {out}")
         print(f"root entries kept ({len(kept)}): {', '.join(kept)}")
         return out
+
+    _build_web()
 
     stage_root = Path(tempfile.mkdtemp(prefix=f"yyzj-package-{mode}-"))
     stage = stage_root / "stage"

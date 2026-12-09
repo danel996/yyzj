@@ -1,4 +1,5 @@
 """打包脚本：根目录 .pixi 与子目录 .pixi 的取舍。"""
+import scripts.package as package
 from scripts.package import ROOT, _ignore_factory
 
 
@@ -47,3 +48,24 @@ def test_algorithm_package_excludes_are_declared_in_registry():
     ignored = _ignore_factory("deploy")(pinn_cache, ["preproc_x.npz", "keep.pt"])
     assert "preproc_x.npz" in ignored
     assert "keep.pt" not in ignored
+
+
+def test_build_web_runs_npm_and_checks_dist(tmp_path, monkeypatch):
+    """打包前的 npm build 必须执行，且 dist 缺失时中止。"""
+    dist = tmp_path / "web" / "dist"
+    dist.mkdir(parents=True)
+    (dist / "index.html").write_text("ok", encoding="utf-8")
+    monkeypatch.setattr(package, "ROOT", tmp_path)
+    monkeypatch.setattr(package.shutil, "which", lambda name: "npm" if name in ("npm.cmd", "npm") else None)
+    calls = []
+    monkeypatch.setattr(package.subprocess, "run", lambda cmd, cwd, check: calls.append((cmd, cwd, check)))
+    package._build_web()
+    assert calls == [(["npm", "run", "build"], tmp_path / "web", True)]
+
+    (dist / "index.html").unlink()
+    try:
+        package._build_web()
+    except RuntimeError as exc:
+        assert "web/dist/index.html" in str(exc)
+    else:
+        raise AssertionError("dist 缺失时应中止")

@@ -33,8 +33,21 @@
       />
 
       <div class="toolbar">
-        <span class="hint">显示最近 {{ rows.length }} 条（每 5 个支架抽 1 个展示，完整数据可用 /opc/minutes 导出）</span>
-        <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        <span class="hint">
+          显示最近 {{ rows.length }} 条（每 5 个支架抽 1 个展示）；可下载模板并用 xlsx 补录分钟数据
+        </span>
+        <div class="toolbar-actions">
+          <input
+            ref="fileInput"
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            class="hidden-file"
+            @change="onFileChange"
+          />
+          <el-button size="small" @click="downloadTemplate">下载模板</el-button>
+          <el-button size="small" :loading="uploading" @click="openFilePicker">上传补录</el-button>
+          <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        </div>
       </div>
 
       <el-table :data="rows" size="small" height="440" border v-loading="loading">
@@ -69,6 +82,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { ElMessage } from 'element-plus';
 import * as api from '@/api';
 import type { OpcFingerprint, OpcMinuteRow } from '@/api/types';
 
@@ -88,15 +102,17 @@ const visible = computed({
 const fp = ref<OpcFingerprint | null>(null);
 const rows = ref<OpcMinuteRow[]>([]);
 const loading = ref(false);
+const uploading = ref(false);
 const error = ref('');
+const fileInput = ref<HTMLInputElement | null>(null);
 
 async function load() {
   loading.value = true;
   error.value = '';
   try {
     const [health, data] = await Promise.all([
-      api.fetchOpcFingerprint(6),
-      api.fetchOpcMinutes(undefined, undefined, 300)
+      api.fetchOpcFingerprint(6, props.faceId),
+      api.fetchOpcMinutes(undefined, undefined, 300, props.faceId)
     ]);
     fp.value = health;
     rows.value = data.items;
@@ -104,6 +120,47 @@ async function load() {
     error.value = err instanceof Error ? err.message : '读取 OPC 数据失败';
   } finally {
     loading.value = false;
+  }
+}
+
+async function downloadTemplate() {
+  try {
+    const blob = await api.fetchOpcMinutesTemplate(props.faceId);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `opc-backfill-${props.faceId}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '下载模板失败');
+  }
+}
+
+function openFilePicker() {
+  fileInput.value?.click();
+}
+
+async function onFileChange(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';  // 同一文件可重复选择
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    ElMessage.error('请上传 .xlsx 文件');
+    return;
+  }
+  uploading.value = true;
+  try {
+    const result = await api.uploadOpcMinutes(file, props.faceId);
+    ElMessage.success(`已补录 ${result.imported} 行：${result.first} ~ ${result.last}`);
+    await load();
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? err.message : '补录失败');
+  } finally {
+    uploading.value = false;
   }
 }
 
@@ -137,6 +194,15 @@ function sample(values: Array<number | null>): string {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
+}
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.hidden-file {
+  display: none;
 }
 .hint {
   color: #8a94a6;

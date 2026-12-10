@@ -829,6 +829,13 @@ export interface OpcMinuteRow {
   right: Array<number | null>;
 }
 
+export interface OpcMinutesBackfillResult {
+  face: string;
+  imported: number;
+  first: string;
+  last: string;
+}
+
 /** /opc/fingerprint：原始分钟证据的冻结体检（只回指纹，不回 221 路数组） */
 export interface OpcFingerprint {
   face: string;

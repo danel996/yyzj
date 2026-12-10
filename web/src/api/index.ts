@@ -21,6 +21,7 @@ import type {
   OpcFingerprint,
   OpcHeatmap,
   OpcMinuteRow,
+  OpcMinutesBackfillResult,
   OpcStatus,
   OpcTestResult,
   ProcessStatus,
@@ -261,14 +262,31 @@ export const setCutAnchor = (
     .post<AnchorApplyResult>(`/faces/${encodeURIComponent(id)}/anchor`, body)
     .then((r) => r.data);
 
-export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000) =>
+export const fetchOpcMinutes = (start?: string, end?: string, limit = 20000, faceId?: string) =>
   http
-    .get<{ face: string; items: OpcMinuteRow[] }>('/opc/minutes', { params: { start, end, limit } })
+    .get<{ face: string; items: OpcMinuteRow[] }>('/opc/minutes',
+                                                  { params: { start, end, limit, face: faceId } })
     .then((r) => r.data);
 
+/** 下载 OPC 分钟证据补录 xlsx 模板 */
+export const fetchOpcMinutesTemplate = (faceId?: string) =>
+  http.get<Blob>('/opc/minutes/template', {
+    params: faceId ? { face: faceId } : undefined,
+    responseType: 'blob'
+  }).then((r) => r.data);
+
+/** 上传 xlsx 补录 OPC 分钟证据；只写 opc_minutes，不计刀、不改 cuts */
+export const uploadOpcMinutes = (file: File, faceId?: string) => {
+  const form = new FormData();
+  form.append('file', file);
+  return http.post<OpcMinutesBackfillResult>('/opc/minutes', form, {
+    params: faceId ? { face: faceId } : undefined
+  }).then((r) => r.data);
+};
+
 /** 原始分钟证据的冻结体检：frozen=true 表示采集在写、数据源没动 */
-export const fetchOpcFingerprint = (hours = 6) =>
-  http.get<OpcFingerprint>('/opc/fingerprint', { params: { hours } }).then((r) => r.data);
+export const fetchOpcFingerprint = (hours = 6, faceId?: string) =>
+  http.get<OpcFingerprint>('/opc/fingerprint', { params: { hours, face: faceId } }).then((r) => r.data);
 
 /** 刀号标定辅助热力图：默认以最近一条分钟证据为终点往前 hours 小时；给了 start/end 用起止时间 */
 export const fetchOpcHeatmap = (

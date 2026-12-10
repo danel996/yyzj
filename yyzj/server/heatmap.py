@@ -37,6 +37,29 @@ def parse_time(text) -> datetime | None:
     return None
 
 
+def normalize_backfill(items: list[dict], n_supports: int) -> list[dict]:
+    """校验补录的分钟证据并归一到 FMT；非法输入抛 ValueError。
+
+    left/right 按支架号 1..n 顺序，允许 None；NaN/Infinity 拒绝。
+    """
+    rows: list[dict] = []
+    for item in items or []:
+        moment = parse_time(item.get("minute"))
+        if moment is None:
+            raise ValueError(f"分钟时间格式无法识别：{item.get('minute')}")
+        stamp = moment.replace(second=0, microsecond=0).strftime(FMT)
+        left = item.get("left") or []
+        right = item.get("right") or []
+        if len(left) != n_supports or len(right) != n_supports:
+            raise ValueError(f"第 {stamp} 分钟左右数组需各 {n_supports} 个值")
+        for side, values in (("left", left), ("right", right)):
+            for v in values:
+                if v is not None and not math.isfinite(float(v)):
+                    raise ValueError(f"第 {stamp} 分钟 {side} 含非法数值")
+        rows.append({"minute": stamp, "left": list(left), "right": list(right)})
+    return rows
+
+
 def pick_bin_minutes(span_minutes: float) -> int:
     """最小的候选时间片，使列数不超过 MAX_COLUMNS。"""
     for step in BIN_CHOICES:

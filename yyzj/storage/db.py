@@ -436,6 +436,18 @@ class Db:
                 (face_id, str(minute), _dumps(to_json_values(left)),
                  _dumps(to_json_values(right)), now()))
 
+    def upsert_minutes(self, face_id, rows: list[dict]) -> int:
+        """批量补录原始分钟证据（只写 opc_minutes，不计刀、不改 cuts）。"""
+        with self.conn() as c:
+            for r in rows:
+                c.execute(
+                    "INSERT INTO opc_minutes (face_id, minute, left, right, created_at)"
+                    " VALUES (?,?,?,?,?) ON CONFLICT(face_id, minute)"
+                    " DO UPDATE SET left=excluded.left, right=excluded.right",
+                    (face_id, str(r["minute"]), _dumps(to_json_values(r["left"])),
+                     _dumps(to_json_values(r["right"])), now()))
+        return len(rows)
+
     def prune_minutes(self, face_id, before_minute) -> int:
         with self.conn() as c:
             return c.execute("DELETE FROM opc_minutes WHERE face_id=? AND minute<?",

@@ -17,8 +17,8 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
 
-from fastapi import (APIRouter, Depends, FastAPI, HTTPException, Query, Request,
-                     WebSocket, WebSocketDisconnect)
+from fastapi import (APIRouter, Depends, FastAPI, File, HTTPException, Query, Request,
+                     UploadFile, WebSocket, WebSocketDisconnect)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -32,7 +32,7 @@ from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, primary_algorithm
 from yyzj.maintenance import next_maintenance_start
-from yyzj.server import heatmap, profiles as profile_service
+from yyzj.server import heatmap, opc_import, profiles as profile_service
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
 from yyzj.server.jobs import JobManager
@@ -1148,6 +1148,35 @@ def create_app(cfg: Config, source=None, background: bool = True,
         """原始分钟证据（默认保留 90 天），供操作员核对漏检/误检。"""
         return {"face": rt.cfg.face.id,
                 "items": await run(rt.db.list_minutes, rt.cfg.face.id, start, end, limit)}
+
+    @api.get("/opc/minutes/template")
+    async def opc_minutes_template(rt=Depends(rt_dep)):
+        """下载分钟证据补录 xlsx 模板（按当前面支架数生成列）。"""
+        face = rt.cfg.face.id
+        data = await run(opc_import.build_template_xlsx, face, int(rt.cfg.face.n_supports))
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition":
+                     f"attachment; filename=opc-backfill-{face}.xlsx"})
+
+    @api.post("/opc/minutes")
+    async def put_opc_minutes(file: UploadFile = File(...), rt=Depends(rt_dep)):
+        """上传 xlsx 补录原始分钟证据，只写 opc_minutes：不进 cuts、不计刀、不重算预测。
+
+        表格列：minute、左前 1..n、右前 1..n。相同 face+minute 会覆盖，便于修正补录数据。
+        """
+        face = rt.cfg.face.id
+        raw = await file.read()
+        if len(raw) > 20 * 1024 * 1024:
+            raise HTTPException(413, "xlsx 文件超过 20 MB")
+        try:
+            rows = opc_import.parse_backfill_xlsx(raw, int(rt.cfg.face.n_supports))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        written = await run(rt.db.upsert_minutes, face, rows)
+        return {"face": face, "imported": written,
+                "first": rows[0]["minute"], "last": rows[-1]["minute"]}
 
     @api.get("/opc/fingerprint")
     async def opc_fingerprint(hours: int = Query(6, ge=1, le=168),

@@ -51,7 +51,10 @@ def test_compiled_module_carries_public_key(tmp_path):
     shutil.copy(builder.ROOT / "yyzj" / "license.py", stage / "yyzj" / "license.py")
     builder.inject_public_key(stage / "yyzj" / "license.py")
     pyd = builder.compile_license(stage)
-    code = "import yyzj.license as l; print(len(l.PUBLIC_KEY_PEM))"
+    code = ("import yyzj.license as l; "
+            "from cryptography.hazmat.primitives import serialization as s; "
+            "s.load_pem_public_key(l.PUBLIC_KEY_PEM.encode()); "
+            "print(len(l.PUBLIC_KEY_PEM))")
     result = subprocess.run(
         [sys.executable, "-c", code], cwd=stage,
         capture_output=True, text=True, encoding="utf-8", errors="replace",

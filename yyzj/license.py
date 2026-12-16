@@ -116,7 +116,10 @@ def parse_serial(serial: str, public_pem: bytes) -> dict:
     if len(token) != 294 or token[:2] != b"Y1":
         raise LicenseError("序列号格式错误")
     body, signature = token[:38], token[38:]
-    public_key = serialization.load_pem_public_key(public_pem)
+    try:
+        public_key = serialization.load_pem_public_key(public_pem)
+    except (ValueError, TypeError) as exc:
+        raise LicenseError("授权公钥损坏") from exc
     try:
         public_key.verify(signature, body, *_pss())
     except InvalidSignature as exc:
@@ -147,6 +150,8 @@ def resolve_license_path(argv: list[str], config_db: str | None) -> str:
 def _read_serial(path: str) -> str:
     try:
         text = Path(path).read_text(encoding="utf-8").strip()
+    except UnicodeError as exc:
+        raise LicenseError("未授权（授权文件损坏）") from exc
     except OSError as exc:
         raise LicenseError("未授权（未找到授权文件）") from exc
     if not text:
@@ -175,7 +180,12 @@ def check_license(argv: list[str], config_db: str | None) -> None:
     """业务命令启动前校验；dev 未注入公钥时直接放行。"""
     if not PUBLIC_KEY_PEM:
         return
-    _verify(_read_serial(resolve_license_path(argv, config_db)))
+    try:
+        _verify(_read_serial(resolve_license_path(argv, config_db)))
+    except LicenseError as exc:
+        if "机器码不符" in str(exc):
+            raise
+        raise LicenseError(f"未授权（授权文件损坏）：{exc}") from exc
 
 
 def license_status(argv: list[str], config_db: str | None) -> str:
@@ -183,7 +193,7 @@ def license_status(argv: list[str], config_db: str | None) -> str:
     if not PUBLIC_KEY_PEM:
         return "授权未启用（开发模式）"
     try:
-        _verify(_read_serial(resolve_license_path(argv, config_db)))
+        check_license(argv, config_db)
         return "有效"
     except LicenseError as exc:
         return str(exc)

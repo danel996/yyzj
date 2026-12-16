@@ -72,3 +72,16 @@ def test_dev_mode_is_noop(monkeypatch):
     monkeypatch.setattr(lic, "PUBLIC_KEY_PEM", "")
     assert lic.check_license([], None) is None
     assert "未启用" in lic.license_status([], None)
+
+
+def test_corrupt_license_file_reports_unauthorized(monkeypatch, tmp_path):
+    import yyzj.license as lic
+
+    monkeypatch.setattr(lic, "PUBLIC_KEY_PEM", "not-empty")
+    path = tmp_path / "license.lic"
+    path.write_text("garbage", encoding="utf-8")
+    with pytest.raises(lic.LicenseError, match="未授权"):
+        lic.check_license(["--license", str(path)], None)
+    path.write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(lic.LicenseError, match="未授权"):
+        lic.check_license(["--license", str(path)], None)

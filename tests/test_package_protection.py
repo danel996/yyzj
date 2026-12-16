@@ -25,6 +25,31 @@ def test_deploy_staging(tmp_path, monkeypatch):
     assert (sp / "sitecustomize.py").exists()
 
 
+def test_deploy_protection_needs_no_compiler(tmp_path, monkeypatch):
+    """普通打包只复制预编译 .pyd；Cython/MSVC 不可用时仍可完成保护阶段。"""
+    import sys
+    from pathlib import Path
+
+    import scripts.package as pkg
+    from tools import build_license_pyd as builder
+
+    monkeypatch.setitem(sys.modules, "Cython", None)
+    monkeypatch.setitem(sys.modules, "Cython.Build", None)
+    monkeypatch.setattr(builder, "VCVARS", Path("C:/does-not-exist/vcvars64.bat"))
+    monkeypatch.setenv("PATH", "")
+
+    stage = tmp_path / "stage"
+    (stage / "yyzj").mkdir(parents=True)
+    (stage / "yyzj" / "license.py").write_text("PUBLIC_KEY_PEM = ''\n")
+    sp = stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
+    sp.mkdir(parents=True)
+
+    pkg.protect_authorization(stage, mode="deploy")
+    assert not (stage / "yyzj" / "license.py").exists()
+    assert next(iter((stage / "yyzj").glob("license*.pyd"))).stat().st_size > 0
+    assert (sp / "sitecustomize.py").exists()
+
+
 def test_dev_staging_unchanged(tmp_path):
     import scripts.package as pkg
 

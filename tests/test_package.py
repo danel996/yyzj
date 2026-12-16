@@ -10,6 +10,22 @@ def test_output_filename_starts_with_mode_prefix():
         assert out.name.endswith(".zip")
 
 
+def test_deploy_compiles_sources_and_rewrites_bats(tmp_path):
+    stage = tmp_path / "stage"
+    (stage / "yyzj").mkdir(parents=True)
+    src = stage / "yyzj" / "demo.py"
+    src.write_text("VALUE = 1\n", encoding="utf-8")
+    bat = stage / "check.bat"
+    bat.write_text('"%PY%" scripts\\launch.py run.py check\r\n', encoding="utf-8")
+
+    package.compile_sources_to_pyc(stage)
+    package.rewrite_bat_entries(stage)
+
+    assert not src.exists()
+    assert (stage / "yyzj" / "demo.pyc").exists()
+    assert "scripts\\launch.pyc run.pyc" in bat.read_text(encoding="utf-8")
+
+
 def test_nested_pixi_excluded_in_all_modes():
     nested = str(ROOT / "algorithms" / "lightgbm")
     for mode in ("deploy", "maintainer"):
@@ -23,11 +39,43 @@ def test_root_pixi_excluded_in_all_modes():
     for mode in ("deploy", "maintainer"):
         ignored = _ignore_factory(mode)(root, [".pixi", "README.md"])
         assert ".pixi" in ignored
-        assert "README.md" not in ignored
+        if mode == "deploy":
+            assert "README.md" in ignored
+        else:
+            assert "README.md" not in ignored
 
 
-def test_maintainer_keeps_tools_but_never_private_key():
-    """维护者包带 tools/（签发工具、公钥、预编译 pyd），但私钥与序列号不进包。"""
+def test_deploy_excludes_root_docs_but_maintainer_keeps():
+    root = str(ROOT)
+    assert "docs" in _ignore_factory("deploy")(root, ["docs", "README.md"])
+    assert "docs" not in _ignore_factory("maintainer")(root, ["docs", "README.md"])
+
+
+def test_deploy_excludes_tests_meta_and_unrelated_scripts():
+    root = str(ROOT)
+    deploy = _ignore_factory("deploy")
+    assert "tests" in deploy(root, ["tests", "README.md"])
+
+    web_ignored = deploy(str(ROOT / "web"),
+                         ["dist", "src", "index.html", "package.json", "vite.config.ts"])
+    assert "dist" not in web_ignored
+    assert {"src", "index.html", "package.json", "vite.config.ts"} <= web_ignored
+
+    meta = ["TODO.md", "CLAUDE.md", "changelog.md", "AGENTS.md", "AGENTS.local.md"]
+    assert set(meta) <= deploy(root, meta)
+
+    scripts = str(ROOT / "scripts")
+    ignored = deploy(scripts, ["accept_40180.py", "split_40086.py", "launch.py", "package.py"])
+    assert {"accept_40180.py", "split_40086.py"} <= ignored
+    assert "launch.py" not in ignored
+    assert "package.py" not in ignored
+
+    maint = _ignore_factory("maintainer")
+    assert "tests" not in maint(root, ["tests"])
+
+
+def test_maintainer_bundles_private_key_but_not_serials():
+    """维护者包带 tools/（签发工具、公钥、私钥、预编译 pyd），但不带已签发的序列号。"""
     root = str(ROOT)
     ignore = _ignore_factory("maintainer")
     assert "tools" not in ignore(root, ["tools", "README.md"])
@@ -38,7 +86,7 @@ def test_maintainer_keeps_tools_but_never_private_key():
     assert "license_tool.py" not in in_tools
     assert "public.pem" not in in_tools
     assert "license.cp310-win_amd64.pyd" not in in_tools
-    assert "private.pem" in in_tools
+    assert "private.pem" not in in_tools
     assert "serial.txt" in in_tools
 
     assert "tools" in _ignore_factory("deploy")(root, ["tools", "README.md"])
@@ -55,14 +103,17 @@ def test_builtin_recognizer_model_is_packaged():
 
 
 def test_workflow_artifacts_not_packaged():
-    """Claude/Agent/Comet/OpenSpec 工作流目录与技能锁文件不随包发布。"""
+    """工作流目录与技能锁文件不随包发布；deploy 另排除根 README、.git*、node_modules。"""
     root = str(ROOT)
-    names = [".claude", ".agents", ".comet", "openspec", "skills-lock.json", "README.md"]
+    common = [".claude", ".agents", ".comet", ".superpowers", "openspec", "skills-lock.json"]
     for mode in ("deploy", "maintainer"):
-        ignored = _ignore_factory(mode)(root, names)
-        for name in names[:-1]:
-            assert name in ignored, (mode, name)
-        assert "README.md" not in ignored
+        ignored = _ignore_factory(mode)(root, common)
+        assert set(common) <= ignored, mode
+
+    extra = ["README.md", ".gitattributes", ".gitignore", ".git", "node_modules"]
+    assert set(extra) <= _ignore_factory("deploy")(root, extra)
+    assert "node_modules" in _ignore_factory("deploy")(str(ROOT / "web"), ["node_modules"])
+    assert "README.md" not in _ignore_factory("maintainer")(root, ["README.md"])
 
 
 def test_algorithm_package_excludes_are_declared_in_registry():

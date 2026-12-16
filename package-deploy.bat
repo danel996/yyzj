@@ -1,6 +1,7 @@
 @echo off
 rem Build field deployment package: excludes .pixi/ (field runs pixi install), web/node_modules/, var/.
-rem Keeps prebuilt license .pyd; a serial is required to run business commands.
+rem Compiles all .py to sourceless .pyc and rewrites bat entry points; keeps prebuilt license .pyd.
+rem A serial is required to run business commands.
 rem Output: packages\deploy-yyzj-YYYYMMDD-HHMMSS.zip
 rem ASCII only; no labels/goto.
 chcp 65001 >nul

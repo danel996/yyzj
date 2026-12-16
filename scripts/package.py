@@ -3,12 +3,15 @@
 
     python scripts/package.py deploy|maintainer [--dry-run]
 
-deploy : field package, excludes .pixi/ (field runs pixi install itself), var/ and
-         web/node_modules/; keeps the prebuilt license .pyd and requires a license
-         through the run.py entry gate.
+deploy : field package, excludes .pixi/, .git*, root README/meta docs, tests/, docs/,
+         all node_modules/, all of web/ except dist/, and scripts/accept_*.py + split_*.py;
+         compiles all remaining
+         .py to sourceless .pyc and removes .py, rewriting bat entry points accordingly.
+         Keeps the prebuilt license .pyd and requires a license through the run.py gate.
 maintainer : source package for the second maintainer who issues serials; keeps root
-         tools/ (license_tool.py, public.pem, build scripts, prebuilt .pyd) but never
-         private.pem / serial.txt. Keeps plain license.py and excludes *.pyc.
+         tools/ (license_tool.py, public.pem, private.pem, build scripts, prebuilt .pyd).
+         Treat the archive as a secret: anyone holding it can sign serials. serial.txt
+         is never packaged. Keeps plain license.py and excludes *.pyc.
 
 Both modes run `npm run build` in web/ before staging so web/dist is always current.
 
@@ -25,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -45,10 +49,15 @@ from algorithms.registry import ALGORITHM_SPECS
 # `openspec` 是需求/变更文档，`skills-lock.json` 是技能锁文件，均不随包发布。
 ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
-                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec"}
+                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec",
+                  ".superpowers"}
 ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
-# 第二位维护者包里 tools/ 可随包分发，但私钥和已签发的序列号绝不进包。
-MAINTAINER_TOOLS_EXCLUDE = {"private.pem", "serial.txt"}
+# deploy 额外排除：测试、元文档、scripts 下的现场无关脚本。
+DEPLOY_ROOT_EXCLUDE_FILES = {"todo.md", "claude.md", "changelog.md", "agents.md",
+                             "agents.local.md", "readme.md", ".gitattributes", ".gitignore"}
+DEPLOY_SCRIPT_PREFIXES = ("accept_", "split_")
+# 维护者包随 tools/ 带上私钥；已签发的序列号不进包。
+MAINTAINER_TOOLS_EXCLUDE = {"serial.txt"}
 
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
 _ALGORITHM_EXCLUDES = [
@@ -79,11 +88,23 @@ def _ignore_factory(mode: str):
                 ignored.add(name)
             elif name in ALWAYS_EXCLUDE or name in ALWAYS_EXCLUDE_FILES:
                 ignored.add(name)
-            elif name == "node_modules" and base == ROOT / "web":
+            elif name == "node_modules" and (mode == "deploy" or base == ROOT / "web"):
+                ignored.add(name)
+            elif name == "docs" and base == ROOT and mode == "deploy":
+                ignored.add(name)
+            elif mode == "deploy" and base == ROOT / "web" and name != "dist":
+                ignored.add(name)  # web 只保留 dist
+            elif mode == "deploy" and base == ROOT and name == "tests":
+                ignored.add(name)
+            elif (mode == "deploy" and base == ROOT and
+                  name.lower() in DEPLOY_ROOT_EXCLUDE_FILES):
+                ignored.add(name)
+            elif (mode == "deploy" and base == ROOT / "scripts" and
+                  name.endswith(".py") and name.startswith(DEPLOY_SCRIPT_PREFIXES)):
                 ignored.add(name)
             elif name == "tools" and base == ROOT:
                 # 只排除根 tools/；site-packages 里的 tools/ 是依赖目录，必须保留。
-                # maintainer 模式保留根 tools/，供第二位维护者签发序列号。
+                # maintainer 模式保留根 tools/（含私钥），供第二位维护者签发序列号。
                 if mode != "maintainer":
                     ignored.add(name)
             elif mode == "maintainer" and base == ROOT / "tools" and name in MAINTAINER_TOOLS_EXCLUDE:
@@ -152,6 +173,30 @@ def protect_authorization(stage: Path) -> None:
         source.unlink()
 
 
+def compile_sources_to_pyc(stage: Path) -> None:
+    """deploy：把 staging 里所有 .py 编成同目录 sourceless .pyc，再删掉 .py。"""
+    for src in sorted(stage.rglob("*.py")):
+        if src.is_symlink():
+            continue
+        py_compile.compile(
+            str(src), cfile=str(src.with_suffix(".pyc")),
+            dfile=src.relative_to(stage).as_posix(), doraise=True,
+        )
+        src.unlink()
+
+
+def rewrite_bat_entries(stage: Path) -> None:
+    """deploy：bat 调用的 .py 入口改成 .pyc，配合源码删除。"""
+    entries = ("scripts\\launch.py", "scripts\\machine_code.py", "scripts\\package.py", "run.py")
+    for bat in sorted(stage.rglob("*.bat")):
+        text = bat.read_text(encoding="utf-8", errors="replace")
+        new = text
+        for entry in entries:
+            new = new.replace(entry, entry + "c")
+        if new != text:
+            bat.write_text(new, encoding="utf-8")
+
+
 def build(mode: str, dry_run: bool = False) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = ROOT / "packages"
@@ -175,6 +220,9 @@ def build(mode: str, dry_run: bool = False) -> Path:
         shutil.copytree(ROOT, stage, ignore=_ignore_factory(mode), symlinks=True)
         if mode != "maintainer":
             protect_authorization(stage)
+        if mode == "deploy":
+            compile_sources_to_pyc(stage)
+            rewrite_bat_entries(stage)
         out_dir.mkdir(parents=True, exist_ok=True)
         print("Compressing...")
         _write_zip(stage, out)

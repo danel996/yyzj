@@ -1,8 +1,8 @@
 @echo off
 rem Build maintainer source package for the second maintainer who issues serials.
-rem Keeps root tools/ (license_tool.py, public.pem, build scripts, prebuilt pyd),
-rem excludes private.pem / serial.txt, .pixi/, web/node_modules/, var/.
-rem Private key must be handed over offline, never in this package.
+rem Keeps root tools/ (license_tool.py, public.pem, private.pem, build scripts, prebuilt pyd),
+rem excludes serial.txt, .pixi/, web/node_modules/, var/.
+rem The archive contains the private key: deliver it as a secret, never as a normal source package.
 rem Output: packages\maintainer-yyzj-YYYYMMDD-HHMMSS.zip
 rem ASCII only; no labels/goto.
 chcp 65001 >nul

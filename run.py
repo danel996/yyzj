@@ -405,6 +405,12 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(ROOT)  # 所有相对路径以项目根目录为准，双击批处理时同样成立
     sys.path.insert(0, ROOT)
     try:
+        from yyzj import integrity
+        try:
+            integrity.check_license_module()
+        except integrity.IntegrityError as exc:
+            print(f"× {exc}")
+            return 2
         if cmd not in ("check", "activate", "web-build", "test"):
             from yyzj import license
             try:

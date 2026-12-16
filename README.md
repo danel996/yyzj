@@ -302,18 +302,20 @@ check.bat
 
 | 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
 | -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
-| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、预编译授权 `.pyd`（无 `license.py`） | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip` |
-| `package-maintainer.bat` | 维护者包 | 源码、`web/dist`、根 `tools/`（签发工具、公钥、预编译 `.pyd`，**无私钥**） | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存、`private.pem`、`serial.txt` | `packages/maintainer-yyzj-YYYYMMDD-HHMMSS.zip` |
+| `package-deploy.bat` | 现场部署包 | 全部 `.py` 编成的 sourceless `.pyc`（无 `.py`）、`web/dist`、预编译授权 `.pyd`（无 `license.py`） | `.pixi/`、`.git*`、`README.md`、`tests/`、`docs/`、根 `TODO.md`/`CLAUDE.md`/`changelog.md`/`AGENTS*.md`、所有 `node_modules/`、`web/` 下除 `dist/` 外全部、`scripts/accept_*.py` 与 `split_*.py`、`.venv/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip` |
+| `package-maintainer.bat` | 维护者包 | 源码、`web/dist`、根 `tools/`（签发工具、公钥、**私钥**、预编译 `.pyd`） | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存、`serial.txt` | `packages/maintainer-yyzj-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
 `.code-review-graph/`，以及运行时生成的 `var/`、`config/`、`packages/`、本机 Agent 工具与工作流
 目录 `.claude/`、`.opencode/`、`.agents/`、`.comet/`、`.codex/`、`.dsh/`、`.omp/`、`.worktrees/`、
-本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
+`.superpowers/`，本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
 维护者包还会排除 `*.pyc`。
-两种包都不含 `.pixi`。交付包带预编译授权 `.pyd`、删掉明文 `license.py`，业务命令需要授权（由 `run.py`
-入口校验）；维护者包保留明文 `license.py` 和根 `tools/`，便于另一台电脑重建环境与签发序列号。
+两种包都不含 `.pixi`。交付包把全部 `.py` 编成同目录 sourceless `.pyc`、删掉源码（`.bat` 入口同步改成
+`.pyc`），带预编译授权 `.pyd`、删掉明文 `license.py`，业务命令需要授权（由入口校验）；维护者包保留明文
+`license.py` 和根 `tools/`，便于另一台电脑重建环境与签发序列号。
 现场/测试人员自建 Python 3.10（win64）环境即可，不需要 Cython/MSVC；
-其他 Python 版本与 `cp310-win_amd64` ABI 不匹配，需重新编译 `.pyd`。
+其他 Python 版本与 `.pyc` 魔数及 `cp310-win_amd64` ABI 都不匹配。交付包内 `tests/` 也只剩 `.pyc`，
+`pytest` 收集不到测试，需在源码仓库跑 `run.py test`。
 表中“配置”指 `pixi.toml`、`pixi.lock` 等随源码分发的项目配置文件；运行时生成的中心配置库在
 `config/` 目录下，不会随包交付。各算法子目录下的 `.pixi/` 是开发环境，两种包都不打包。
 
@@ -328,7 +330,7 @@ package-maintainer.bat
 - 脚本先把文件复制到 `%TEMP%` 下的临时目录，再压缩为 zip；两种包都不含 `.pixi/`，体积较小。
 - 现场部署包解压后先 `pixi install` 建 Python 3.10 环境，再运行 `check.bat`、`serve.bat`，在页面新建工作面并按引导配置；不需要 Cython/MSVC。
 - 交付包同样发给测试人员：解压后按 1.6 节选择 `pixi install` 或 `pip install -r requirements.txt`，前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
-- 维护者包发给第二位维护者签发序列号；包内带 `tools\license_tool.py` 和公钥，**不含 `private.pem`**，私钥由打包者离线单独转交。详见 `docs/开发维护人员.md`。
+- 维护者包发给第二位维护者签发序列号；包内带 `tools\license_tool.py`、公钥和 **`private.pem`**，持有该 zip 即可签发序列号，必须按密件经加密受控通道交付，不得发给现场或测试人员。详见 `docs/开发维护人员.md`。
 
 ---
 

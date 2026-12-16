@@ -219,4 +219,4 @@ Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/status?face=<id>' | ConvertTo-Js
 
 ## 8. 授权激活
 
-完整操作步骤见[现场人员：授权与激活](授权与激活.md)。现场只需记住两件事：双击 `machine-code.bat` 取机器码，拿到授权管理方给的序列号后双击 `activate.bat` 激活。
+完整操作步骤见[现场人员](现场人员.md)。现场只需记住两件事：双击 `machine-code.bat` 取机器码，拿到授权管理方给的序列号后双击 `activate.bat` 激活。

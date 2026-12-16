@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""厂商侧授权工具：生成 RSA 密钥对，按现场机器码签发序列号。
+"""授权管理方侧授权工具：生成 RSA 密钥对，按现场机器码签发序列号。
 
-本工具不随交付包发布；私钥 tools/private.pem 仅在厂商侧保管。
+本工具不随交付包发布；私钥 tools/private.pem 仅在授权管理方侧保管。
 """
 from __future__ import annotations
 

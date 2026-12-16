@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""厂商侧序列号生成器。"""
+"""授权管理方侧序列号生成器。"""
 from pathlib import Path
 
 

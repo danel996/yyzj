@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem 厂商侧授权工具：license-tool.bat keygen / license-tool.bat issue ^<机器码^> [输出文件]
+rem 授权管理方侧授权工具：license-tool.bat keygen / license-tool.bat issue ^<机器码^> [输出文件]
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - license tool

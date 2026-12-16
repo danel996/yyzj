@@ -60,7 +60,7 @@ def fingerprint() -> str:
 
 
 def machine_code() -> str:
-    """给厂商签发序列号用的机器码。"""
+    """给授权管理方签发序列号用的机器码。"""
     encoded = base64.b32encode(_machine_bytes()).decode("ascii").rstrip("=")
     groups = [encoded[i:i + 4] for i in range(0, len(encoded), 4)]
     return _MACHINE_PREFIX + "-".join(groups)
@@ -88,7 +88,7 @@ def _pss():
 
 
 def encode_serial(machine: str, private_pem: bytes) -> str:
-    """厂商侧签发：序列号 = 前缀 + base64url(版本+机器码+时间+签名)。"""
+    """授权管理方侧签发：序列号 = 前缀 + base64url(版本+机器码+时间+签名)。"""
     from cryptography.hazmat.primitives import serialization
 
     machine_bytes = _parse_machine_code(machine)

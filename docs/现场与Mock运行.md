@@ -219,4 +219,4 @@ Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/status?face=<id>' | ConvertTo-Js
 
 ## 8. 授权激活
 
-完整操作步骤见[授权与激活](授权与激活.md)。现场只需记住两件事：双击 `machine-code.bat` 取机器码，厂商换成序列号后用 `run.py activate <序列号>` 激活。
+完整操作步骤见[授权与激活](授权与激活.md)。现场只需记住两件事：双击 `machine-code.bat` 取机器码，授权管理方换成序列号后用 `run.py activate <序列号>` 激活。

@@ -1,5 +1,5 @@
 @echo off
-rem 现场导出机器码：双击即可，输出的样子是 YYZJ-MC-XXXX-...，发给厂商申请序列号。
+rem 现场导出机器码：双击即可，输出的样子是 YYZJ-MC-XXXX-...，发给授权管理方申请序列号。
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - machine code

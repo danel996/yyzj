@@ -48,7 +48,7 @@
 
 ### 序列号与激活模型
 
-- **密钥**：RSA-2048 密钥对。私钥只在厂商生成器 `tools/license_tool.py` 持有，不进交付包、不进 git；
+- **密钥**：RSA-2048 密钥对。私钥只在授权管理方生成器 `tools/license_tool.py` 持有，不进交付包、不进 git；
   公钥编进 `.pyd`。非对称保证提取公钥也签不了序列号。
 - **机器码**：`SHA256(磁盘卷序列号 + MAC 地址)` 的 base32 短串。取 `C:\` 卷序列号
   （`ctypes` 调 `GetVolumeInformationW`）和 `uuid.getnode()`，大写去分隔符后拼接哈希。
@@ -79,7 +79,7 @@
   Python 的 `.pyd` 加载优先级高于 `.py`，import 写法不变。
 - dev 包保留明文 `yyzj/license.py`，便于开发。
 
-### 厂商侧工具（不随包发布）
+### 授权管理方侧工具（不随包发布）
 
 新增 `tools/`（加入 `package.py` 的 `ALWAYS_EXCLUDE`），含 `license_tool.py`：
 
@@ -89,7 +89,7 @@
 
 ### 现场流程
 
-- 首次：双击 `machine-code.bat` → 发给厂商 → `license_tool.py issue` → `run.py activate <序列号>`。
+- 首次：双击 `machine-code.bat` → 发给授权管理方 → `license_tool.py issue` → `run.py activate <序列号>`。
 - 换硬件：机器码变，`activate` 提示机器码不符，重走上面流程。
 
 ### 打包改动

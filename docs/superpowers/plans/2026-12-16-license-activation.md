@@ -4,7 +4,7 @@
 
 **Goal:** 把授权模块编成 `.pyd`，用"机器码→序列号"离线激活替代随包明文校验，使拷贝整包无法直接使用。
 
-**Architecture:** 新增单一授权模块 `yyzj/license.py`，dev 期明文、deploy 期由 Cython 编成 `license.cp310-win_amd64.pyd`；序列号自带机器指纹哈希和 RSA-PSS 签名，私钥只在厂商工具 `tools/license_tool.py`。`run.py` 增加 `machine-code`/`activate` 命令和入口校验；deploy 另注入 `sitecustomize.py` 启动钩子，与入口调用形成两层防删。
+**Architecture:** 新增单一授权模块 `yyzj/license.py`，dev 期明文、deploy 期由 Cython 编成 `license.cp310-win_amd64.pyd`；序列号自带机器指纹哈希和 RSA-PSS 签名，私钥只在授权管理方工具 `tools/license_tool.py`。`run.py` 增加 `machine-code`/`activate` 命令和入口校验；deploy 另注入 `sitecustomize.py` 启动钩子，与入口调用形成两层防删。
 
 **Tech Stack:** Python 3.10.9 / Cython / MSVC v142 14.29.30133 / `cryptography` 50.0.2 / RSA-2048 + RSA-PSS SHA256 / base32 + base64url
 
@@ -23,7 +23,7 @@
 - dev 产物：`PUBLIC_KEY_PEM = ""`，所有校验函数直接返回/报告"未启用"，开发者无需序列号。
 - 失败一律打印明确原因并返回退出码 2，不抛 traceback。
 - `run.py` 模块层保持 stdlib-only；`cryptography` 只在 `yyzj/license.py` 内部导入。
-- `scripts/package.py` 的 `ALWAYS_EXCLUDE` 增加 `tools`（厂商工具与私钥不进交付包）。
+- `scripts/package.py` 的 `ALWAYS_EXCLUDE` 增加 `tools`（授权管理方工具与私钥不进交付包）。
 
 ## Review Focus
 
@@ -160,7 +160,7 @@ git commit -m "feat(license): add machine code, serial codec and offline activat
 
 ---
 
-### Task 2: 厂商侧序列号生成器
+### Task 2: 授权管理方侧序列号生成器
 
 **Files:**
 - Create: `tools/license_tool.py`
@@ -190,7 +190,7 @@ Expected: FAIL
 
 - [ ] **Step 3: 实现 `tools/license_tool.py`**
 
-`keygen()` 用 `cryptography` 生成 RSA-2048 私钥（PKCS8 PEM）和公钥（SubjectPublicKeyInfo PEM），仅厂商侧运行。`issue()` 调 `encode_serial()` 写文本。`__main__` 解析 `keygen` / `issue --machine --out`。私钥路径固定 `tools/private.pem`，公钥 `tools/public.pem`。
+`keygen()` 用 `cryptography` 生成 RSA-2048 私钥（PKCS8 PEM）和公钥（SubjectPublicKeyInfo PEM），仅授权管理方侧运行。`issue()` 调 `encode_serial()` 写文本。`__main__` 解析 `keygen` / `issue --machine --out`。私钥路径固定 `tools/private.pem`，公钥 `tools/public.pem`。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -356,7 +356,7 @@ Expected: 生成 `yyzj/license.cp310-win_amd64.pyd`；`.pixi\envs\default\python
 
 - [ ] **Step 2: 写现场文档**
 
-`docs/现场与Mock运行.md` 增加小节：首次激活三步（`run.py machine-code` → 厂商 `license_tool.py issue` → `run.py activate <序列号>`）、换硬件重签、`--license` 指定授权文件位置、`run.py check` 查看授权状态、四类失败原因含义。
+`docs/现场与Mock运行.md` 增加小节：首次激活三步（`run.py machine-code` → 授权管理方 `license_tool.py issue` → `run.py activate <序列号>`）、换硬件重签、`--license` 指定授权文件位置、`run.py check` 查看授权状态、四类失败原因含义。
 
 - [ ] **Step 3: 端到端验收**
 

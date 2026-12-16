@@ -60,7 +60,6 @@ COMMANDS = {
     "check": "环境与配置自检",
     "web-build": "构建前端 web/dist（需要 Node.js）",
     "eval-horizon": "多步预测误差增长评估（研究用）",
-    "machine-code": "导出本机机器码（用于申请序列号）",
     "activate": "输入序列号激活本机授权",
 }
 
@@ -338,12 +337,6 @@ def cmd_web_build(argv: list[str]) -> int:
     return subprocess.call("npm run build", shell=True, cwd=web)
 
 
-def cmd_machine_code(argv: list[str]) -> int:
-    from yyzj import license
-    print(license.machine_code())
-    return 0
-
-
 def cmd_activate(argv: list[str]) -> int:
     from yyzj import license
 
@@ -376,7 +369,7 @@ HANDLERS = {
     "export": cmd_export,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
     "check": cmd_check,
-    "machine-code": cmd_machine_code, "activate": cmd_activate,
+    "activate": cmd_activate,
 }
 
 
@@ -412,7 +405,7 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(ROOT)  # 所有相对路径以项目根目录为准，双击批处理时同样成立
     sys.path.insert(0, ROOT)
     try:
-        if cmd not in ("check", "machine-code", "activate", "web-build", "test"):
+        if cmd not in ("check", "activate", "web-build", "test"):
             from yyzj import license
             try:
                 license.check_license(rest, None)

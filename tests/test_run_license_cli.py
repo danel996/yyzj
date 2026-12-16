@@ -5,7 +5,6 @@
 def test_allowed_commands_without_license(tmp_path):
     import run
 
-    assert run.cmd_machine_code([]) == 0
     rc = run.cmd_activate(["--license", str(tmp_path / "none.lic"), "YYZJ-BROKEN"])
     assert rc == 2
     assert run.cmd_check(["--config-db", str(tmp_path / "yyzj.db")]) in (0, 1)

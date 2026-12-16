@@ -224,7 +224,7 @@ Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/status?face=<id>' | ConvertTo-Js
 
 首次激活：
 
-1. 现场执行 `.pixi\envs\default\python.exe run.py machine-code`，记下输出的机器码。
+1. 现场双击 `machine-code.bat`（或执行 `.pixi\envs\default\python.exe scripts\machine_code.py`），记下输出的 `YYZJ-MC-...` 机器码。此程序独立运行，不经过 `run.py`。
 2. 厂商用 `tools/license_tool.py issue --machine <机器码> --out serial.txt` 签发序列号
    （需先 `keygen` 生成密钥对；签发只需 `cryptography`。构建 deploy 包的机器才需要 `cython` 与 MSVC v142，均不进交付包）。
 3. 现场执行 `.pixi\envs\default\python.exe run.py activate <序列号>`。序列号写入配置库同目录的

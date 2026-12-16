@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-ALLOWED = ("check", "machine-code", "activate", "web-build", "test")
+ALLOWED = ("check", "activate", "web-build", "test")
 
 HOOK = '''# 由 yyzj 打包流程生成；仅在 run.py 入口校验授权。
 import sys

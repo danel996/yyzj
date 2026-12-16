@@ -58,8 +58,8 @@
   不用短格式：RSA-2048 签名本身就是 256 字节，塞不进 `XXXX-XXXX` 那点长度。无到期字段（未要求）。
 - **激活**：`run.py activate <序列号>` 校验签名和机器码，通过后写 `license.lic` 到配置目录
   （与 `--config-db` 同目录，`--license <path>` 可覆盖）。`activate` 无需 license 即可执行。
-- **校验时机**：业务命令执行前校验 `license.lic`；放行 `check`、`machine-code`、`activate`、
-  `web-build`、`test`。**仅 deploy 产物启用**：dev 产物不注入公钥，校验直接返回。
+- **校验时机**：业务命令执行前校验 `license.lic`；放行 `check`、`activate`、
+  `web-build`、`test`。机器码由独立程序 `machine-code.bat` → `scripts/machine_code.py` 生成，不经 `run.py`。**仅 deploy 产物启用**：dev 产物不注入公钥，校验直接返回。
 - **防删调用（两层，定案）**：
   1. `sitecustomize.py` 启动钩子：deploy 时注入 `.pixi/envs/default/Lib/site-packages/sitecustomize.py`，
      Python 启动先加载，调用 `.pyd` 校验，按 `sys.argv` 放行上面几个命令。dev 环境不注入。
@@ -89,14 +89,14 @@
 
 ### 现场流程
 
-- 首次：`run.py machine-code` → 发给厂商 → `license_tool.py issue` → `run.py activate <序列号>`。
+- 首次：双击 `machine-code.bat` → 发给厂商 → `license_tool.py issue` → `run.py activate <序列号>`。
 - 换硬件：机器码变，`activate` 提示机器码不符，重走上面流程。
 
 ### 打包改动
 
 - `scripts/package.py` deploy 流程 staging 后增加：Cython 编译 `yyzj/license.py` → `.pyd` 并删源码；
   注入 `sitecustomize.py` 到 staging 的 `.pixi` site-packages；dev 包跳过。
-- `run.py` 新增 `machine-code`、`activate` 命令与入口 `check_license()`；`check` 不阻断。
+- `run.py` 新增 `activate` 命令与入口 `check_license()`；`check` 不阻断。机器码独立程序为 `machine-code.bat` + `scripts/machine_code.py`。
 - `serve.bat` 等入口不变（模块名同路径）。
 
 ### 现场排障

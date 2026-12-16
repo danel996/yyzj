@@ -1,0 +1,10 @@
+@echo off
+rem 现场导出机器码：双击即可，输出的样子是 YYZJ-MC-XXXX-...，发给厂商申请序列号。
+chcp 65001 >nul
+cd /d "%~dp0"
+title yyzj - machine code
+set "PY=.pixi\envs\default\python.exe"
+if not exist "%PY%" set "PY=python"
+"%PY%" scripts\machine_code.py
+echo.
+pause

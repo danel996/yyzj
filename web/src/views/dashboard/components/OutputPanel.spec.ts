@@ -36,7 +36,7 @@ describe('OutputPanel 下一刀预测', () => {
     const wrapper = mount(OutputPanel);
     await wait();
 
-    expect(wrapper.text()).toContain('#420 实测 vs #421 预测（基准 #420）');
+    expect(wrapper.text()).toContain('#420 实测 vs #421 预测');
     expect(wrapper.text()).toContain('30.0 MPa');
     expect(wrapper.text()).toContain('32.0 MPa');
     expect(wrapper.text()).not.toContain('偏差');

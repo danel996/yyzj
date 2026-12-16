@@ -6,7 +6,7 @@
  * 这样避免把完整的 echarts（含 map/bar/pie/gauge 等）打进大屏 chunk。
  */
 import * as echarts from 'echarts/core';
-import { HeatmapChart, LineChart, ScatterChart } from 'echarts/charts';
+import { CustomChart, HeatmapChart, LineChart, ScatterChart } from 'echarts/charts';
 import {
   AxisPointerComponent,
   DataZoomComponent,
@@ -22,6 +22,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers';
 
 echarts.use([
+  CustomChart,
   HeatmapChart,
   LineChart,
   ScatterChart,

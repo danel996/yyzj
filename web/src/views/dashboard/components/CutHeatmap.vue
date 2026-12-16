@@ -28,14 +28,15 @@
       <div ref="chartEl" class="chart" :class="{ hidden: !showChart }"></div>
       <div v-if="loading && !data" class="overlay">正在读取分钟数据…</div>
       <div v-else-if="error" class="overlay err">{{ error }}</div>
-      <div v-else-if="hint === 'empty'" class="overlay">该时段无 OPC 分钟数据</div>
+      <div v-else-if="hint === 'empty' && !hasCorrections" class="overlay">该时段无 OPC 分钟数据</div>
     </div>
     <div v-if="!error && notice" class="notice">{{ notice }}</div>
     <div v-if="!error && decisionText" class="decision">{{ decisionText }}</div>
     <div class="legend-note">
       低压（白/蓝）格沿工作面连成的往返轨迹即一刀；长时间红色为检修或停采。
       灰色底带 = 整面压力都低于 {{ lowMpaText }} MPa（停机或无有效读数），不是一刀。
-      黑色竖线是系统识别的刀号，橙色虚线是标定跳号。
+      黑色校正实线与图顶刀号是校正后的时间位置；校正范围内原有刀号线已替换。
+      范围外保留黑色识别线和橙色标定线。悬停校正线或图顶刻度可查看时间与累计刀数。
     </div>
   </div>
 </template>
@@ -49,6 +50,7 @@ import {
   buildHeatmapOption,
   durationText,
   heatmapExtent,
+  heatmapDisplayExtent,
   heatmapHint,
   interruptionRanges,
   lowMpa,
@@ -77,13 +79,15 @@ const chartEl = ref<HTMLDivElement>();
 const chart = useECharts(chartEl);
 
 const hint = computed(() => heatmapHint(data.value));
-const showChart = computed(() => Boolean(data.value) && !error.value && hint.value !== 'empty');
+const hasCorrections = computed(() => Boolean(data.value?.corrections?.length));
+const showChart = computed(() => Boolean(data.value) && !error.value && (hint.value !== 'empty' || hasCorrections.value));
 
 /** 有数据的时间片范围；窗口比实际采集长时，横轴只画这一段 */
 const extent = computed(() => (data.value ? heatmapExtent(data.value) : null));
 const cropped = computed(() => {
-  if (!data.value || !extent.value) return false;
-  return extent.value.from > 0 || extent.value.to < data.value.times.length - 1;
+  if (!data.value) return false;
+  const display = heatmapDisplayExtent(data.value);
+  return Boolean(display && (display.from > 0 || display.to < data.value.times.length - 1));
 });
 const dataRange = computed(() => {
   if (!data.value || !extent.value) return '';
@@ -97,8 +101,12 @@ const interruptedBands = computed(() => (data.value ? interruptionRanges(data.va
 const notice = computed(() => {
   const parts: string[] = [];
   if (cropped.value) {
-    parts.push(`所选时段只有 ${dataRange.value} 有 OPC 分钟数据，其余时间未采集，横轴已缩到这段，不是压力异常。`);
+    if (extent.value) parts.push(hasCorrections.value
+      ? `所选时段只有 ${dataRange.value} 有 OPC 分钟数据；横轴同时保留刀数校正锚点，无压力的时段留空。`
+      : `所选时段只有 ${dataRange.value} 有 OPC 分钟数据，其余时间未采集，横轴已缩到这段，不是压力异常。`);
   }
+  if (hasCorrections.value) parts.push(`已按 ${data.value!.corrections!.length} 个校正点显示标识线，范围内旧刀号线已替换。`);
+  if (hint.value === 'empty' && hasCorrections.value) parts.push('该时段无 OPC 分钟数据，仅显示刀数校正锚点。');
   if (data.value && stoppedBands.value.length) {
     const minutes = rangesMinutes(stoppedBands.value, data.value.bin_minutes);
     parts.push(`其中 ${stoppedBands.value.length} 段（${durationText(minutes)}）整面压力都低于 `
@@ -181,7 +189,7 @@ async function loadDecisions(mine: number) {
 }
 
 function draw() {
-  if (!data.value || hint.value === 'empty') {
+  if (!data.value || !showChart.value) {
     chart.clear();
     return;
   }

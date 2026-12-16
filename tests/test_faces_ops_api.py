@@ -143,6 +143,34 @@ def test_opc_heatmap_takes_min_per_bin_and_marks_cuts(tmp_path):
         assert right["values"][i0 + 1][:2] == [10.0, 10.0]
 
 
+def test_opc_heatmap_includes_correction_anchors_without_pressure(tmp_path):
+    client, cfg = _client(tmp_path)
+    with client:
+        db = Db(cfg.db_path)
+        db.put_settings({'cut_correction_anchors': [
+            {'time': '2026-11-01 08:00:00', 'count': 500},
+            {'time': '2026-11-10 08:01:00', 'count': 800},
+            {'time': '2026-11-10 08:06:00', 'count': 801},
+        ]})
+        data = client.get('/api/v1/opc/heatmap?face=40109').json()
+        assert data['minute_count'] == 0
+        assert data['cuts'] == []
+        assert data['end'] == '2026-11-10 08:06:00'
+        assert [item['count'] for item in data['corrections']] == [800, 801]
+        assert data['correction_range'] == {'start': '2026-11-01 08:00:00', 'end': '2026-11-10 08:06:00'}
+        assert all(data['times'][item['bin']][:13] == '2026-11-10 08' for item in data['corrections'])
+        # 精确范围之外的校正点不能因为落在同一个时间片就混入。
+        scoped = client.get('/api/v1/opc/heatmap', params={
+            'face': '40109', 'start': '2026-11-10 08:02:00', 'end': '2026-11-10 08:05:30',
+        }).json()
+        assert scoped['corrections'] == []
+        assert scoped['correction_range'] == data['correction_range']
+        db.upsert_minute('40109', '2026-11-10 08:00:00', [30] * 172, [30] * 172)
+        after_pressure = client.get('/api/v1/opc/heatmap?face=40109&side=right').json()
+        assert after_pressure['end'] == '2026-11-10 08:06:00'
+        assert after_pressure['corrections'] == data['corrections']
+
+
 def test_opc_heatmap_marks_stalled_and_interrupted_bins(tmp_path):
     """/opc/heatmap：整片压力都低于 low_mpa → 停机/无有效读数（不当作 0–5 MPa 白格）；
     整片一个读数都没有 → 未采集区间，供前端提示“中间有洞”。"""

@@ -231,7 +231,14 @@ async def _history_imported(rt, run) -> bool:
     if db is None:
         return True
     try:
-        return int(await run(db.max_cut, rt.face_id)) > 0
+        if int(await run(db.max_cut, rt.face_id)) > 0:
+            return True
+        # 人工累计刀数锚点也能建立编号起点，不要求伪造历史压力行。
+        reader = getattr(db, "get_settings", None)
+        if reader is None:
+            return False
+        anchors = await run(reader, {"cut_correction_anchors": []})
+        return bool(anchors.get("cut_correction_anchors"))
     except Exception:
         # 读库失败时不要吞掉真实刀，维持原有行为。
         return True

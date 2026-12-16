@@ -6,6 +6,7 @@ import {
   durationText,
   heatmapCells,
   heatmapExtent,
+  heatmapDisplayExtent,
   heatmapHint,
   interruptionRanges,
   rangesMinutes,
@@ -32,6 +33,66 @@ function data(overrides: Partial<OpcHeatmap> = {}): OpcHeatmap {
 }
 
 describe('cutHeatmap', () => {
+  it('校正锚点在压力范围之外仍保留，悬停包含准确时间和累计数', () => {
+    const d = data({
+      values: [[null, null], [40, 45], [null, null]],
+      corrections: [{ time: '2026-11-10 08:01:00', count: 800, bin: 0 },
+                    { time: '2026-11-10 08:10:00', count: 810, bin: 2 }]
+    });
+    expect(heatmapExtent(d)).toEqual({ from: 1, to: 1 });
+    expect(heatmapDisplayExtent(d)).toEqual({ from: 0, to: 2 });
+    const option = buildHeatmapOption(d);
+    const lines = option.series[3].data;
+    expect(lines.map((line: any) => line.name)).toEqual(['校正累计 800 刀', '校正累计 810 刀']);
+    expect(lines.map((line: any) => line.value)).toEqual([[0, 1], [2, 1]]);
+    expect(option.series[3].symbolSize).toEqual([2, 8]);
+    expect(option.series[3].symbolOffset).toEqual([0, -12]);
+    expect(option.series[3].labelLayout.hideOverlap).toBe(true);
+    expect(lines[0].label.formatter).toBe('800');
+    expect(option.series[1].markLine.data.map((line: any) => line.name))
+      .toEqual(['校正累计 800 刀', '校正累计 810 刀']);
+    expect(option.series[1].markLine.data.every((line: any) => line.label.show === false)).toBe(true);
+    expect(option.tooltip.formatter({ data: lines[0] }))
+      .toBe('2026-11-10 08:01:00：累计 800 刀');
+  });
+
+  it('校正线替换范围内的旧识别线与跳号线，范围外的记录仍保留', () => {
+    const option = buildHeatmapOption(data({
+      times: ['2026-11-10 08:00:00', '2026-11-10 08:05:00', '2026-11-10 08:10:00',
+        '2026-11-10 08:15:00', '2026-11-10 08:20:00'],
+      values: Array.from({length: 5}, () => [40, 45]),
+      correction_range: {start: '2026-11-10 08:05:00', end: '2026-11-10 08:15:00'},
+      corrections: [{time:'2026-11-10 08:05:00',count:800,bin:1},
+        {time:'2026-11-10 08:15:00',count:810,bin:3}],
+      cuts: [0, 1, 2, 3, 4].map(i => ({cut_no: i + 1, cut_time: `2026-11-10 08:${String(i * 5).padStart(2, '0')}:00`, distance_m:i, bin:i})),
+      anchors: [{at:'2026-11-10 08:10:00',from_cut:3,to_cut:4,bin:2}]
+    }));
+    const lines = option.series[1].markLine.data;
+    expect(lines.map((line: any) => line.name)).toEqual(['第 1 刀', '第 5 刀', '校正累计 800 刀', '校正累计 810 刀']);
+    expect(lines.map((line: any) => line.xAxis)).toEqual([0, 4, 1, 3]);
+    expect(lines[2].lineStyle.width).toBe(1.5);
+    expect(lines[2].label.show).toBe(false);
+  });
+
+  it('窗口落在两个校正点之间时，也不再显示这段的旧识别线', () => {
+    const option = buildHeatmapOption(data({
+      corrections: [], correction_range: {start:'2026-11-10 07:00:00',end:'2026-11-10 09:00:00'}
+    }));
+    expect(option.series[1].markLine.data).toEqual([]);
+  });
+
+  it('没有压力时也画校正点，同一时间片多个锚点合并标签但保留各自准确时间', () => {
+    const option = buildHeatmapOption(data({
+      values: [[null, null], [null, null], [null, null]], cuts: [], anchors: [],
+      corrections: [{ time: '2026-11-10 08:05:00', count: 800, bin: 1 },
+                    { time: '2026-11-10 08:06:00', count: 801, bin: 1 }]
+    }));
+    expect(option.xAxis.data).toEqual(['11-10 08:05']);
+    const lines = option.series[3].data;
+    expect(lines).toHaveLength(1);
+    expect(lines[0].correctionTimes).toHaveLength(2);
+    expect(lines[0].value[0]).toBe(0);
+  });
   it('只输出非空格子 [时间片, 支架下标, 压力]', () => {
     expect(heatmapCells(data())).toEqual([[0, 0, 3], [1, 0, 40], [1, 1, 45]]);
   });
@@ -45,8 +106,8 @@ describe('cutHeatmap', () => {
 
   it('支架号 1 在上，刀号实线与标定虚线挂在 markLine 上', () => {
     const option = buildHeatmapOption(data());
-    expect(option.yAxis.inverse).toBe(true);
-    expect(option.yAxis.data).toEqual(['1', '2']);
+    expect(option.yAxis[0].inverse).toBe(true);
+    expect(option.yAxis[0].data).toEqual(['1', '2']);
     expect(option.xAxis.data[0]).toBe('11-10 08:00');
     const lines = option.series[1].markLine.data;
     expect(lines.map((l: any) => l.name)).toEqual(['第 7 刀', '标定 7→20']);

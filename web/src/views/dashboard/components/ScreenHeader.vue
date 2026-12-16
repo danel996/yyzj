@@ -127,7 +127,7 @@
       <span class="time-display">{{ clock.text }}</span>
     </div>
     <CutAnchorDialog v-model="anchorVisible" :face-id="store.faceId" @saved="onAnchorSaved" />
-    <OpcRawDialog v-model="rawDialogVisible" :face-id="store.faceId" />
+    <OpcRawDialog v-model="rawDialogVisible" :face-id="store.faceId" @saved="onAnchorSaved" />
   </div>
 </template>
 

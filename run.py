@@ -44,6 +44,7 @@ REQUIRED = [
     ("uvicorn", "uvicorn"), ("websockets", "websockets"),
     ("joblib", "joblib"), ("lightgbm", "lightgbm"), ("torch", "torch"),
     ("asyncua", "asyncua"),
+    ("python_multipart", "python-multipart"),
 ]
 # TensorFlow 2.20 没有 3.13 以上、3.9 以下的官方轮子
 MIN_MINOR, MAX_MINOR = 10, 13

@@ -1,6 +1,8 @@
 import axios, { AxiosError, type AxiosInstance } from 'axios';
 import { API_BASE } from '@/config';
 import type {
+  CutCorrectionPreview,
+  CutCorrectionAnchor,
   AnchorApplyResult,
   CutAnchorInfo,
   CutDetail,
@@ -41,8 +43,8 @@ type Detail = string | { msg?: string }[] | Record<string, unknown>;
 
 const http: AxiosInstance = axios.create({
   baseURL: API_BASE,
-  timeout: 20000,
-  headers: { 'Content-Type': 'application/json' }
+  // Let Axios choose JSON or multipart headers from the request body.
+  timeout: 20000
 });
 
 /** 当前工作面：所有 API 自动带 face 参数，组件不需要逐个传。 */
@@ -279,12 +281,28 @@ export const fetchOpcMinutesTemplate = (faceId?: string) =>
 export const uploadOpcMinutes = (file: File, faceId?: string) => {
   const form = new FormData();
   form.append('file', file);
-  return http.post<OpcMinutesBackfillResult>('/opc/minutes', form, {
+  return http.postForm<OpcMinutesBackfillResult>('/opc/minutes', form, {
     params: faceId ? { face: faceId } : undefined
   }).then((r) => r.data);
 };
 
 /** 原始分钟证据的冻结体检：frozen=true 表示采集在写、数据源没动 */
+export const fetchCutCorrection = (face: string) =>
+  http.get<{ anchors: CutCorrectionAnchor[] }>('/opc/cut-correction', { params: { face } }).then(r => r.data);
+
+export const fetchCutCorrectionTemplate = (faceId: string) =>
+  http.get<Blob>('/opc/cut-correction/template', { responseType: 'blob', params: { face: faceId } }).then(r => r.data);
+
+export const previewCutCorrection = (file: File, face: string) => {
+  const form = new FormData();
+  form.append('file', file);
+  return http.postForm<CutCorrectionPreview>('/opc/cut-correction/preview', form, { params: { face } }).then(r => r.data);
+};
+
+export const applyCutCorrection = (preview: CutCorrectionPreview, face: string) =>
+  http.post<CutCorrectionPreview>('/opc/cut-correction/apply',
+    { anchors: preview.anchors, token: preview.token }, { params: { face } }).then(r => r.data);
+
 export const fetchOpcFingerprint = (hours = 6, faceId?: string) =>
   http.get<OpcFingerprint>('/opc/fingerprint', { params: { hours, face: faceId } }).then((r) => r.data);
 

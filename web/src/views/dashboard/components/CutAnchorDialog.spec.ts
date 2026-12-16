@@ -168,6 +168,18 @@ describe('CutAnchorDialog', () => {
     wrapper.unmount();
   });
 
+  it('没有压力数据也显示导入的累计刀数校正锚点', async () => {
+    state.heatmap = heatmap({ minute_count: 0, coverage: 0, values: [[null, null, null]],
+      corrections: [{ time: '2026-11-18 10:00:00', count: 800, bin: 0 }] });
+    const wrapper = mountDialog();
+    await open(wrapper);
+    const option = chart.setOption.mock.calls.at(-1)![0];
+    expect(option.series[3].data.some((tick: any) => tick.name === '校正累计 800 刀')).toBe(true);
+    expect(document.body.textContent).toContain('仅显示刀数校正锚点');
+    expect(document.body.querySelector('.chart.hidden')).toBeNull();
+    wrapper.unmount();
+  });
+
   it('分钟数据稀疏时提示“仅供参考”', async () => {
     state.heatmap = heatmap({ coverage: 0.05 });
     const wrapper = mountDialog();

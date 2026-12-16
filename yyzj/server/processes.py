@@ -6,6 +6,8 @@ import os
 import signal
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 from yyzj.config_store import ConfigStore, now_text
@@ -39,6 +41,68 @@ def rotate_log(path: Path, max_bytes: int = CHILD_LOG_MAX_BYTES, backups: int = 
         return False
 
 
+class _DataChangeLock:
+    """跨进程独占锁：校正写库与训练器启动互斥。
+
+    threading.RLock 只挡本进程线程；多 worker 或另一个进程拉起 trainer 时失效。
+    文件锁随进程退出由 OS 释放，不会留下死锁标记。支持同一线程重入。
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path).with_suffix(".data-change.lock")
+        self._thread = threading.RLock()
+        self._fh = None
+        self._depth = 0
+
+    def __enter__(self):
+        self._thread.acquire()
+        try:
+            if self._depth == 0:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self._fh = open(self.path, "a+b")
+                if self._fh.seek(0, os.SEEK_END) == 0:
+                    self._fh.write(b"\0")
+                    self._fh.flush()
+                self._fh.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    # LK_LOCK 只重试约 10 次；大库备份可能更久，改由自己等待。
+                    fd = self._fh.fileno()
+                    while True:
+                        try:
+                            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                            break
+                        except OSError:
+                            time.sleep(0.1)
+                else:
+                    import fcntl
+                    fcntl.flock(self._fh.fileno(), fcntl.LOCK_EX)
+            self._depth += 1
+        except Exception:
+            if self._fh is not None:
+                self._fh.close()
+                self._fh = None
+            self._thread.release()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self._depth -= 1
+            if self._depth == 0:
+                if os.name == "nt":
+                    import msvcrt
+                    self._fh.seek(0)
+                    msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
+                self._fh.close()
+                self._fh = None
+        finally:
+            self._thread.release()
+
+
 class ProcessSupervisor:
     def __init__(self, store: ConfigStore, base_dir: Path, log_dir: Path, boot_id: str):
         self.store = store
@@ -48,6 +112,7 @@ class ProcessSupervisor:
         self._children: dict[tuple[str, str], subprocess.Popen] = {}
         self._logs: dict[tuple[str, str], object] = {}
         self.allow_start = True
+        self.data_change_lock = _DataChangeLock(store.path)
         self._job = None
         if os.name == "nt":
             try:
@@ -142,6 +207,10 @@ class ProcessSupervisor:
         return bool(row and row.get("status") == "running" and row.get("pid"))
 
     def ensure_trainer(self) -> dict:
+        with self.data_change_lock:
+            return self._ensure_trainer()
+
+    def _ensure_trainer(self) -> dict:
         if not self.allow_start:
             return {}
         if self.trainer_running():

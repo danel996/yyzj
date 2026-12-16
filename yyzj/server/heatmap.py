@@ -103,6 +103,7 @@ def _ranges(flags: list[bool]) -> list[dict]:
 def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_supports: int,
                   side: str = "left", cuts: list[dict] | None = None,
                   anchors: list[dict] | None = None,
+                  corrections: list[dict] | None = None,
                   low_mpa: float = DEFAULT_LOW_MPA) -> dict:
     """rows 为 list_minutes 的结果（minute/left/right）；cuts 含 cut_no/cut_time/distance_m；
     anchors 是标定跳号记录（at/from_cut/to_cut）。返回可直接给前端画图的结构。"""
@@ -158,6 +159,16 @@ def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_support
             continue
         anchor_marks.append({"at": item.get("at"), "from_cut": item.get("from_cut"),
                              "to_cut": item.get("to_cut"), "bin": i})
+    correction_marks = []
+    correction_times = [parse_time(item.get("time")) for item in corrections or []]
+    correction_times = [moment for moment in correction_times if moment is not None]
+    for item in corrections or []:
+        moment = parse_time(item.get("time"))
+        if moment is None or not start <= moment <= end:
+            continue
+        i = bin_index(moment)
+        if i is not None:
+            correction_marks.append({"time": moment.strftime(FMT), "count": int(item["count"]), "bin": i})
 
     return {
         "side": side,
@@ -176,4 +187,8 @@ def build_heatmap(rows: list[dict], *, start: datetime, end: datetime, n_support
         "interruptions": interruptions,
         "cuts": cut_marks,
         "anchors": anchor_marks,
+        "corrections": correction_marks,
+        # 完整校正范围不随图的时间窗口裁剪，用于替换区间内旧识别线。
+        "correction_range": ({"start": min(correction_times).strftime(FMT),
+                              "end": max(correction_times).strftime(FMT)} if correction_times else None),
     }

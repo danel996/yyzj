@@ -886,4 +886,22 @@ export interface OpcHeatmap {
   interruptions?: Array<{ from: number; to: number }>;
   cuts: HeatmapCut[];
   anchors: HeatmapAnchor[];
+  /** 导入的时间＋累计刀数锚点；无逐刀压力时也保留标记。 */
+  corrections?: Array<CutCorrectionAnchor & { bin: number }>;
+  /** 完整校正区间；范围内旧识别线由人工校正线替换。 */
+  correction_range?: { start: string; end: string } | null;
 }
+export interface CutCorrectionAnchor { time: string; count: number }
+export interface CutCorrectionPreview {
+  anchors: CutCorrectionAnchor[];
+  token: string;
+  changes: Array<{ time: string; old_cut: number; new_cut: number; distance_m: number }>;
+  changed: number;
+  errors: string[];
+  can_apply: boolean;
+  next_cut_no: number;
+  next_distance_m: number;
+  backup?: string;
+  state_backup?: string | null;
+}
+

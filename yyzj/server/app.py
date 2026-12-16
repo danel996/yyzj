@@ -32,7 +32,7 @@ from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, primary_algorithm
 from yyzj.maintenance import next_maintenance_start
-from yyzj.server import heatmap, opc_import, profiles as profile_service
+from yyzj.server import cut_correction, heatmap, opc_import, profiles as profile_service
 from yyzj.server.faces import FaceRegistry
 from yyzj.server.hub import Hub, message
 from yyzj.server.jobs import JobManager
@@ -61,6 +61,11 @@ LOOP_LAG_WARN_SECONDS = 1.0
 class HistoryCut(BaseModel):
     values: list[float | None]
     cut_time: str | None = None
+
+
+class CutCorrectionReq(BaseModel):
+    anchors: list[dict]
+    token: str
 
 
 class PredictReq(BaseModel):
@@ -1178,6 +1183,99 @@ def create_app(cfg: Config, source=None, background: bool = True,
         return {"face": face, "imported": written,
                 "first": rows[0]["minute"], "last": rows[-1]["minute"]}
 
+    @api.get("/opc/cut-correction/template")
+    async def cut_correction_template(rt=Depends(rt_dep)):
+        return Response(content=await run(cut_correction.template),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f"attachment; filename=cut-correction-{rt.face_id}.xlsx"})
+
+    @api.get("/opc/cut-correction")
+    async def get_cut_correction(rt=Depends(rt_dep)):
+        saved = await run(rt.db.get_settings, {cut_correction.KEY: []})
+        return {"anchors": saved[cut_correction.KEY]}
+
+    @api.post("/opc/cut-correction/preview")
+    async def preview_cut_correction(file: UploadFile = File(...), rt=Depends(rt_dep)):
+        raw = await file.read(20 * 1024 * 1024 + 1)
+        if len(raw) > 20 * 1024 * 1024:
+            raise HTTPException(413, "xlsx 文件超过 20 MB")
+        try:
+            anchors = await run(cut_correction.parse_xlsx, raw)
+            step = float(rt.cfg.face.step_m)
+            rec = rt.cfg.recognizer
+            origin = float(rec.base_distance_m) + (1 - int(rec.start_cut)) * step
+            return await run(cut_correction.preview, rt.db, rt.face_id, anchors, step, origin)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+
+    @api.post("/opc/cut-correction/apply")
+    async def apply_cut_correction(req: CutCorrectionReq, rt=Depends(rt_dep)):
+        async with rt.numbering_lock:
+            async with rt.ingest_lock:
+                # 后台训练跨进程读写同一份数据；应用前必须停止训练器。
+                if supervisor.trainer_running() or any(
+                    store.list_jobs(status=s, limit=1) for s in ("running", "cancelling")
+                ):
+                    raise HTTPException(409, "请先停止训练器，校正完成后重新全量训练")
+                def commit_locked():
+                    with supervisor.data_change_lock:
+                        if supervisor.trainer_running():
+                            raise ValueError("训练器已启动，请停止后重新预览")
+                        return commit()
+
+                def commit():
+                    from yyzj.ingest.recognizer.tracker import load_state, write_state
+                    from yyzj.ingest.recognizer.registry import active_key, recognizer_id
+                    step = float(rt.cfg.face.step_m)
+                    origin = float(rt.cfg.recognizer.base_distance_m) + (1 - int(rt.cfg.recognizer.start_cut)) * step
+                    result = cut_correction.preview(rt.db, rt.face_id, req.anchors, step, origin)
+                    if result["token"] != req.token or not result["can_apply"]:
+                        raise ValueError("预览已过期或存在冲突，请重新上传预览")
+                    backup = rt.db.path.parent / "backups" / f"cut-correction-{uuid.uuid4().hex}.db"
+                    rt.db.backup(backup)
+                    state_path = rt.cfg.path(rt.cfg.recognizer.state)
+                    original = load_state(state_path)
+                    state_backup = None
+                    if original is not None:
+                        state_backup = backup.with_suffix(".state.json")
+                        shutil.copy2(state_path, state_backup)
+                        fresh = copy.deepcopy(original)
+                        fresh.update(events=[], pending=None, last_event=None,
+                                     next_cut_no=result["next_cut_no"], next_distance_m=result["next_distance_m"])
+                        write_state(state_path, fresh)
+                    try:
+                        result = cut_correction.apply(rt.db, rt.face_id, req.anchors, step, req.token, origin)
+                    except Exception:
+                        if original is not None:
+                            write_state(state_path, original)
+                        raise
+                    rec = getattr(rt, "recognizer", None)
+                    if rec is not None:
+                        rec.st.update(events=[], pending=None, last_event=None,
+                                      next_cut_no=result["next_cut_no"], next_distance_m=result["next_distance_m"])
+                        rec._delivered = 0
+                    rt.svc.latest_prediction = None
+                    # 只清当前面所用识别器的激活 key，避免全局清理波及其它工作面。
+                    rt.db.delete_setting(active_key(recognizer_id(rt.cfg)))
+                    # 编号来源已变，即使没有逐刀改号，旧模型与旧预测也不能继续用。
+                    rt.svc.reload_model(force=True)
+                    rt.recognizer_reload.set()
+                    rt.opc_update(live=None)
+                    result["backup"] = str(backup)
+                    result["state_backup"] = str(state_backup) if state_backup else None
+                    return result
+                try:
+                    result = await run(commit_locked)
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from None
+        store.audit("face.cut_correction", rt.face_id,
+                    {"changed": result["changed"], "anchors": result["anchors"],
+                     "backup": result["backup"], "state_backup": result.get("state_backup")})
+        publish([("live", None), ("alert", rt.svc._push_alert(
+            1, "system", "历史刀数已校正，请刷新页面并重新全量训练模型"))],
+                origin="cut_correction", face_id=rt.face_id)
+        return result
+
     @api.get("/opc/fingerprint")
     async def opc_fingerprint(hours: int = Query(6, ge=1, le=168),
                               rt=Depends(rt_dep)):
@@ -1207,12 +1305,15 @@ def create_app(cfg: Config, source=None, background: bool = True,
         （演示面的业务时间不等于墙钟，不能用 now）。
         """
         face = rt.cfg.face.id
+        correction_settings = await run(rt.db.get_settings, {cut_correction.KEY: []})
         t_end = heatmap.parse_time(end) if end else None
         t_start = heatmap.parse_time(start) if start else None
         if (end and t_end is None) or (start and t_start is None):
             raise HTTPException(422, "起止时间格式应为 YYYY-MM-DD HH:MM:SS")
         if t_end is None:
             latest = await run(rt.db.latest_minute, face)
+            # 末个校正点可能在最后一条压力证据之后；默认窗口也须覆盖它。
+            latest = max([latest or ""] + [item["time"] for item in correction_settings[cut_correction.KEY]])
             t_end = heatmap.parse_time(latest) if latest else datetime.now().replace(microsecond=0)
         if t_start is None:
             t_start = t_end - timedelta(hours=int(hours))
@@ -1227,7 +1328,7 @@ def create_app(cfg: Config, source=None, background: bool = True,
         anchors = await run(rt.db.anchor_jumps_between, face, s_text, e_text)
         data = await run(lambda: heatmap.build_heatmap(
             rows, start=t_start, end=t_end, n_supports=int(rt.cfg.face.n_supports),
-            side=side, cuts=cuts, anchors=anchors,
+            side=side, cuts=cuts, anchors=anchors, corrections=correction_settings[cut_correction.KEY],
             # 与“低于该值视为移架/未初撑”的清洗口径一致，不另立阈值
             low_mpa=float(getattr(rt.cfg.clean, "min_valid_mpa", heatmap.DEFAULT_LOW_MPA))))
         return {"face": face, **data}

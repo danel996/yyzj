@@ -46,6 +46,7 @@
           />
           <el-button size="small" @click="downloadTemplate">下载模板</el-button>
           <el-button size="small" :loading="uploading" @click="openFilePicker">上传补录</el-button>
+          <el-button size="small" @click="correctionVisible = true">刀数校正</el-button>
           <el-button size="small" :loading="loading" @click="load">刷新</el-button>
         </div>
       </div>
@@ -77,6 +78,7 @@
         </el-table-column>
       </el-table>
     </template>
+    <CutCorrectionDialog v-model="correctionVisible" :face-id="faceId" @saved="onCorrectionSaved" />
   </el-dialog>
 </template>
 
@@ -85,6 +87,7 @@ import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import * as api from '@/api';
 import type { OpcFingerprint, OpcMinuteRow } from '@/api/types';
+import CutCorrectionDialog from './CutCorrectionDialog.vue';
 
 /**
  * OPC 原始数据查看 + 冻结体检。
@@ -92,7 +95,7 @@ import type { OpcFingerprint, OpcMinuteRow } from '@/api/types';
  * 本对话框只展示原始行，供操作员核对“有数据但值不变”的情况。
  */
 const props = defineProps<{ modelValue: boolean; faceId: string }>();
-const emit = defineEmits<{ (event: 'update:modelValue', value: boolean): void }>();
+const emit = defineEmits<{ (event: 'update:modelValue', value: boolean): void; (event: 'saved'): void }>();
 
 const visible = computed({
   get: () => props.modelValue,
@@ -100,11 +103,17 @@ const visible = computed({
 });
 
 const fp = ref<OpcFingerprint | null>(null);
+const correctionVisible = ref(false);
 const rows = ref<OpcMinuteRow[]>([]);
 const loading = ref(false);
 const uploading = ref(false);
 const error = ref('');
 const fileInput = ref<HTMLInputElement | null>(null);
+
+function onCorrectionSaved() {
+  emit('saved');
+  void load();
+}
 
 async function load() {
   loading.value = true;

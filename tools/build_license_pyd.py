@@ -86,10 +86,12 @@ def compile_license(stage: Path) -> Path:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="编译授权模块为 .pyd")
-    parser.add_argument("--verify", action="store_true", help="编译到仓库内供 import 验证")
+    parser.add_argument("--save", action="store_true", help="产物存到 tools/，供其他开发者打包复用")
+    parser.add_argument("--verify", action="store_true", help="产物存到 yyzj/，供 import 验证")
     args = parser.parse_args(argv)
-    if args.verify:
-        work = Path(tempfile.mkdtemp(prefix="yyzj-license-verify-"))
+    if args.save or args.verify:
+        dest_dir = ROOT / "tools" if args.save else ROOT / "yyzj"
+        work = Path(tempfile.mkdtemp(prefix="yyzj-license-build-"))
         try:
             src = work / "license.py"
             shutil.copy(ROOT / "yyzj" / "license.py", src)
@@ -98,13 +100,13 @@ def main(argv=None) -> int:
             (stage / "yyzj").mkdir()
             shutil.copy(src, stage / "yyzj" / "license.py")
             pyd = compile_license(stage)
-            dest = ROOT / "yyzj" / pyd.name
+            dest = dest_dir / pyd.name
             shutil.copy(pyd, dest)
             print(dest)
         finally:
             shutil.rmtree(work, ignore_errors=True)
         return 0
-    raise SystemExit("请通过 scripts/package.py 调用；独立验证用 --verify")
+    raise SystemExit("用 --save 生成分发产物，或用 --verify 做 import 验证")
 
 
 if __name__ == "__main__":

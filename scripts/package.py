@@ -116,14 +116,12 @@ def _build_web() -> None:
         raise RuntimeError("npm run build 成功但未生成 web/dist/index.html")
 
 
-def _inject_public_key(stage: Path) -> None:
-    from tools.build_license_pyd import inject_public_key
-    inject_public_key(stage / "yyzj" / "license.py")
-
-
-def _compile_license_pyd(stage: Path) -> None:
-    from tools.build_license_pyd import compile_license
-    compile_license(stage)
+def _install_license_pyd(stage: Path) -> None:
+    """复制维护者预编译的 .pyd；普通构建机无需 Cython/MSVC。"""
+    pyd = ROOT / "tools" / "license.cp310-win_amd64.pyd"
+    if not pyd.is_file():
+        raise RuntimeError(f"缺少预编译产物 {pyd}，请让维护者运行 tools\\build-license-pyd.bat --save")
+    shutil.copy(pyd, stage / "yyzj" / pyd.name)
 
 
 def _inject_sitecustomize(stage: Path) -> None:
@@ -135,8 +133,7 @@ def protect_authorization(stage: Path, mode: str) -> None:
     """deploy 包：授权模块编成 .pyd 并注入启动钩子；dev 包不动。"""
     if mode != "deploy":
         return
-    _inject_public_key(stage)
-    _compile_license_pyd(stage)
+    _install_license_pyd(stage)
     source = stage / "yyzj" / "license.py"
     if source.exists():
         source.unlink()

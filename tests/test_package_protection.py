@@ -15,9 +15,8 @@ def test_deploy_staging(tmp_path, monkeypatch):
     (stage / "yyzj" / "license.py").write_text("PUBLIC_KEY_PEM = ''\n")
     sp = stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
     sp.mkdir(parents=True)
-    monkeypatch.setattr(pkg, "_inject_public_key", lambda *a, **k: None)
     monkeypatch.setattr(
-        pkg, "_compile_license_pyd",
+        pkg, "_install_license_pyd",
         lambda s: (s / "yyzj" / "license.cp310-win_amd64.pyd").write_text("stub"),
     )
     pkg.protect_authorization(stage, mode="deploy")
@@ -40,17 +39,16 @@ def test_dev_staging_unchanged(tmp_path):
     assert not (sp / "sitecustomize.py").exists()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="MSVC 编译仅 Windows")
-def test_compiled_module_carries_public_key(tmp_path):
-    """Cython 必须编译注入后的源码，否则 .pyd 里公钥为空，授权校验永不生效。"""
-    pytest.importorskip("Cython")
+@pytest.mark.skipif(sys.platform != "win32", reason="预编译产物仅 Windows")
+def test_prebuilt_pyd_carries_public_key(tmp_path):
+    """分发的 .pyd 必须自带公钥，普通开发者无需 Cython/MSVC 也能验证。"""
     from tools import build_license_pyd as builder
 
+    pyd = builder.ROOT / "tools" / "license.cp310-win_amd64.pyd"
+    assert pyd.is_file(), f"缺少预编译产物 {pyd}，需由维护者用 --save 生成并提交"
     stage = tmp_path / "stage"
     (stage / "yyzj").mkdir(parents=True)
-    shutil.copy(builder.ROOT / "yyzj" / "license.py", stage / "yyzj" / "license.py")
-    builder.inject_public_key(stage / "yyzj" / "license.py")
-    pyd = builder.compile_license(stage)
+    shutil.copy(pyd, stage / "yyzj" / pyd.name)
     code = ("import yyzj.license as l; "
             "from cryptography.hazmat.primitives import serialization as s; "
             "s.load_pem_public_key(l.PUBLIC_KEY_PEM.encode()); "
@@ -61,4 +59,3 @@ def test_compiled_module_carries_public_key(tmp_path):
     )
     assert result.returncode == 0
     assert int(result.stdout.strip()) > 100, result.stderr
-    assert pyd.is_file()

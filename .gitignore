@@ -22,6 +22,11 @@ var/
 packages/
 # 日志
 *.log
+# 厂商授权私钥/公钥与 Cython 中间产物（不入库、不随包发）
+tools/private.pem
+tools/public.pem
+license.c
+build/
 
 # 算法包独立开发环境（algorithms/rf_lstm/.pixi 等，约 GB 级，设备本地重建）
 algorithms/*/.pixi/

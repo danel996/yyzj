@@ -42,7 +42,8 @@ from algorithms.registry import ALGORITHM_SPECS
 # `openspec` 是需求/变更文档，`skills-lock.json` 是技能锁文件，均不随包发布。
 ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
-                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec"}
+                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec",
+                  "tools"}
 ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
 
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
@@ -115,6 +116,33 @@ def _build_web() -> None:
         raise RuntimeError("npm run build 成功但未生成 web/dist/index.html")
 
 
+def _inject_public_key(stage: Path) -> None:
+    from tools.build_license_pyd import inject_public_key
+    inject_public_key(stage / "yyzj" / "license.py")
+
+
+def _compile_license_pyd(stage: Path) -> None:
+    from tools.build_license_pyd import compile_license
+    compile_license(stage)
+
+
+def _inject_sitecustomize(stage: Path) -> None:
+    from tools.inject_sitecustomize import inject
+    inject(stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages")
+
+
+def protect_authorization(stage: Path, mode: str) -> None:
+    """deploy 包：授权模块编成 .pyd 并注入启动钩子；dev 包不动。"""
+    if mode != "deploy":
+        return
+    _inject_public_key(stage)
+    _compile_license_pyd(stage)
+    source = stage / "yyzj" / "license.py"
+    if source.exists():
+        source.unlink()
+    _inject_sitecustomize(stage)
+
+
 def build(mode: str, dry_run: bool = False) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = ROOT / "packages"
@@ -136,6 +164,7 @@ def build(mode: str, dry_run: bool = False) -> Path:
     try:
         print("Staging files...")
         shutil.copytree(ROOT, stage, ignore=_ignore_factory(mode), symlinks=True)
+        protect_authorization(stage, mode)
         out_dir.mkdir(parents=True, exist_ok=True)
         print("Compressing...")
         _write_zip(stage, out)

@@ -55,6 +55,7 @@ def compile_license(stage: Path) -> Path:
     from setuptools import Extension, setup
 
     work = Path(tempfile.mkdtemp(prefix="yyzj-license-build-"))
+    original_cwd = Path.cwd()
     try:
         pkg_dir = work / "yyzj"
         pkg_dir.mkdir()
@@ -62,6 +63,7 @@ def compile_license(stage: Path) -> Path:
         (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
         out = work / "out"
         tmp = work / "tmp"
+        os.chdir(work)  # cythonize 的输入路径相对 cwd；必须编译注入后的临时源码
         setup(
             name="yyzj_license",
             ext_modules=cythonize(
@@ -78,6 +80,7 @@ def compile_license(stage: Path) -> Path:
         shutil.copy(built[0], dest)
         return dest
     finally:
+        os.chdir(original_cwd)
         shutil.rmtree(work, ignore_errors=True)
 
 

@@ -14,7 +14,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VCVARS = Path(r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat")
+VCVARS = Path(os.environ.get(
+    "YYZJ_VCVARS",
+    r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat",
+))
 PLACEHOLDER = 'PUBLIC_KEY_PEM = ""'
 
 
@@ -90,6 +93,12 @@ def main(argv=None) -> int:
     parser.add_argument("--verify", action="store_true", help="产物存到 yyzj/，供 import 验证")
     args = parser.parse_args(argv)
     if args.save or args.verify:
+        try:
+            ensure_msvc()
+            __import__("Cython.Build")
+        except Exception as exc:
+            print(f"× 构建环境不可用：{exc}")
+            return 2
         dest_dir = ROOT / "tools" if args.save else ROOT / "yyzj"
         work = Path(tempfile.mkdtemp(prefix="yyzj-license-build-"))
         try:

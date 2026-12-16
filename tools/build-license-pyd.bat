@@ -13,7 +13,11 @@ if not exist "%~dp0public.pem" (
 "%PY%" "%~dp0build_license_pyd.py" --save
 set "RC=%ERRORLEVEL%"
 echo.
-echo Built: %~dp0license.cp310-win_amd64.pyd
-echo Commit this file and tools\public.pem together.
+if "%RC%"=="0" (
+  echo Built: %~dp0license.cp310-win_amd64.pyd
+  echo Commit this file and tools\public.pem together.
+) else (
+  echo [ERROR] Build failed. Need Cython 3.x + MSVC v142 14.29.
+)
 pause
 exit /b %RC%

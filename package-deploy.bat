@@ -1,5 +1,6 @@
 @echo off
-rem Build field deployment package: keeps root .pixi/ only, excludes nested .pixi/, web/node_modules/, var/.
+rem Build field deployment package: excludes .pixi/ (field runs pixi install), web/node_modules/, var/.
+rem Keeps prebuilt license .pyd; a serial is required to run business commands.
 rem Output: packages\yyzj-deploy-YYYYMMDD-HHMMSS.zip
 rem ASCII only; no labels/goto.
 chcp 65001 >nul

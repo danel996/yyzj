@@ -6,7 +6,7 @@ title yyzj - check
 set "PY=.pixi\envs\default\python.exe"
 if not exist "%PY%" (
   echo [ERROR] Bundled interpreter not found: %PY%
-  echo         Re-copy the whole project folder, including the .pixi directory.
+  echo         Run pixi install in this folder to create the Python 3.10 environment.
   pause
   exit /b 1
 )

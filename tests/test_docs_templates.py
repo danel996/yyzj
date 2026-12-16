@@ -23,7 +23,7 @@ def test_audit_table_matches_copyable_template():
 def test_audit_template_rows_have_same_field_count():
     rows = [line for line in ROLE_DOC.read_text(encoding="utf-8").splitlines()
             if line.startswith("YYYY-MM-DD HH:MM +08:00 |")]
-    assert len(rows) == 6
+    assert len(rows) == 7
     expected = len(_fields(rows[0]))
     assert expected == 10
     assert all(len(_fields(row)) == expected for row in rows)

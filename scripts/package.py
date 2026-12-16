@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Build development / deployment zip packages (used by package-*.bat).
+"""Build field deployment / maintainer zip packages (used by package-*.bat).
 
-    python scripts/package.py dev|deploy [--dry-run]
+    python scripts/package.py deploy|maintainer [--dry-run]
 
-dev    : source package, excludes .pixi/ (root and nested), var/, web/node_modules/, *.pyc
-deploy : field package, keeps only the root .pixi/ (bundled runtime); nested .pixi/,
-         var/, web/node_modules/ are excluded
+deploy : field package, excludes .pixi/ (field runs pixi install itself), var/ and
+         web/node_modules/; keeps the prebuilt license .pyd and requires a license
+         through the run.py entry gate.
+maintainer : source package for the second maintainer who issues serials; keeps root
+         tools/ (license_tool.py, public.pem, build scripts, prebuilt .pyd) but never
+         private.pem / serial.txt. Keeps plain license.py and excludes *.pyc.
 
 Both modes run `npm run build` in web/ before staging so web/dist is always current.
 
@@ -44,6 +47,8 @@ ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reaso
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
                   ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec"}
 ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
+# 第二位维护者包里 tools/ 可随包分发，但私钥和已签发的序列号绝不进包。
+MAINTAINER_TOOLS_EXCLUDE = {"private.pem", "serial.txt"}
 
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
 _ALGORITHM_EXCLUDES = [
@@ -77,16 +82,19 @@ def _ignore_factory(mode: str):
             elif name == "node_modules" and base == ROOT / "web":
                 ignored.add(name)
             elif name == "tools" and base == ROOT:
-                # 只排除根 tools/（私钥与厂商脚本）；site-packages 里的 tools/ 是依赖目录
+                # 只排除根 tools/；site-packages 里的 tools/ 是依赖目录，必须保留。
+                # maintainer 模式保留根 tools/，供第二位维护者签发序列号。
+                if mode != "maintainer":
+                    ignored.add(name)
+            elif mode == "maintainer" and base == ROOT / "tools" and name in MAINTAINER_TOOLS_EXCLUDE:
                 ignored.add(name)
             elif _excluded_by_algorithm(base, name):
                 ignored.add(name)
             elif name == ".pixi":
-                # 子目录（如 algorithms/lightgbm/.pixi）是各算法的开发环境，任何模式都不打包；
-                # 根目录 .pixi 只在 deploy 中保留，作为现场自带运行时。
-                if mode == "dev" or base != ROOT:
-                    ignored.add(name)
-            elif mode == "dev" and name.endswith(".pyc"):
+                # .pixi 体积约 2 GB，两种包都不打包；现场与测试人员自行 pixi install。
+                # 子目录（如 algorithms/lightgbm/.pixi）也是各算法的开发环境，同样排除。
+                ignored.add(name)
+            elif mode == "maintainer" and name.endswith(".pyc"):
                 ignored.add(name)
         return ignored
 
@@ -131,20 +139,17 @@ def _install_license_pyd(stage: Path) -> None:
     shutil.copy(pyds[0], stage / "yyzj" / pyds[0].name)
 
 
-def _inject_sitecustomize(stage: Path) -> None:
-    from tools.inject_sitecustomize import inject
-    inject(stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages")
+def protect_authorization(stage: Path) -> None:
+    """deploy 包带预编译授权 .pyd、删明文 license.py；maintainer 包不走这里。
 
-
-def protect_authorization(stage: Path, mode: str) -> None:
-    """deploy 包：授权模块编成 .pyd 并注入启动钩子；dev 包不动。"""
-    if mode != "deploy":
-        return
+    包内不再有 .pixi，无法注入 sitecustomize；授权闸门统一由 run.py 内建的
+    check_license 调用承担。现场/测试人员自建 Python 3.10（匹配 cp310 ABI）即可，
+    无需 Cython/MSVC。
+    """
     _install_license_pyd(stage)
     source = stage / "yyzj" / "license.py"
     if source.exists():
         source.unlink()
-    _inject_sitecustomize(stage)
 
 
 def build(mode: str, dry_run: bool = False) -> Path:
@@ -168,7 +173,8 @@ def build(mode: str, dry_run: bool = False) -> Path:
     try:
         print("Staging files...")
         shutil.copytree(ROOT, stage, ignore=_ignore_factory(mode), symlinks=True)
-        protect_authorization(stage, mode)
+        if mode != "maintainer":
+            protect_authorization(stage)
         out_dir.mkdir(parents=True, exist_ok=True)
         print("Compressing...")
         _write_zip(stage, out)
@@ -179,8 +185,8 @@ def build(mode: str, dry_run: bool = False) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build yyzj dev/deploy package")
-    parser.add_argument("mode", choices=("dev", "deploy"))
+    parser = argparse.ArgumentParser(description="Build yyzj deploy/maintainer package")
+    parser.add_argument("mode", choices=("deploy", "maintainer"))
     parser.add_argument("--dry-run", action="store_true", help="print kept root entries, write nothing")
     args = parser.parse_args(argv)
     build(args.mode, dry_run=args.dry_run)

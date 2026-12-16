@@ -37,21 +37,22 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 
 ### 1.2 部署：复制目录
 
-1. 开发机上删除 `var/` 和 `config/`，避免把本地运行数据带到现场。
-2. 把**整个项目目录**复制到现场机器，建议放在类似 `D:\yyzj\` 的英文短路径。
-3. 双击 **`check.bat`**，应看到解释器为项目自带 `.pixi`、依赖齐全、配置库可创建。
-4. 双击 **`serve.bat`**，浏览器打开 <http://127.0.0.1:8000/>。
+1. 用 `package-deploy.bat` 打出现场交付包（不含 `.pixi`）。
+2. 解压到现场机器，建议放在类似 `D:\yyzj\` 的英文短路径。
+3. 在解压目录执行 `pixi install`，按 `pixi.toml`/`pixi.lock` 建 Python 3.10 环境。
+4. 双击 **`check.bat`**，应看到解释器为现场自建 `.pixi`、依赖齐全、授权状态有效（或具体原因）。
+5. 双击 **`serve.bat`**，浏览器打开 <http://127.0.0.1:8000/>。
 
-复制时可以**不带**、以减小体积：`web/node_modules\`（只在改前端时需要）、`var\`（首次运行重建）。
+`web/node_modules\` 和 `var\` 不必随包携带（首次运行重建）。
 
-**不能删**：`.pixi/` 必须保持相对位置不变。不要只拷源码——`.pixi/` 在 `.gitignore` 里，
-克隆下来不会有解释器。推荐用 U 盘/压缩包整目录复制。
+**现场必须装 pixi**：交付包不含 `.pixi/`，`pixi install` 会在根目录生成
+`.pixi/envs/default/python.exe`，所有 `.bat` 固定调用它。Python 必须是 3.10（Windows 64 位），
+与包内预编译 `.pyd` 的 `cp310-win_amd64` ABI 匹配。
 
-#### 复制时漏了 `.pixi` 目录
+#### 现场缺 `.pixi` 目录
 
-运行时就是 `.pixi/` 本身，**没有安装步骤**。如果复制时漏了它，`check.bat` 会直接报
-`Bundled interpreter not found`。处理办法是把 `.pixi` 目录补齐（重新整目录复制），
-而不是临时去装 Python——`.bat` 不会回退到系统解释器。
+没执行 `pixi install` 时，`check.bat` 会报 `Bundled interpreter not found`。
+处理办法是在解压目录执行 `pixi install`，不要临时装系统 Python——`.bat` 不会回退到系统解释器。
 
 `requirements.txt` 仅在开发机上重建 `.pixi` 环境时作为版本对照，现场用不到。
 
@@ -237,7 +238,7 @@ python run.py check
 #### 1.6.4 前端开发（可选）
 
 前端是独立的 Vite + Vue3 工程，不使用 Python 环境。**只有开发/修改前端时才需要本节**；
-仅改后端、训练逻辑或打包时不需要安装 Node.js 和前端依赖，`package-dev.bat` / `package-deploy.bat`
+仅改后端、训练逻辑或打包时不需要安装 Node.js 和前端依赖，`package-deploy.bat` / `package-maintainer.bat`
 会直接带上仓库中已有的 `web/dist`。
 
 ```bash
@@ -266,10 +267,10 @@ Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
 | 开发机，已有 `.pixi/` | 直接用项目环境     | `.pixi\envs\default\python.exe run.py check`                     | 最快；不需要安装 pixi，也不需要重建依赖                    |
 | 开发机，首次/重建     | pixi               | `pixi install` → `pixi run serve`                                | 推荐；按 `pixi.lock` 锁定版本                              |
 | 开发机，不想装 pixi   | pip + venv         | `pip install -r requirements.txt` → `python run.py serve`        | 备用方案；不要用 `.bat`                                    |
-| 现场，标准部署        | 整目录复制         | 复制目录 → `check.bat` → `serve.bat` → 页面新建工作面            | **不安装 Python、不安装 pixi**，解释器随 `.pixi/` 一起复制 |
-| 现场，`.pixi` 损坏    | 重新复制或异地重建 | 在联网 Windows 机器 `pixi install`，再整目录复制                 | 不建议在现场重新装 Python 依赖                             |
+| 现场，标准部署        | 交付包 + pixi      | 解压 → `pixi install` → `check.bat` → `serve.bat` → 页面新建工作面 | 解释器由现场 `pixi install` 生成，Python 3.10（win64） |
+| 现场，`.pixi` 损坏    | 重新 `pixi install` | 在解压目录执行 `pixi install`                                     | 包内预编译 `.pyd` 不变，授权照常                         |
 
-pixi 只解决开发机上的依赖锁定与任务入口，**现场标准启动路径始终是 `.bat` + 自带 `.pixi` 解释器**。
+pixi 负责现场依赖锁定与解释器生成，**现场标准启动路径是 `.bat` + 现场自建 `.pixi` 解释器**。
 
 ### 1.7 数据源：OPC UA
 
@@ -295,36 +296,39 @@ check.bat
 会检查配置库、每个工作面的 `source.type=opcua`、支架范围与 `n_supports` 是否一致、
 历史表/模型是否存在。OPC 地址和点位在页面配置，不需要安装数据库驱动。
 
-### 1.9 打包（开发包 / 现场部署包）
+### 1.9 打包（现场部署包 / 维护者包）
 
 项目根目录提供两个双击脚本，通过项目自带 Python（`scripts/package.py`）打包，无需安装额外打包工具：
 
 | 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
 | -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
-| `package-dev.bat`    | 开发源码包 | 源码、`web/dist`、配置、文档、测试                       | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`（PB_HGB 数据/权重/CSV、PINN 输出/预处理缓存）、缓存、`*.pyc` | `packages/yyzj-dev-YYYYMMDD-HHMMSS.zip`    |
-| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、**根目录 `.pixi/` 完整运行环境（含 `.pyc`）** | 子目录下的 `.pixi/`（如 `algorithms/lightgbm/.pixi/`）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
+| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、预编译授权 `.pyd`（无 `license.py`） | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
+| `package-maintainer.bat` | 维护者包 | 源码、`web/dist`、根 `tools/`（签发工具、公钥、预编译 `.pyd`，**无私钥**） | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存、`private.pem`、`serial.txt` | `packages/yyzj-maintainer-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
 `.code-review-graph/`，以及运行时生成的 `var/`、`config/`、`packages/`、本机 Agent 工具与工作流
 目录 `.claude/`、`.opencode/`、`.agents/`、`.comet/`、`.codex/`、`.dsh/`、`.omp/`、`.worktrees/`、
 本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
-开发包还会排除 `*.pyc`。
+维护者包还会排除 `*.pyc`。
+两种包都不含 `.pixi`。交付包带预编译授权 `.pyd`、删掉明文 `license.py`，业务命令需要授权（由 `run.py`
+入口校验）；维护者包保留明文 `license.py` 和根 `tools/`，便于另一台电脑重建环境与签发序列号。
+现场/测试人员自建 Python 3.10（win64）环境即可，不需要 Cython/MSVC；
+其他 Python 版本与 `cp310-win_amd64` ABI 不匹配，需重新编译 `.pyd`。
 表中“配置”指 `pixi.toml`、`pixi.lock` 等随源码分发的项目配置文件；运行时生成的中心配置库在
-`config/` 目录下，不会随包交付。
-部署包保留根目录 `.pixi/` 内的全部文件，避免破坏自带解释器；各算法子目录下的
-`.pixi/` 是开发环境，两种包都不会打包。
+`config/` 目录下，不会随包交付。各算法子目录下的 `.pixi/` 是开发环境，两种包都不打包。
 
 使用方式：
 
 ```bat
-package-dev.bat
 package-deploy.bat
+package-maintainer.bat
 ```
 
 - 输出目录统一为项目根目录下的 `packages/`，不会重复打包自身。
-- 脚本先把文件复制到 `%TEMP%` 下的临时目录，再压缩为 zip；部署包包含约 2 GB 的 `.pixi/`，需要预留足够磁盘空间，压缩可能需要几分钟。
-- 现场部署包解压后直接运行 `check.bat`，再运行 `serve.bat`，在页面新建工作面并按引导配置；不需要安装 Python 或 pixi。
-- 开发源码包解压后按 1.6 节选择 `pixi install` 或 `pip install -r requirements.txt`，前端按 1.6.4 节安装依赖。
+- 脚本先把文件复制到 `%TEMP%` 下的临时目录，再压缩为 zip；两种包都不含 `.pixi/`，体积较小。
+- 现场部署包解压后先 `pixi install` 建 Python 3.10 环境，再运行 `check.bat`、`serve.bat`，在页面新建工作面并按引导配置；不需要 Cython/MSVC。
+- 交付包同样发给测试人员：解压后按 1.6 节选择 `pixi install` 或 `pip install -r requirements.txt`，前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
+- 维护者包发给第二位维护者签发序列号；包内带 `tools\license_tool.py` 和公钥，**不含 `private.pem`**，私钥由打包者离线单独转交。详见 `docs/开发维护人员.md`。
 
 ---
 

@@ -1,26 +1,46 @@
-"""打包脚本：根目录 .pixi 与子目录 .pixi 的取舍。"""
+"""打包脚本：根目录 .pixi 与子目录 .pixi 一律排除，现场自行 pixi install。"""
 import scripts.package as package
 from scripts.package import ROOT, _ignore_factory
 
 
-def test_nested_pixi_excluded_in_both_modes():
+def test_nested_pixi_excluded_in_all_modes():
     nested = str(ROOT / "algorithms" / "lightgbm")
-    for mode in ("dev", "deploy"):
+    for mode in ("deploy", "maintainer"):
         ignored = _ignore_factory(mode)(nested, [".pixi", "main.py"])
         assert ".pixi" in ignored
         assert "main.py" not in ignored
 
 
-def test_root_pixi_only_kept_in_deploy():
+def test_root_pixi_excluded_in_all_modes():
     root = str(ROOT)
-    assert ".pixi" in _ignore_factory("dev")(root, [".pixi", "README.md"])
-    assert ".pixi" not in _ignore_factory("deploy")(root, [".pixi", "README.md"])
+    for mode in ("deploy", "maintainer"):
+        ignored = _ignore_factory(mode)(root, [".pixi", "README.md"])
+        assert ".pixi" in ignored
+        assert "README.md" not in ignored
+
+
+def test_maintainer_keeps_tools_but_never_private_key():
+    """维护者包带 tools/（签发工具、公钥、预编译 pyd），但私钥与序列号不进包。"""
+    root = str(ROOT)
+    ignore = _ignore_factory("maintainer")
+    assert "tools" not in ignore(root, ["tools", "README.md"])
+
+    tools = str(ROOT / "tools")
+    in_tools = ignore(tools, ["license_tool.py", "public.pem", "license.cp310-win_amd64.pyd",
+                              "private.pem", "serial.txt"])
+    assert "license_tool.py" not in in_tools
+    assert "public.pem" not in in_tools
+    assert "license.cp310-win_amd64.pyd" not in in_tools
+    assert "private.pem" in in_tools
+    assert "serial.txt" in in_tools
+
+    assert "tools" in _ignore_factory("deploy")(root, ["tools", "README.md"])
 
 
 def test_builtin_recognizer_model_is_packaged():
     """内置识别模型随包发布；算法包的排除规则只作用于自己的目录。"""
     builtin = str(ROOT / "recognizers" / "40108-20261108")
-    for mode in ("dev", "deploy"):
+    for mode in ("deploy", "maintainer"):
         ignored = _ignore_factory(mode)(builtin, ["model.joblib", "meta.json", "README.md"])
         assert "model.joblib" not in ignored
         assert "meta.json" not in ignored
@@ -31,7 +51,7 @@ def test_workflow_artifacts_not_packaged():
     """Claude/Agent/Comet/OpenSpec 工作流目录与技能锁文件不随包发布。"""
     root = str(ROOT)
     names = [".claude", ".agents", ".comet", "openspec", "skills-lock.json", "README.md"]
-    for mode in ("dev", "deploy"):
+    for mode in ("deploy", "maintainer"):
         ignored = _ignore_factory(mode)(root, names)
         for name in names[:-1]:
             assert name in ignored, (mode, name)

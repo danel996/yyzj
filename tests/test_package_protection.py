@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""deploy/dev 打包时授权模块的保护差异。"""
+"""deploy 打包的授权保护：带预编译 .pyd，靠 run.py 入口闸门校验。"""
 import shutil
 import subprocess
 import sys
@@ -13,16 +13,15 @@ def test_deploy_staging(tmp_path, monkeypatch):
     stage = tmp_path / "stage"
     (stage / "yyzj").mkdir(parents=True)
     (stage / "yyzj" / "license.py").write_text("PUBLIC_KEY_PEM = ''\n")
-    sp = stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
-    sp.mkdir(parents=True)
     monkeypatch.setattr(
         pkg, "_install_license_pyd",
         lambda s: (s / "yyzj" / "license.cp310-win_amd64.pyd").write_text("stub"),
     )
-    pkg.protect_authorization(stage, mode="deploy")
+    pkg.protect_authorization(stage)
     assert (stage / "yyzj" / "license.py").exists() is False
     assert list((stage / "yyzj").glob("license*.pyd"))
-    assert (sp / "sitecustomize.py").exists()
+    assert not (stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
+                / "sitecustomize.py").exists()
 
 
 def test_deploy_protection_needs_no_compiler(tmp_path, monkeypatch):
@@ -41,13 +40,10 @@ def test_deploy_protection_needs_no_compiler(tmp_path, monkeypatch):
     stage = tmp_path / "stage"
     (stage / "yyzj").mkdir(parents=True)
     (stage / "yyzj" / "license.py").write_text("PUBLIC_KEY_PEM = ''\n")
-    sp = stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
-    sp.mkdir(parents=True)
 
-    pkg.protect_authorization(stage, mode="deploy")
+    pkg.protect_authorization(stage)
     assert not (stage / "yyzj" / "license.py").exists()
     assert next(iter((stage / "yyzj").glob("license*.pyd"))).stat().st_size > 0
-    assert (sp / "sitecustomize.py").exists()
 
 
 def test_ignore_only_excludes_root_tools_dir():
@@ -98,20 +94,6 @@ def test_vcvars_version_is_overridable(monkeypatch, tmp_path):
 
     builder.ensure_msvc()
     assert "-vcvars_ver=14.44" in captured[0]
-
-
-def test_dev_staging_unchanged(tmp_path):
-    import scripts.package as pkg
-
-    stage = tmp_path / "stage"
-    (stage / "yyzj").mkdir(parents=True)
-    src = stage / "yyzj" / "license.py"
-    src.write_text("PUBLIC_KEY_PEM = ''\n")
-    sp = stage / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
-    sp.mkdir(parents=True)
-    pkg.protect_authorization(stage, mode="dev")
-    assert src.exists()
-    assert not (sp / "sitecustomize.py").exists()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="预编译产物仅 Windows")

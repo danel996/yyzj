@@ -2,7 +2,7 @@
 """把 yyzj/license.py 编成原生扩展 license.cp310-win_amd64.pyd。
 
 构建期工具，不随交付包发布。必须在 MSVC v142 环境下运行；若 cl 不在 PATH，
-脚本会通过 vcvars64.bat 重新执行自身。
+脚本通过 vcvars64.bat -vcvars_ver=14.29 把环境导入当前进程。
 """
 from __future__ import annotations
 

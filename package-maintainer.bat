@@ -3,7 +3,7 @@ rem Build maintainer source package for the second maintainer who issues serials
 rem Keeps root tools/ (license_tool.py, public.pem, build scripts, prebuilt pyd),
 rem excludes private.pem / serial.txt, .pixi/, web/node_modules/, var/.
 rem Private key must be handed over offline, never in this package.
-rem Output: packages\yyzj-maintainer-YYYYMMDD-HHMMSS.zip
+rem Output: packages\maintainer-yyzj-YYYYMMDD-HHMMSS.zip
 rem ASCII only; no labels/goto.
 chcp 65001 >nul
 cd /d "%~dp0"

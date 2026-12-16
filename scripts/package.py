@@ -19,7 +19,7 @@ Both modes keep algorithm source only: per-algorithm exclusions are declared in
 under recognizers/ (code + built-in models) are always kept whole; copy a new
 recognizer directory into recognizers/ to add or replace one.
 
-Output: packages/yyzj-{mode}-YYYYMMDD-HHMMSS.zip
+Output: packages/{mode}-yyzj-YYYYMMDD-HHMMSS.zip
 """
 from __future__ import annotations
 
@@ -155,7 +155,7 @@ def protect_authorization(stage: Path) -> None:
 def build(mode: str, dry_run: bool = False) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = ROOT / "packages"
-    out = out_dir / f"yyzj-{mode}-{stamp}.zip"
+    out = out_dir / f"{mode}-yyzj-{stamp}.zip"
 
     if dry_run:
         ignore = _ignore_factory(mode)

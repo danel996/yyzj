@@ -3,6 +3,13 @@ import scripts.package as package
 from scripts.package import ROOT, _ignore_factory
 
 
+def test_output_filename_starts_with_mode_prefix():
+    for mode in ("deploy", "maintainer"):
+        out = package.build(mode, dry_run=True)
+        assert out.name.startswith(f"{mode}-yyzj-")
+        assert out.name.endswith(".zip")
+
+
 def test_nested_pixi_excluded_in_all_modes():
     nested = str(ROOT / "algorithms" / "lightgbm")
     for mode in ("deploy", "maintainer"):

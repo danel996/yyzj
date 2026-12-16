@@ -302,8 +302,8 @@ check.bat
 
 | 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
 | -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
-| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、预编译授权 `.pyd`（无 `license.py`） | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/yyzj-deploy-YYYYMMDD-HHMMSS.zip` |
-| `package-maintainer.bat` | 维护者包 | 源码、`web/dist`、根 `tools/`（签发工具、公钥、预编译 `.pyd`，**无私钥**） | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存、`private.pem`、`serial.txt` | `packages/yyzj-maintainer-YYYYMMDD-HHMMSS.zip` |
+| `package-deploy.bat` | 现场部署包 | 源码、`web/dist`、预编译授权 `.pyd`（无 `license.py`） | `.pixi/`（含子目录）、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip` |
+| `package-maintainer.bat` | 维护者包 | 源码、`web/dist`、根 `tools/`（签发工具、公钥、预编译 `.pyd`，**无私钥**） | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存、`private.pem`、`serial.txt` | `packages/maintainer-yyzj-YYYYMMDD-HHMMSS.zip` |
 
 两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
 `.code-review-graph/`，以及运行时生成的 `var/`、`config/`、`packages/`、本机 Agent 工具与工作流

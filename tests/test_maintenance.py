@@ -158,5 +158,6 @@ def test_reconnect_gap_survives_pre_gap_pending_minute(tmp_path):
     svc._finish_minute(post)
     assert svc.st["maintenance_gap"] is False
     assert len(svc.st["bins"]) == 80
-    assert all(b["l"][0] != 30.0 or b["t"] == pre["t"] for b in svc.st["bins"])
+    assert svc.st["bins"][-1]["t"] == post["t"] and svc.st["bins"][-1]["l"][0] == 31.0
+    assert all(b["l"][0] is not None for b in svc.st["bins"])  # 未补整段空 bin
     assert svc.warmup_status()["effective"] == 80

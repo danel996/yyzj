@@ -148,6 +148,9 @@ class _Recognizer:
     def take_new_events(self):
         return []
 
+    def mark_reconnect_gap(self):
+        pass
+
 
 class _StableReader:
     instances = []

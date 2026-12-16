@@ -112,6 +112,9 @@ class _Recognizer:
     def resume_after_maintenance(self):
         self.resumed += 1
 
+    def mark_reconnect_gap(self):
+        self.gaps = getattr(self, "gaps", 0) + 1
+
 
 def test_live_payload_maps_supports_and_skips_invalid(tmp_path):
     """实时轮廓按支架编号对齐：缺测/非数值转 null，全部无效时不推送。

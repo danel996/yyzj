@@ -216,3 +216,20 @@ Invoke-RestMethod 'http://127.0.0.1:8000/api/v1/status?face=<id>' | ConvertTo-Js
 - trainer 子进程随 `serve` 退出；可在“训练任务”对话框中取消任务。
 - mock 是独立窗口，直接关闭 `opcua_mock_server_40109.bat` 或 `opcua_mock_server_40086.bat` 窗口即可；两者互不影响。
 - 现场 OPC UA server 由现场系统管理。
+
+## 8. 授权激活
+
+交付包内的授权模块是二进制，业务命令需要有效序列号才能启动；`check`、`machine-code`、
+`activate`、`web-build`、`test` 不需要授权。
+
+首次激活：
+
+1. 现场执行 `.pixi\envs\default\python.exe run.py machine-code`，记下输出的机器码。
+2. 厂商用 `tools/license_tool.py issue --machine <机器码> --out serial.txt` 签发序列号
+   （需先 `keygen` 生成密钥对；签发机需安装 `cython` 与 MSVC v142，这些不进交付包）。
+3. 现场执行 `.pixi\envs\default\python.exe run.py activate <序列号>`。序列号写入配置库同目录的
+   `license.lic`；也可用 `--license <路径>` 指定位置。
+
+换硬件后机器码变化，`activate` 会提示“机器码不符”并给出当前机器码，重复上面流程重签。
+`run.py check` 会显示授权状态（有效 / 未授权 / 机器码不符 / 签名无效 / 序列号格式错误）。
+四类失败原因：缺授权文件、机器码不符、签名无效、序列号格式错误——按提示重新申请或导入即可。

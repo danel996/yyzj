@@ -50,6 +50,18 @@ def test_deploy_protection_needs_no_compiler(tmp_path, monkeypatch):
     assert (sp / "sitecustomize.py").exists()
 
 
+def test_ignore_only_excludes_root_tools_dir():
+    """根 tools/（私钥与厂商脚本）不打包；site-packages 里的 tools/ 必须保留。"""
+    import scripts.package as pkg
+
+    ignore = pkg._ignore_factory("deploy")
+    assert "tools" in ignore(str(pkg.ROOT), ["tools", "var", "config"])
+
+    pandas_core = (pkg.ROOT / ".pixi" / "envs" / "default" / "Lib" / "site-packages"
+                   / "pandas" / "core")
+    assert "tools" not in ignore(str(pandas_core), ["tools", "__pycache__"])
+
+
 def test_dev_staging_unchanged(tmp_path):
     import scripts.package as pkg
 

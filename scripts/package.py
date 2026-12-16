@@ -42,8 +42,7 @@ from algorithms.registry import ALGORITHM_SPECS
 # `openspec` 是需求/变更文档，`skills-lock.json` 是技能锁文件，均不随包发布。
 ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
-                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec",
-                  "tools"}
+                  ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec"}
 ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
 
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
@@ -76,6 +75,9 @@ def _ignore_factory(mode: str):
             elif name in ALWAYS_EXCLUDE or name in ALWAYS_EXCLUDE_FILES:
                 ignored.add(name)
             elif name == "node_modules" and base == ROOT / "web":
+                ignored.add(name)
+            elif name == "tools" and base == ROOT:
+                # 只排除根 tools/（私钥与厂商脚本）；site-packages 里的 tools/ 是依赖目录
                 ignored.add(name)
             elif _excluded_by_algorithm(base, name):
                 ignored.add(name)

@@ -60,6 +60,8 @@ COMMANDS = {
     "check": "环境与配置自检",
     "web-build": "构建前端 web/dist（需要 Node.js）",
     "eval-horizon": "多步预测误差增长评估（研究用）",
+    "machine-code": "导出本机机器码（用于申请序列号）",
+    "activate": "输入序列号激活本机授权",
 }
 
 
@@ -175,6 +177,14 @@ def cmd_check(argv: list[str] | None = None) -> int:
         print("× 读取配置失败：")
         traceback.print_exc()
         ok = False
+    try:
+        from yyzj import license
+        status = license.license_status(argv, config_db)
+        print(f"{'√' if status == '有效' else '·'} 授权状态：{status}")
+        if status not in ("有效", "授权未启用（开发模式）"):
+            ok = False
+    except Exception:
+        pass
     return 0 if ok else 1
 
 
@@ -328,12 +338,45 @@ def cmd_web_build(argv: list[str]) -> int:
     return subprocess.call("npm run build", shell=True, cwd=web)
 
 
+def cmd_machine_code(argv: list[str]) -> int:
+    from yyzj import license
+    print(license.machine_code())
+    return 0
+
+
+def cmd_activate(argv: list[str]) -> int:
+    from yyzj import license
+
+    argv = list(argv or [])
+    serial = None
+    i = 0
+    while i < len(argv):
+        if argv[i] in ("--license", "--config-db"):
+            i += 2
+            continue
+        if not argv[i].startswith("-"):
+            serial = argv[i]
+            break
+        i += 1
+    if not serial:
+        print("× 请提供序列号：run.py activate <序列号>")
+        return 2
+    try:
+        license.activate(serial, argv, None)
+    except license.LicenseError as exc:
+        print(f"× {exc}")
+        return 2
+    print("√ 已激活")
+    return 0
+
+
 HANDLERS = {
     "bootstrap": cmd_bootstrap, "sim": cmd_sim, "serve": cmd_serve,
     "trainer": cmd_trainer, "reset": cmd_reset, "test": cmd_test,
     "export": cmd_export,
     "web-build": cmd_web_build, "eval-horizon": cmd_eval_horizon,
     "check": cmd_check,
+    "machine-code": cmd_machine_code, "activate": cmd_activate,
 }
 
 
@@ -369,6 +412,13 @@ def main(argv: list[str] | None = None) -> int:
     os.chdir(ROOT)  # 所有相对路径以项目根目录为准，双击批处理时同样成立
     sys.path.insert(0, ROOT)
     try:
+        if cmd not in ("check", "machine-code", "activate", "web-build", "test"):
+            from yyzj import license
+            try:
+                license.check_license(rest, None)
+            except license.LicenseError as exc:
+                print(f"× {exc}")
+                return 2
         return HANDLERS[cmd](rest)
     except ModuleNotFoundError as e:
         print(f"× 缺少依赖 {e.name}。项目自带的 .pixi 环境应已包含该包，"

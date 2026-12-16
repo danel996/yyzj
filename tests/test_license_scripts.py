@@ -33,7 +33,8 @@ def test_license_tool_bat_issues_serial(tmp_path):
     out = tmp_path / "serial.txt"
     result = _run(
         r"tools\license-tool.bat", "issue",
-        "YYZJ-MC-" + "-".join(["AAAA"] * 13), str(out),
+        "--machine", "YYZJ-MC-" + "-".join(["AAAA"] * 13),
+        "--out", str(out),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert out.read_text(encoding="utf-8").startswith("YYZJ-")

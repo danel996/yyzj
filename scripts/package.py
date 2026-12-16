@@ -120,10 +120,15 @@ def _build_web() -> None:
 
 def _install_license_pyd(stage: Path) -> None:
     """复制维护者预编译的 .pyd；普通构建机无需 Cython/MSVC。"""
-    pyd = ROOT / "tools" / "license.cp310-win_amd64.pyd"
-    if not pyd.is_file():
-        raise RuntimeError(f"缺少预编译产物 {pyd}，请让维护者运行 tools\\build-license-pyd.bat --save")
-    shutil.copy(pyd, stage / "yyzj" / pyd.name)
+    pyds = sorted((ROOT / "tools").glob("license*.pyd"))
+    if not pyds:
+        raise RuntimeError(
+            f"缺少预编译产物 {ROOT / 'tools' / 'license*.pyd'}，"
+            "请让维护者运行 tools\\build-license-pyd.bat --save"
+        )
+    if len(pyds) > 1:
+        raise RuntimeError(f"发现多个预编译产物：{', '.join(p.name for p in pyds)}；只保留一个")
+    shutil.copy(pyds[0], stage / "yyzj" / pyds[0].name)
 
 
 def _inject_sitecustomize(stage: Path) -> None:

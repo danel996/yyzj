@@ -41,7 +41,7 @@
 
 1. [算法接入指南](算法接入指南.md) 或 [识别器接入指南](识别器接入指南.md)；
 2. [开发维护人员](开发维护人员.md)：开发模式无需授权、dev/deploy 打包、密钥保管、签发序列号、编译 pyd；
-3. 把 `tools\public.pem` 与 `tools\license.cp310-win_amd64.pyd` 成对提交；
+3. 把 `tools\public.pem` 与 `tools\license*.pyd` 成对提交；
 4. 根目录 `README.md` 的架构、配置与接口章节；
 5. [界面术语表](界面术语表.md)：新增规则或原因时同步界面文案。
 

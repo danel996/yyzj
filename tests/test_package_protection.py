@@ -62,6 +62,44 @@ def test_ignore_only_excludes_root_tools_dir():
     assert "tools" not in ignore(str(pandas_core), ["tools", "__pycache__"])
 
 
+def test_install_license_pyd_accepts_other_python_tag(tmp_path, monkeypatch):
+    """打包按 license*.pyd 取产物，不绑死 cp310。"""
+    import scripts.package as pkg
+
+    monkeypatch.setattr(pkg, "ROOT", tmp_path)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "license.cp311-win_amd64.pyd").write_bytes(b"pyd")
+    stage = tmp_path / "stage"
+    (stage / "yyzj").mkdir(parents=True)
+
+    pkg._install_license_pyd(stage)
+    assert (stage / "yyzj" / "license.cp311-win_amd64.pyd").read_bytes() == b"pyd"
+
+
+def test_vcvars_version_is_overridable(monkeypatch, tmp_path):
+    """YYZJ_VCVARS_VER 可覆盖写死的 14.29 工具集版本。"""
+    from types import SimpleNamespace
+
+    from tools import build_license_pyd as builder
+
+    vcvars = tmp_path / "vcvars64.bat"
+    vcvars.write_text("", encoding="utf-8")
+    captured = []
+
+    def fake_run(cmd, **kwargs):
+        captured.append(cmd)
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(builder, "VCVARS", vcvars)
+    monkeypatch.setattr(builder.shutil, "which", lambda _: None)
+    monkeypatch.setattr(builder.subprocess, "run", fake_run)
+    monkeypatch.setenv("YYZJ_VCVARS_VER", "14.44")
+
+    builder.ensure_msvc()
+    assert "-vcvars_ver=14.44" in captured[0]
+
+
 def test_dev_staging_unchanged(tmp_path):
     import scripts.package as pkg
 
@@ -81,8 +119,9 @@ def test_prebuilt_pyd_carries_public_key(tmp_path):
     """分发的 .pyd 必须自带公钥，普通开发者无需 Cython/MSVC 也能验证。"""
     from tools import build_license_pyd as builder
 
-    pyd = builder.ROOT / "tools" / "license.cp310-win_amd64.pyd"
-    assert pyd.is_file(), f"缺少预编译产物 {pyd}，需由维护者用 --save 生成并提交"
+    pyds = sorted((builder.ROOT / "tools").glob("license*.pyd"))
+    assert pyds, "缺少预编译产物，需由维护者用 --save 生成并提交"
+    pyd = pyds[0]
     stage = tmp_path / "stage"
     (stage / "yyzj").mkdir(parents=True)
     shutil.copy(pyd, stage / "yyzj" / pyd.name)

@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
-"""把 yyzj/license.py 编成原生扩展 license.cp310-win_amd64.pyd。
+"""把 yyzj/license.py 编成当前解释器 ABI 的原生扩展（如 license.cp310-win_amd64.pyd）。
 
 构建期工具，不随交付包发布。必须在 MSVC v142 环境下运行；若 cl 不在 PATH，
-脚本通过 vcvars64.bat -vcvars_ver=14.29 把环境导入当前进程。
+脚本通过 vcvars64.bat -vcvars_ver=<版本> 把环境导入当前进程。
 """
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,8 +28,11 @@ def ensure_msvc() -> None:
         return
     if not VCVARS.is_file():
         raise RuntimeError(f"未找到 MSVC v142 环境：{VCVARS}")
+    toolset = os.environ.get("YYZJ_VCVARS_VER", "14.29")
+    if not re.fullmatch(r"\d+(?:\.\d+)*", toolset):
+        raise RuntimeError(f"YYZJ_VCVARS_VER 格式错误：{toolset}")
     env = subprocess.run(
-        f'call "{VCVARS}" -vcvars_ver=14.29 && set',
+        f'call "{VCVARS}" -vcvars_ver={toolset} && set',
         shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
     ).stdout
     for line in env.splitlines():

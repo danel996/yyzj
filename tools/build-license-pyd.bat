@@ -14,10 +14,10 @@ if not exist "%~dp0public.pem" (
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (
-  echo Built: %~dp0license.cp310-win_amd64.pyd
+  echo Built: %~dp0license*.pyd
   echo Commit this file and tools\public.pem together.
 ) else (
-  echo [ERROR] Build failed. Need Cython 3.x + MSVC v142 14.29.
+  echo [ERROR] Build failed. Need Cython 3.x + MSVC v142; override with YYZJ_VCVARS_VER.
 )
 pause
 exit /b %RC%

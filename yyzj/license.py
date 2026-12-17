@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """离线授权：机器码、序列号编解码、激活与校验。
 
-模块顶层只用标准库；cryptography 在签发/验签函数内部延迟导入，
+模块顶层只用标准库；cryptography 在授权/验签函数内部延迟导入，
 以便 run.py 的 check 命令在依赖损坏时仍可运行。
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ def fingerprint() -> str:
 
 
 def machine_code() -> str:
-    """给授权管理方签发序列号用的机器码。"""
+    """给授权人员授权序列号用的机器码。"""
     encoded = base64.b32encode(_machine_bytes()).decode("ascii").rstrip("=")
     groups = [encoded[i:i + 4] for i in range(0, len(encoded), 4)]
     return _MACHINE_PREFIX + "-".join(groups)
@@ -88,7 +88,7 @@ def _pss():
 
 
 def encode_serial(machine: str, private_pem: bytes) -> str:
-    """授权管理方侧签发：序列号 = 前缀 + base64url(版本+机器码+时间+签名)。"""
+    """授权人员侧授权：序列号 = 前缀 + base64url(版本+机器码+时间+签名)。"""
     from cryptography.hazmat.primitives import serialization
 
     machine_bytes = _parse_machine_code(machine)

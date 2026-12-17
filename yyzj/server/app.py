@@ -31,7 +31,7 @@ from yyzj.config import (Config, FACE_REVIEW_KEYS, FACE_SECTIONS, GLOBAL_SECTION
 from yyzj.config_store import ConfigStore, RevisionConflict
 from yyzj.core import bundle, exporter as export_service
 from yyzj.core.algorithms import ALGORITHMS, DEFAULT_MAIN, enabled_algorithms, primary_algorithm
-from yyzj import integrity
+from yyzj import integrity, license
 from yyzj.maintenance import next_maintenance_start
 from yyzj.server import cut_correction, heatmap, opc_import, profiles as profile_service
 from yyzj.server.faces import FaceRegistry
@@ -259,6 +259,9 @@ def _cut_summary(c: dict) -> dict:
 def create_app(cfg: Config, source=None, background: bool = True,
                no_ingest: bool = False, store: ConfigStore | None = None) -> FastAPI:
     integrity.check_license_module()
+    # 序列号闸门下沉到服务层：绕过 run.py 直接起 ASGI 也必须过授权。
+    # 固定按默认位置解析授权文件（config/license.lic），不引入额外参数。
+    license.check_license([], None)
     store = store or getattr(cfg, "store", None) or ConfigStore(cfg.config_db)
     hub = Hub()
     registry = FaceRegistry(cfg, source_override=source, no_ingest=no_ingest)

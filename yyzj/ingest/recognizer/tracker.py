@@ -463,13 +463,14 @@ class CutTracker:
         df = frame.copy()
         missing = [c for c in COLUMNS if c not in df]
         if missing: raise ValueError(f'缺少输入字段: {missing}')
-        df['采集时间'] = pd.to_datetime(df['采集时间'],errors='coerce')
-        df['支架编号'] = pd.to_numeric(df['支架编号'],errors='coerce')
+        times = pd.to_datetime(df['采集时间'], errors='coerce')
+        support_ids = pd.to_numeric(df['支架编号'], errors='coerce')
+        df = df.assign(采集时间=times, 支架编号=support_ids)
         df = df.dropna(subset=['采集时间','支架编号'])
         if df.empty:
             return
         # minute-level grouped timestamps; seconds discarded (as a time-binning rule)
-        df['采集时间'] = df['采集时间'].dt.floor('min')
+        df = df.assign(采集时间=df['采集时间'].dt.floor('min'))
         df = df.sort_values(['采集时间','支架编号']).drop_duplicates(['采集时间','支架编号'],keep='last')
         pending = self.st['pending']
         for moment, group in df.groupby('采集时间',sort=True):

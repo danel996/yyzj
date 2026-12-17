@@ -87,8 +87,7 @@ class SnapshotService(CutTracker):
         df = frame.copy()
         times = pd.to_datetime(df["采集时间"], errors="coerce")
         support_ids = pd.to_numeric(df["支架编号"], errors="coerce")
-        df.loc[:, "采集时间"] = times
-        df.loc[:, "支架编号"] = support_ids
+        df = df.assign(采集时间=times, 支架编号=support_ids)
         df = df.dropna(subset=["采集时间", "支架编号"])
         if df.empty:
             return

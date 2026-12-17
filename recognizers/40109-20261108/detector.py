@@ -76,8 +76,9 @@ class SnapshotService(CutTracker):
         if missing:
             raise ValueError(f"缺少输入字段: {missing}")
         df = frame.copy()
-        df["采集时间"] = pd.to_datetime(df["采集时间"], errors="coerce")
-        df["支架编号"] = pd.to_numeric(df["支架编号"], errors="coerce")
+        times = pd.to_datetime(df["采集时间"], errors="coerce")
+        support_ids = pd.to_numeric(df["支架编号"], errors="coerce")
+        df = df.assign(采集时间=times, 支架编号=support_ids)
         df = df.dropna(subset=["采集时间", "支架编号"])
         if df.empty:
             return

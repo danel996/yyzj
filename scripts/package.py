@@ -1,33 +1,29 @@
 # -*- coding: utf-8 -*-
-"""Build field deployment / maintainer zip packages (used by package-*.bat).
+"""Build field deployment / standalone issuer zip packages.
 
-    python scripts/package.py deploy|maintainer [--dry-run]
+    python scripts/package.py deploy|issuer [--dry-run]
 
-deploy : field package, excludes .pixi/, .git*, root README/meta docs, tests/, docs/,
-         all node_modules/, all of web/ except dist/, and scripts/accept_*.py + split_*.py;
-         compiles all remaining
-         .py to sourceless .pyc and removes .py, rewriting bat entry points accordingly.
-         Keeps the prebuilt license .pyd and requires a license through the run.py gate.
-maintainer : source package for the second maintainer who issues serials; keeps root
-         tools/ (license_tool.py, public.pem, private.pem, build scripts, prebuilt .pyd).
-         Treat the archive as a secret: anyone holding it can sign serials. serial.txt
-         is never packaged. Keeps plain license.py and excludes *.pyc.
+deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/、docs/、所有
+         node_modules/、web/ 下除 dist/ 外的全部与 dist 下 *.gz、scripts/accept_*.py /
+         split_*.py / package.py / build_packages.py、根 build-packages.bat 与
+         requirements.txt、datas 中的原始总表（仅保留历史表与 mock 回放表）、
+         根 tools/ 与 issuer/、整个 algorithms/；recognizers/ 裁到最小文件集。
+         Nuitka 单 pyd 从 build/nuitka-yyzj/ 复制到包根，yyzj/ 整个丢弃，pyd 与
+         pyd_hashes.json 同级放在包根；其余 .py 编成 sourceless .pyc 并改写 .bat
+         入口。打 deploy 前须先运行 tools\build-yyzj-nuitka.bat；授权闸门保持启用。
+issuer : 独立授权包。只打 build/issuer-exe/yyzj-issuer.exe（Nuitka 单文件，
+         私钥编译时内嵌；zip 内无 bat、无脚本、无 pem、无业务代码、无 .pyd），
+         按密件交付。
 
-Both modes run `npm run build` in web/ before staging so web/dist is always current.
-
-Both modes exclude workflow artifacts: openspec/ and skills-lock.json.
-
-Both modes keep algorithm source only: per-algorithm exclusions are declared in
-``algorithms/registry.py`` (``package_exclude``). The built-in recognizer plugins
-under recognizers/ (code + built-in models) are always kept whole; copy a new
-recognizer directory into recognizers/ to add or replace one.
-
-Output: packages/{mode}-yyzj-YYYYMMDD-HHMMSS.zip
+deploy 打包前会运行 `npm run build` 重建 web/dist；issuer 模式不构建前端。
+输出：packages/{mode}-yyzj-YYYYMMDD-HHMMSS.zip
 """
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
+import json
 import py_compile
 import shutil
 import subprocess
@@ -45,20 +41,30 @@ from algorithms.registry import ALGORITHM_SPECS
 
 # Directories excluded in both modes (root-level or web/node_modules).
 # Agent 工具配置与本地索引不属于交付内容：`.claude` / `.opencode` / `.agents` / `.comet` /
-# `.codex` / `.dsh` / `.omp` 是本机工作流数据，`.codegraph` 是本机代码索引（约 300 MB）；
-# `openspec` 是需求/变更文档，`skills-lock.json` 是技能锁文件，均不随包发布。
-ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", ".pytest_cache", ".reasonix", ".git",
+# `.codex` / `.dsh` / `.omp` / `.workbuddy` 是本机工作流数据（.workbuddy 含工作日志与记忆），
+# `.codegraph` 是本机代码索引（约 300 MB）；`openspec` 是需求/变更文档，
+# `skills-lock.json` 是技能锁文件，均不随包发布。
+ALWAYS_EXCLUDE = {"var", "config", ".venv", "packages", "build", ".pytest_cache", ".reasonix", ".git",
                   "__pycache__", ".code-review-graph", ".claude", ".opencode", ".agents",
                   ".comet", ".codegraph", ".codex", ".worktrees", ".dsh", ".omp", "openspec",
-                  ".superpowers"}
+                  ".superpowers", ".workbuddy"}
 ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
 # deploy 额外排除：测试、元文档、scripts 下的现场无关脚本。
 DEPLOY_ROOT_EXCLUDE_FILES = {"todo.md", "claude.md", "changelog.md", "agents.md",
-                             "agents.local.md", "readme.md", ".gitattributes", ".gitignore"}
+                             "agents.local.md", "readme.md", "requirements.txt",
+                             ".gitattributes", ".gitignore", "build-packages.bat"}
 DEPLOY_SCRIPT_PREFIXES = ("accept_", "split_")
-# 维护者包随 tools/ 带上私钥；已签发的序列号不进包。
-MAINTAINER_TOOLS_EXCLUDE = {"serial.txt"}
-
+# 开发/打包专用脚本不进 deploy（launch.py、machine_code.py 现场运行必需，保留）。
+DEPLOY_SCRIPT_EXCLUDE = {"package.py", "build_packages.py"}
+# datas 里仅作拆分生成源的原始总表不进现场包；历史表与 mock 回放表保留。
+DEPLOY_DATAS_EXCLUDE = {"40108工作面矿压数据_左前立柱.xlsx",
+                        "40109总推进距离矿压数据.xlsx"}
+# deploy 时 recognizers/<id>/ 只需这些物理文件：
+#   - plugin.py / train.py：发现靠扫描物理 plugin.py、trainable 靠物理 train.py；
+#     真正的实现已编进 Nuitka pyd（见 build-yyzj-nuitka.bat）。
+#   - model.joblib / meta.json：内置识别模型，运行时按物理路径读取。
+# 其余 .py/.pyc/README 等一律不打进 deploy 包。
+DEPLOY_RECOGNIZER_KEEP = {"plugin.py", "train.py", "model.joblib", "meta.json"}
 # (算法包目录, 相对排除通配符) —— 由 registry 声明，避免打包脚本写死算法名。
 _ALGORITHM_EXCLUDES = [
     (ROOT / spec.package.replace(".", "/"), spec.package_exclude)
@@ -78,48 +84,54 @@ def _excluded_by_algorithm(base: Path, name: str) -> bool:
     return False
 
 
-def _ignore_factory(mode: str):
-    def ignore(dir_path: str, names: list[str]) -> set[str]:
-        base = Path(dir_path)
-        ignored: set[str] = set()
-        for name in names:
-            # 外部参考目录通常是符号链接；打包时一律不跟随、不复制。
-            if (Path(dir_path) / name).is_symlink():
-                ignored.add(name)
-            elif name in ALWAYS_EXCLUDE or name in ALWAYS_EXCLUDE_FILES:
-                ignored.add(name)
-            elif name == "node_modules" and (mode == "deploy" or base == ROOT / "web"):
-                ignored.add(name)
-            elif name == "docs" and base == ROOT and mode == "deploy":
-                ignored.add(name)
-            elif mode == "deploy" and base == ROOT / "web" and name != "dist":
-                ignored.add(name)  # web 只保留 dist
-            elif mode == "deploy" and base == ROOT and name == "tests":
-                ignored.add(name)
-            elif (mode == "deploy" and base == ROOT and
-                  name.lower() in DEPLOY_ROOT_EXCLUDE_FILES):
-                ignored.add(name)
-            elif (mode == "deploy" and base == ROOT / "scripts" and
-                  name.endswith(".py") and name.startswith(DEPLOY_SCRIPT_PREFIXES)):
-                ignored.add(name)
-            elif name == "tools" and base == ROOT:
-                # 只排除根 tools/；site-packages 里的 tools/ 是依赖目录，必须保留。
-                # maintainer 模式保留根 tools/（含私钥），供第二位维护者签发序列号。
-                if mode != "maintainer":
-                    ignored.add(name)
-            elif mode == "maintainer" and base == ROOT / "tools" and name in MAINTAINER_TOOLS_EXCLUDE:
-                ignored.add(name)
-            elif _excluded_by_algorithm(base, name):
-                ignored.add(name)
-            elif name == ".pixi":
-                # .pixi 体积约 2 GB，两种包都不打包；现场与测试人员自行 pixi install。
-                # 子目录（如 algorithms/lightgbm/.pixi）也是各算法的开发环境，同样排除。
-                ignored.add(name)
-            elif mode == "maintainer" and name.endswith(".pyc"):
-                ignored.add(name)
-        return ignored
-
-    return ignore
+def _deploy_ignore(dir_path: str, names: list[str]) -> set[str]:
+    """deploy 打包排除规则（仅 deploy 使用；issuer 模式只打包单个 exe）。"""
+    base = Path(dir_path)
+    ignored: set[str] = set()
+    for name in names:
+        # 外部参考目录通常是符号链接；打包时一律不跟随、不复制。
+        if (Path(dir_path) / name).is_symlink():
+            ignored.add(name)
+        elif name in ALWAYS_EXCLUDE or name in ALWAYS_EXCLUDE_FILES:
+            ignored.add(name)
+        elif name == "node_modules":
+            ignored.add(name)
+        elif name == "docs" and base == ROOT:
+            ignored.add(name)
+        elif base == ROOT / "web" and name != "dist":
+            ignored.add(name)  # web 只保留 dist
+        elif base == ROOT and name == "tests":
+            ignored.add(name)
+        elif base == ROOT and name.lower() in DEPLOY_ROOT_EXCLUDE_FILES:
+            ignored.add(name)
+        elif (base == ROOT / "scripts" and name.endswith(".py")
+              and (name.startswith(DEPLOY_SCRIPT_PREFIXES)
+                   or name in DEPLOY_SCRIPT_EXCLUDE)):
+            ignored.add(name)
+        elif base == ROOT / "datas" and name in DEPLOY_DATAS_EXCLUDE:
+            ignored.add(name)
+        elif (base.is_relative_to(ROOT / "web" / "dist")
+              and name.endswith(".gz")):
+            # serve 用动态 gzip，不读取 vite 生成的 .gz 预压缩副本。
+            ignored.add(name)
+        elif base == ROOT and name == "algorithms":
+            # yyzj + recognizers + algorithms 三者都已编进 Nuitka pyd；
+            # 运行期模型在 var/，algorithms/ 源码目录整包丢弃。
+            ignored.add(name)
+        elif (base.parent == ROOT / "recognizers"
+              and name not in DEPLOY_RECOGNIZER_KEEP):
+            # 识别器目录只留发现标记与内置模型；其余源码已在 pyd。
+            ignored.add(name)
+        elif name in ("tools", "issuer") and base == ROOT:
+            # 只排除根 tools/ 与 issuer/；site-packages 里的 tools/ 是依赖目录，必须保留。
+            ignored.add(name)
+        elif _excluded_by_algorithm(base, name):
+            ignored.add(name)
+        elif name == ".pixi":
+            # .pixi 体积约 2 GB，不打包；现场与测试人员自行 pixi install。
+            # 子目录（如 algorithms/lightgbm/.pixi）也是各算法的开发环境，同样排除。
+            ignored.add(name)
+    return ignored
 
 
 def _write_zip(source: Path, target: Path) -> None:
@@ -147,36 +159,47 @@ def _build_web() -> None:
         raise RuntimeError("npm run build 成功但未生成 web/dist/index.html")
 
 
-def _install_license_pyd(stage: Path) -> None:
-    """复制维护者预编译的 .pyd；普通构建机无需 Cython/MSVC。"""
-    pyds = sorted((ROOT / "tools").glob("license*.pyd"))
+def install_nuitka_pyd(stage: Path) -> None:
+    """deploy：用 build/nuitka-yyzj/ 的单个 Nuitka pyd 替换整个 yyzj/ 源码目录。
+
+    pyd 与校验清单位于包根同级；yyzj/ 目录整个删除（代码已在 pyd 内）。
+    """
+    built = ROOT / "build" / "nuitka-yyzj"
+    pyds = sorted(built.glob("yyzj*.pyd"))
     if not pyds:
         raise RuntimeError(
-            f"缺少预编译产物 {ROOT / 'tools' / 'license*.pyd'}，"
-            "请让维护者运行 tools\\build-license-pyd.bat --save"
+            f"缺少 Nuitka 产物 {built}\\yyzj*.pyd，请先运行 tools\\build-yyzj-nuitka.bat"
         )
-    if len(pyds) > 1:
-        raise RuntimeError(f"发现多个预编译产物：{', '.join(p.name for p in pyds)}；只保留一个")
-    shutil.copy(pyds[0], stage / "yyzj" / pyds[0].name)
+    if len(pyds) != 1:
+        raise RuntimeError(f"{built} 下发现多个 yyzj*.pyd：{', '.join(p.name for p in pyds)}")
+
+    target = stage / "yyzj"
+    if target.is_dir():
+        shutil.rmtree(target)
+    dest = stage / pyds[0].name
+    shutil.copy(pyds[0], dest)
+    manifest = {dest.name: hashlib.sha256(dest.read_bytes()).hexdigest()}
+    (stage / "pyd_hashes.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+    )
 
 
-def protect_authorization(stage: Path) -> None:
-    """deploy 包带预编译授权 .pyd、删明文 license.py；maintainer 包不走这里。
+def _is_recognizer_marker(src: Path, stage: Path) -> bool:
+    """识别器目录里的 plugin.py/train.py 必须留物理文件：发现/可训练判定靠 is_file()。
 
-    包内不再有 .pixi，无法注入 sitecustomize；授权闸门统一由 run.py 内建的
-    check_license 调用承担。现场/测试人员自建 Python 3.10（匹配 cp310 ABI）即可，
-    无需 Cython/MSVC。
+    实现已在 Nuitka pyd 内，这里保留的 .py 只是"存在性开关"，不参与执行。
     """
-    _install_license_pyd(stage)
-    source = stage / "yyzj" / "license.py"
-    if source.exists():
-        source.unlink()
+    return (src.parent.parent == stage / "recognizers" and
+            src.name in ("plugin.py", "train.py"))
 
 
 def compile_sources_to_pyc(stage: Path) -> None:
-    """deploy：把 staging 里所有 .py 编成同目录 sourceless .pyc，再删掉 .py。"""
+    """deploy：把 staging 里所有 .py 编成同目录 sourceless .pyc，再删掉 .py。
+
+    识别器标记文件（plugin.py / train.py）例外，保持物理存在。
+    """
     for src in sorted(stage.rglob("*.py")):
-        if src.is_symlink():
+        if src.is_symlink() or _is_recognizer_marker(src, stage):
             continue
         py_compile.compile(
             str(src), cfile=str(src.with_suffix(".pyc")),
@@ -187,7 +210,7 @@ def compile_sources_to_pyc(stage: Path) -> None:
 
 def rewrite_bat_entries(stage: Path) -> None:
     """deploy：bat 调用的 .py 入口改成 .pyc，配合源码删除。"""
-    entries = ("scripts\\launch.py", "scripts\\machine_code.py", "scripts\\package.py", "run.py")
+    entries = ("scripts\\launch.py", "scripts\\machine_code.py", "run.py")
     for bat in sorted(stage.rglob("*.bat")):
         text = bat.read_text(encoding="utf-8", errors="replace")
         new = text
@@ -197,13 +220,49 @@ def rewrite_bat_entries(stage: Path) -> None:
             bat.write_text(new, encoding="utf-8")
 
 
+def _issuer_exe_path() -> Path:
+    return ROOT / "build" / "issuer-exe" / "yyzj-issuer.exe"
+
+
+def _build_issuer(out: Path, dry_run: bool = False) -> Path:
+    exe = _issuer_exe_path()
+    if dry_run:
+        print("mode: issuer")
+        print(f"output: {out}")
+        print(f"issuer entries kept (1): {exe.name}")
+        print(f"issuer exe: {exe} ({'present' if exe.is_file() else 'MISSING'})")
+        return out
+    if not exe.is_file():
+        raise RuntimeError(
+            f"缺少独立授权程序 exe {exe}；请先运行 tools\\build-issuer-exe.bat"
+            "（直接双击 build-packages.bat 会自动编译并打包）"
+        )
+
+    stage_root = Path(tempfile.mkdtemp(prefix="yyzj-package-issuer-"))
+    stage = stage_root / "stage"
+    stage.mkdir(parents=True)
+    try:
+        print("Staging issuer exe...")
+        shutil.copy2(exe, stage / exe.name)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        print("Compressing...")
+        _write_zip(stage, out)
+        print(f"Package created: {out} ({out.stat().st_size} bytes)")
+    finally:
+        shutil.rmtree(stage_root, ignore_errors=True)
+    return out
+
+
 def build(mode: str, dry_run: bool = False) -> Path:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = ROOT / "packages"
     out = out_dir / f"{mode}-yyzj-{stamp}.zip"
 
+    if mode == "issuer":
+        return _build_issuer(out, dry_run)
+
     if dry_run:
-        ignore = _ignore_factory(mode)
+        ignore = _deploy_ignore
         names = ignore(str(ROOT), [p.name for p in ROOT.iterdir()])
         kept = sorted(p.name for p in ROOT.iterdir() if p.name not in names)
         print(f"mode: {mode}")
@@ -217,10 +276,9 @@ def build(mode: str, dry_run: bool = False) -> Path:
     stage = stage_root / "stage"
     try:
         print("Staging files...")
-        shutil.copytree(ROOT, stage, ignore=_ignore_factory(mode), symlinks=True)
-        if mode != "maintainer":
-            protect_authorization(stage)
+        shutil.copytree(ROOT, stage, ignore=_deploy_ignore, symlinks=True)
         if mode == "deploy":
+            install_nuitka_pyd(stage)
             compile_sources_to_pyc(stage)
             rewrite_bat_entries(stage)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -233,8 +291,8 @@ def build(mode: str, dry_run: bool = False) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build yyzj deploy/maintainer package")
-    parser.add_argument("mode", choices=("deploy", "maintainer"))
+    parser = argparse.ArgumentParser(description="Build yyzj deploy/issuer package")
+    parser.add_argument("mode", choices=("deploy", "issuer"))
     parser.add_argument("--dry-run", action="store_true", help="print kept root entries, write nothing")
     args = parser.parse_args(argv)
     build(args.mode, dry_run=args.dry_run)

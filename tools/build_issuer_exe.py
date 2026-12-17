@@ -2,7 +2,7 @@
 """用 Nuitka 把纯授权程序打成独立 exe：build/issuer-exe/yyzj-issuer.exe。
 
 exe 只做一件事：内置 issuer/private.pem 私钥（编译时注入，不落盘到交付目录），
-运行后输入现场机器码，输出序列号并写 serial.txt。不包含 keygen/import/clean
+运行后输入现场机器码，输出序列号并写 serial.txt。不包含任何子命令，
 子命令，也不需要命令行参数；目标机器无需 Python/pixi/cryptography。
 
 编译前会核对 issuer/private.pem 与 issuer/public.pem 成对，避免把不匹配的私钥编进 exe。

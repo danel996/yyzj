@@ -341,7 +341,7 @@ build-packages.bat
 - 单独编译 pyd 可运行 `tools/build-yyzj-nuitka.bat`；单独编译授权 exe 可运行 `tools/build-issuer-exe.bat`。
 - 现场部署包解压后先 `pixi install` 建 Python 3.10 环境，再运行 `check.bat`、`serve.bat`，在页面新建工作面并按引导配置；不需要 Cython/MSVC。
 - 交付包同样发给测试人员：解压后按 1.6 节优先 `pixi install`；如需另建 pip 环境，请从源码仓库取 `requirements.txt`（不随 deploy 包发布），前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
-- 独立授权包按密件交给授权人员，用于按现场机器码生成授权序列号。`private.pem` 和独立授权 exe 都是机密授权凭据，持有人必须妥善保管、不得泄露；源码里的 `private-key.bat clean` 只是可选清理，不是必须步骤。详见 `docs/开发维护人员.md`。
+- 独立授权包按密件交给授权人员，用于按现场机器码生成授权序列号。`private.pem` 和独立授权 exe 都是机密授权凭据，持有人必须妥善保管、不得泄露或转发，也不要放进共享目录、聊天或邮件。详见 `docs/开发维护人员.md`。
 
 **无远程仓库协同开发**：根目录 `git-package.bat` 把当前分支的已提交源码打成
 `packages/git-yyzj-YYYYMMDD-HHMMSS.zip`。打包前工作区必须干净；只含 git 跟踪文件，

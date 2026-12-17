@@ -108,8 +108,7 @@ def main(argv=None) -> int:
             return 0
         if not DEFAULT_PRIVATE.is_file():
             raise SerialError(
-                f"缺少私钥 {DEFAULT_PRIVATE}；请先用 private-key.bat import 导入离线私钥，"
-                "或首次用 keygen.bat 生成密钥对"
+                f"缺少私钥 {DEFAULT_PRIVATE}；请先运行 issuer\\keygen.bat 生成密钥对"
             )
         issue(args.machine, DEFAULT_PRIVATE.read_bytes(), args.out)
         print(f"√ 已生成授权序列号：{args.out}")

@@ -2,7 +2,7 @@
 """独立授权程序（纯授权）：内置私钥，输入机器码，输出序列号。
 
 打包后的 `yyzj-issuer.exe` 只保留授权能力：双击运行后粘贴现场机器码，
-屏幕输出序列号，并在 exe 同目录写入 `serial.txt`；不提供 keygen/import/clean 子命令，
+屏幕输出序列号，并在 exe 同目录写入 `serial.txt`；不提供子命令，
 也不需要命令行参数。序列号格式与现场 `yyzj.license` 验证端一致：
     YYZJ- + base64url( b"Y1" + 机器码(32B) + 授权秒数(4B, big-endian) + RSA-PSS-SHA256 签名(256B) )
 """

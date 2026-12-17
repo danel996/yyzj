@@ -11,7 +11,7 @@
 4. 屏幕显示 `序列号：YYZJ-...`，同时在 exe 同目录写入 `serial.txt`；按回车退出。
 5. 把整串 `YYZJ-...` 发给现场激活；`serial.txt` 用完删除。
 
-- **不需要命令行参数，也没有子命令**（exe 不含 keygen/import/clean）。
+- **不需要命令行参数，也没有子命令**（exe 只保留授权功能）。
 - **不需要 Python、pixi 或 cryptography**：exe 由 Nuitka 打成单文件，内置运行环境。
 - 一个序列号对应一台机器，换硬件需重签；改一个字符即验签失败。
 
@@ -19,7 +19,7 @@
 
 - 私钥 `issuer\private.pem` 在**编译 exe 时内嵌进程序**，交付目录里不再单独放 `private.pem` / `public.pem`。
 - **`yyzj-issuer.exe` 本身就是授权凭据**，拿到它的人都能生成授权序列号；必须妥善保管、不得泄露、不得发给现场或无关人员，不能放在共享目录、聊天或邮件中。
-- 源码开发机上的 `issuer\private.pem` 同样必须保密；开发机源码工具 `private-key.bat clean`（零写删除工作副本）只是可选清理，不是必须步骤。
+- 源码开发机上的 `issuer\private.pem` 同样必须保密、离线备份；不入库、不外泄。
 - 私钥丢失且没有离线备份时，只能重新 `keygen` 并重编现场 `.pyd`、重编授权 exe，所有现场需要重新激活。
 
 ## 开发机操作（不进独立授权包）
@@ -29,12 +29,6 @@
 ```bat
 rem 首次或密钥轮换时生成密钥对（覆盖 private.pem / public.pem；可直接双击运行）
 issuer\keygen.bat
-
-rem 从离线介质导入已有私钥（核对与 public.pem 成对）
-issuer\private-key.bat import <private.pem 路径>
-
-rem 可选：清理工作副本私钥
-issuer\private-key.bat clean
 
 rem 在开发人员源码仓库里授权（非独立 exe 流程）
 issuer\license-tool.bat issue --machine <机器码> --out serial.txt

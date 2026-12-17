@@ -49,6 +49,11 @@ def _run(cmd: list[str], extra_env: dict[str, str] | None = None) -> int:
     return result.returncode
 
 
+def _check_keys() -> int:
+    _section("0/6 检查授权密钥")
+    return build_issuer_exe._check_pair()
+
+
 def _build_pyd() -> int:
     _section("1/6 编译 Nuitka 单 pyd")
     script = ROOT / "tools" / "build_yYZJ_nuitka.py"
@@ -91,6 +96,9 @@ def _print_summary(label: str, out: Path, *, show_entries: bool) -> None:
 
 
 def build_all(force_exe: bool = True) -> int:
+    rc = _check_keys()
+    if rc != 0:
+        return rc
     rc = _build_pyd()
     if rc != 0:
         return rc

@@ -16,6 +16,7 @@ def _fake_zip(tmp_path, mode):
 
 def test_build_all_runs_steps_in_order(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.setattr(bp, "_check_keys", lambda: 0)
     monkeypatch.setattr(bp, "_build_pyd", lambda: calls.append("pyd") or 0)
     monkeypatch.setattr(bp, "_verify_gate", lambda: calls.append("gate") or 0)
     monkeypatch.setattr(
@@ -42,6 +43,7 @@ def test_build_all_runs_steps_in_order(tmp_path, monkeypatch):
 
 def test_build_all_stops_when_pyd_fails(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.setattr(bp, "_check_keys", lambda: 0)
     monkeypatch.setattr(bp, "_build_pyd", lambda: 2)
     monkeypatch.setattr(bp, "_verify_gate", lambda: calls.append("gate") or 0)
     monkeypatch.setattr(bp.package, "build", lambda mode: calls.append(mode))
@@ -52,6 +54,7 @@ def test_build_all_stops_when_pyd_fails(tmp_path, monkeypatch):
 
 def test_reuse_exe_flag_passes_force_false(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.setattr(bp, "_check_keys", lambda: 0)
     monkeypatch.setattr(bp, "_build_pyd", lambda: 0)
     monkeypatch.setattr(bp, "_verify_gate", lambda: 0)
     monkeypatch.setattr(
@@ -70,6 +73,7 @@ def test_reuse_exe_flag_passes_force_false(tmp_path, monkeypatch):
 
 def test_build_all_stops_when_machine_code_exe_fails(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.setattr(bp, "_check_keys", lambda: 0)
     monkeypatch.setattr(bp, "_build_pyd", lambda: 0)
     monkeypatch.setattr(bp, "_verify_gate", lambda: 0)
     monkeypatch.setattr(bp.build_machine_code_exe, "build", lambda force=False: 2)
@@ -77,6 +81,16 @@ def test_build_all_stops_when_machine_code_exe_fails(tmp_path, monkeypatch):
         bp.build_issuer_exe, "build",
         lambda force=False: calls.append("issuer") or 0,
     )
+    monkeypatch.setattr(bp.package, "build", lambda mode: calls.append(mode))
+
+    assert bp.build_all() == 2
+    assert calls == []
+
+
+def test_build_all_stops_when_keys_missing(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(bp, "_check_keys", lambda: 2)
+    monkeypatch.setattr(bp, "_build_pyd", lambda: calls.append("pyd") or 0)
     monkeypatch.setattr(bp.package, "build", lambda mode: calls.append(mode))
 
     assert bp.build_all() == 2

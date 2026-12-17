@@ -75,7 +75,7 @@ def build(force: bool = False) -> int:
     if _check_pair() != 0:
         return 2
     if importlib.util.find_spec("nuitka") is None:
-        print("× 未安装 Nuitka；请在编译机执行 pip install nuitka==4.4.3 后重试")
+        print("× 未安装 Nuitka；请在项目根执行 pixi install 后重试")
         return 2
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)

@@ -38,7 +38,7 @@ def main() -> int:
     try:
         import nuitka  # noqa: F401
     except ImportError:
-        print("× 未安装 nuitka，请先 pip install nuitka")
+        print("× 未安装 nuitka，请先在项目根执行 pixi install")
         return 2
     pem = ROOT / "issuer" / "public.pem"
     if not pem.is_file():

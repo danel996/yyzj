@@ -46,7 +46,7 @@ issuer\license-tool.bat issue --machine <机器码> --out serial.txt
 tools\build-issuer-exe.bat
 ```
 
-底层脚本是 `tools\build_issuer_exe.py`（Nuitka，编译机需 `pip install nuitka==4.4.3`）；产物为
+底层脚本是 `tools\build_issuer_exe.py`（Nuitka 已随 `pixi.toml` 安装）；产物为
 `build\issuer-exe\yyzj-issuer.exe`。也可直接双击根目录 `build-packages.bat`，一键完成 pyd 编译、授权 exe 编译与 deploy/issuer 两个包的打包，并打印路径/SHA256。
 
 **改密钥或轮换后必须重新打授权包（以及重编 pyd、重打 deploy 包）**，旧 exe 用旧私钥授权，新现场包不认。
@@ -55,4 +55,4 @@ tools\build-issuer-exe.bat
 
 - 仅运行打包后的 `yyzj-issuer.exe`：Windows 64 位，无其他依赖。
 - 仅在源码仓库运行 `issuer/*.bat` / `*.py` 时需要 Python 3.10+ 与 `cryptography`（仓库内自动用 `.pixi\envs\default\python.exe`）。
-- 仅编译 exe 时需要 Nuitka（`pip install nuitka==4.4.3`）与 MSVC。
+- 仅编译 exe 时需要 Nuitka（`pixi install` 已含 `nuitka==4.4.3`）与 MSVC。

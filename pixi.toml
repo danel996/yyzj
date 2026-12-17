@@ -50,6 +50,7 @@ torch = "==2.5.1"
 asyncua = "==2.1.0"
 python-multipart = "==0.0.32"
 cryptography = "==50.0.2"
+nuitka = "==4.4.3"
 
 [pypi-options]
 # 依赖索引：官方 PyPI（清华镜像当前对 pixi 请求返回 403）

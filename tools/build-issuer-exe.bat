@@ -1,6 +1,6 @@
 @echo off
 rem Build standalone issuer exe (build\issuer-exe\yyzj-issuer.exe) with Nuitka.
-rem Needs pip install nuitka==4.4.3 on the build machine; output exe is self-contained.
+rem Needs pixi install (nuitka==4.4.3 is pinned in pixi.toml); output exe is self-contained.
 chcp 65001 >nul
 cd /d "%~dp0.."
 set "PY=.pixi\envs\default\python.exe"

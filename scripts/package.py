@@ -6,12 +6,14 @@
 deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/、
          docs/ 中除现场人员.md、现场与Mock运行.md外的全部文档、所有
          node_modules/、web/ 下除 dist/ 外的全部与 dist 下 *.gz、scripts/accept_*.py /
-         split_*.py / package.py / build_packages.py、根 build-packages.bat 与
+         split_*.py / package.py / build_packages.py / machine_code.py、根 build-packages.bat 与
          requirements.txt、datas 中的原始总表（仅保留历史表与 mock 回放表）、
          根 tools/ 与 issuer/、整个 algorithms/；recognizers/ 裁到最小文件集。
          Nuitka 单 pyd 从 build/nuitka-yyzj/ 复制到包根，yyzj/ 整个丢弃，pyd 与
-         integrity_manifest.json 同级放在包根；其余 .py 编成 sourceless .pyc 并改写 .bat
-         入口。打 deploy 前须先运行 tools\build-yyzj-nuitka.bat；授权闸门保持启用。
+         integrity_manifest.json 同级放在包根；独立机器码 exe 从 build/machine-code-exe/
+         复制到包根（不依赖 Python/pixi）；其余 .py 编成 sourceless .pyc 并改写 .bat
+         入口。打 deploy 前须先运行 tools\build-yyzj-nuitka.bat 与 tools\build-machine-code-exe.bat；
+         授权闸门保持启用。
 issuer : 独立授权包。只打 build/issuer-exe/yyzj-issuer.exe（Nuitka 单文件，
          私钥编译时内嵌；zip 内无 bat、无脚本、无 pem、无业务代码、无 .pyd），
          按密件交付。
@@ -56,8 +58,8 @@ DEPLOY_ROOT_EXCLUDE_FILES = {"todo.md", "claude.md", "changelog.md", "agents.md"
                              ".gitattributes", ".gitignore", "build-packages.bat",
                              "git-package.bat"}
 DEPLOY_SCRIPT_PREFIXES = ("accept_", "split_")
-# 开发/打包专用脚本不进 deploy（launch.py、machine_code.py 现场运行必需，保留）。
-DEPLOY_SCRIPT_EXCLUDE = {"package.py", "build_packages.py", "git_package.py"}
+# 开发/打包专用脚本不进 deploy（launch.py 现场运行必需，保留；machine_code.py 已编进独立 exe）。
+DEPLOY_SCRIPT_EXCLUDE = {"package.py", "build_packages.py", "git_package.py", "machine_code.py"}
 # datas 里仅作拆分生成源的原始总表不进现场包；历史表与 mock 回放表保留。
 DEPLOY_DATAS_EXCLUDE = {"40108工作面矿压数据_左前立柱.xlsx",
                         "40109总推进距离矿压数据.xlsx"}
@@ -188,6 +190,17 @@ def install_nuitka_pyd(stage: Path) -> None:
     )
 
 
+def install_machine_code_exe(stage: Path) -> None:
+    """deploy：把独立机器码 exe 放到包根；现场双击即可取机器码，无需 Python/pixi。"""
+    exe = ROOT / "build" / "machine-code-exe" / "yyzj-machine-code.exe"
+    if not exe.is_file():
+        raise RuntimeError(
+            f"缺少独立机器码程序 exe {exe}；请先运行 tools\\build-machine-code-exe.bat"
+            "（直接双击 build-packages.bat 会自动编译并打包）"
+        )
+    shutil.copy2(exe, stage / exe.name)
+
+
 def _is_recognizer_marker(src: Path, stage: Path) -> bool:
     """识别器目录里的 plugin.py/train.py 必须留物理文件：发现/可训练判定靠 is_file()。
 
@@ -214,7 +227,7 @@ def compile_sources_to_pyc(stage: Path) -> None:
 
 def rewrite_bat_entries(stage: Path) -> None:
     """deploy：bat 调用的 .py 入口改成 .pyc，配合源码删除。"""
-    entries = ("scripts\\launch.py", "scripts\\machine_code.py", "run.py")
+    entries = ("scripts\\launch.py", "run.py")
     for bat in sorted(stage.rglob("*.bat")):
         text = bat.read_text(encoding="utf-8", errors="replace")
         new = text
@@ -283,6 +296,7 @@ def build(mode: str, dry_run: bool = False) -> Path:
         shutil.copytree(ROOT, stage, ignore=_deploy_ignore, symlinks=True)
         if mode == "deploy":
             install_nuitka_pyd(stage)
+            install_machine_code_exe(stage)
             compile_sources_to_pyc(stage)
             rewrite_bat_entries(stage)
         out_dir.mkdir(parents=True, exist_ok=True)

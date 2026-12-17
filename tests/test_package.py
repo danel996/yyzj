@@ -38,6 +38,26 @@ def test_install_nuitka_pyd_requires_build(tmp_path, monkeypatch):
         package.install_nuitka_pyd(stage)
 
 
+def test_install_machine_code_exe_copies_to_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(package, "ROOT", tmp_path)
+    built = tmp_path / "build" / "machine-code-exe"
+    built.mkdir(parents=True)
+    (built / "yyzj-machine-code.exe").write_bytes(b"machine-code-exe")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+
+    package.install_machine_code_exe(stage)
+    assert (stage / "yyzj-machine-code.exe").read_bytes() == b"machine-code-exe"
+
+
+def test_install_machine_code_exe_requires_build(tmp_path, monkeypatch):
+    monkeypatch.setattr(package, "ROOT", tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with pytest.raises(RuntimeError, match="build-machine-code-exe.bat"):
+        package.install_machine_code_exe(stage)
+
+
 def test_deploy_compiles_sources_and_rewrites_bats(tmp_path):
     stage = tmp_path / "stage"
     (stage / "yyzj").mkdir(parents=True)
@@ -98,9 +118,8 @@ def test_deploy_excludes_tests_meta_and_unrelated_scripts():
         "git_package.py", "launch.py", "machine_code.py",
     ])
     assert {"accept_40180.py", "split_40086.py", "package.py", "build_packages.py",
-            "git_package.py"} <= ignored
+            "git_package.py", "machine_code.py"} <= ignored
     assert "launch.py" not in ignored
-    assert "machine_code.py" not in ignored
 
 
 def test_issuer_package_contains_only_exe(tmp_path, monkeypatch):

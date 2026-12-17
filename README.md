@@ -305,14 +305,15 @@ check.bat
 
 1. 编译 Nuitka 单 pyd（调用 `tools/build_yYZJ_nuitka.py`；单独入口 `tools/build-yyzj-nuitka.bat`）
 2. 运行 `tools/verify_deploy_gate.py` 校验授权闸门
-3. 编译授权 exe（`tools/build_issuer_exe.py`，编译时把 `issuer/private.pem` 内嵌进 exe，并核对公私钥成对）
-4. 打现场交付包 `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip`
-5. 打独立授权包 `packages/issuer-yyzj-YYYYMMDD-HHMMSS.zip`
-6. 打印两个 zip 的路径、大小、SHA256 和内容摘要
+3. 编译独立机器码 exe（`tools/build_machine_code_exe.py`，产物 `build/machine-code-exe/yyzj-machine-code.exe`，无需 Python/pixi）
+4. 编译授权 exe（`tools/build_issuer_exe.py`，编译时把 `issuer/private.pem` 内嵌进 exe，并核对公私钥成对）
+5. 打现场交付包 `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip`（包根带 `yyzj-machine-code.exe`）
+6. 打独立授权包 `packages/issuer-yyzj-YYYYMMDD-HHMMSS.zip`
+7. 打印两个 zip 的路径、大小、SHA256 和内容摘要
 
 | 产物 | 包含 | 排除 |
 | --- | --- | --- |
-| `packages/deploy-yyzj-*.zip` | 单个 Nuitka `.pyd`（含 `yyzj`/`recognizers`/`algorithms`），其余 `.py` 编成 sourceless `.pyc`、`web/dist` | `.pixi/`、`.git*`、`README.md`、`tests/`、`docs/` 中除 `现场人员.md`/`现场与Mock运行.md` 外的全部文档、根 `TODO.md`/`CLAUDE.md`/`changelog.md`/`AGENTS*.md`、所有 `node_modules/`、`web/` 下除 `dist/` 外全部、`scripts/accept_*.py` / `split_*.py` / `package.py` / `build_packages.py` / `git_package.py`、根 `build-packages.bat` / `git-package.bat`、`requirements.txt`、`datas` 中两份原始总表（仅保留历史表与 mock 回放表）、`web/dist` 下 `.gz` 副本、根 `tools/` 与 `issuer/`、`.venv/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 |
+| `packages/deploy-yyzj-*.zip` | 单个 Nuitka `.pyd`（含 `yyzj`/`recognizers`/`algorithms`）、独立 `yyzj-machine-code.exe`（无需 Python/pixi），其余 `.py` 编成 sourceless `.pyc`、`web/dist` | `.pixi/`、`.git*`、`README.md`、`tests/`、`docs/` 中除 `现场人员.md`/`现场与Mock运行.md` 外的全部文档、根 `TODO.md`/`CLAUDE.md`/`changelog.md`/`AGENTS*.md`、所有 `node_modules/`、`web/` 下除 `dist/` 外全部、`scripts/accept_*.py` / `split_*.py` / `package.py` / `build_packages.py` / `git_package.py` / `machine_code.py`、根 `build-packages.bat` / `git-package.bat`、`requirements.txt`、`datas` 中两份原始总表（仅保留历史表与 mock 回放表）、`web/dist` 下 `.gz` 副本、根 `tools/` 与 `issuer/`、`.venv/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 |
 | `packages/issuer-yyzj-*.zip` | 仅 `yyzj-issuer.exe`（Nuitka 纯授权程序，内置 Python/cryptography，编译时内嵌私钥；无 bat/脚本/密钥文件/README） | 业务代码、`.pyd`、`.pixi/` 等一律不带 |
 
 deploy 打包还会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
@@ -335,11 +336,11 @@ deploy 打包还会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.g
 build-packages.bat
 ```
 
-- 可用 `build-packages.bat --reuse-exe`：授权 exe 已是最新时跳过重编，其余步骤照常执行。
+- 可用 `build-packages.bat --reuse-exe`：机器码 exe 与授权 exe 已是最新时跳过重编，其余步骤照常执行。
 - 输出目录统一为项目根目录下的 `packages/`，不会重复打包自身。
 - 编译机执行 `pixi install` 即装好 Nuitka 4.4.3（`pixi.toml` 已锁定），另需安装 **Build Tools for Visual Studio**（<https://aka.ms/vs/stable/vs_BuildTools.exe>，勾选「使用 C++ 的桌面开发」工作负载，含 MSVC v143 与 Windows SDK；Nuitka 自动探测，无需 vcvars）。
-- 单独编译 pyd 可运行 `tools/build-yyzj-nuitka.bat`；单独编译授权 exe 可运行 `tools/build-issuer-exe.bat`。
-- 现场部署包解压后先 `pixi install` 建 Python 3.10 环境，再运行 `check.bat`、`serve.bat`，在页面新建工作面并按引导配置；不需要 Cython/MSVC。
+- 单独编译 pyd 可运行 `tools/build-yyzj-nuitka.bat`；单独编译机器码 exe 可运行 `tools/build-machine-code-exe.bat`；单独编译授权 exe 可运行 `tools/build-issuer-exe.bat`。
+- 现场部署包解压后可直接双击根目录 `yyzj-machine-code.exe` 取机器码（独立 exe，无需先 `pixi install`）；运行服务前再 `pixi install` 建 Python 3.10 环境，然后运行 `check.bat`、`serve.bat`，在页面新建工作面并按引导配置；不需要 Cython/MSVC。
 - 交付包同样发给测试人员：解压后按 1.6 节优先 `pixi install`；如需另建 pip 环境，请从源码仓库取 `requirements.txt`（不随 deploy 包发布），前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
 - 独立授权包按密件交给授权人员，用于按现场机器码生成授权序列号。`private.pem` 和独立授权 exe 都是机密授权凭据，持有人必须妥善保管、不得泄露或转发，也不要放进共享目录、聊天或邮件。详见 `docs/开发维护人员.md`。
 
@@ -839,7 +840,7 @@ recognizers/               切刀识别器插件（每个子目录一次交付�
   40108-20261108/          40108 现场工作面识别模型（压力特征 + 模型，221 架，可按面训练）
   40109-20261108/          逐刀快照（40109 演示：mock 回放真实第 401–422 刀，无模型）
 packages/                  打包输出（build-packages.bat / git-package.bat 生成）
-scripts/                   launch.py（守护启动）、machine_code.py（机器码）、package.py/build_packages.py/git_package.py（打包）、split_*.py（拆历史数据）
+scripts/                   launch.py（守护启动）、machine_code.py（机器码源码，deploy 改用独立 exe）、package.py/build_packages.py/git_package.py（打包）、split_*.py（拆历史数据）
 algorithms/                 算法集成包（外部研究者交付 main.py，平台负责集成）
   registry.py               算法导出配置：名称/包/配置 section/版本文件/有效口径
   rf_lstm/                  算法：随机森林–长短期记忆网络堆叠集成回归模型

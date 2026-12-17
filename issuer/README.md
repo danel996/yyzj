@@ -7,7 +7,7 @@
 
 1. 把 `issuer-yyzj-<时间戳>.zip` 解压到任意目录（路径可含空格），目录内只有 `yyzj-issuer.exe`。
 2. 双击 `yyzj-issuer.exe`，窗口提示 `机器码：`。
-3. 粘贴现场 `machine-code.bat` 输出的 `YYZJ-MC-...` 机器码后回车。
+3. 粘贴现场 `yyzj-machine-code.exe` 输出的 `YYZJ-MC-...` 机器码后回车。
 4. 屏幕显示 `序列号：YYZJ-...`，同时在 exe 同目录写入 `serial.txt`；按回车退出。
 5. 把整串 `YYZJ-...` 发给现场激活；`serial.txt` 用完删除。
 

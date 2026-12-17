@@ -54,7 +54,7 @@ PROBE = textwrap.dedent('''\
         print("RESULT=BLOCKED")
         print("MSG=" + str(e))
     except Exception as e:
-        # 旧 pyd 里的 integrity 仍找 yyzj/pyd_hashes.json；新布局（清单在包根、无 yyzj/）
+        # 旧版 pyd 里的 integrity 仍按旧清单名/路径查找；新布局（清单在包根、无 yyzj/）
         # 下会报"既无 .pyd 也无 license.py"，说明 pyd 未随 integrity 改动重编。
         if type(e).__name__ == "IntegrityError" and ("既无" in str(e) or "license.py 回退" in str(e)):
             print("RESULT=STALE_MANIFEST")
@@ -108,9 +108,9 @@ def main() -> int:
         print("       源码已改但尚未编进 pyd。请运行 tools\\build-yyzj-nuitka.bat 重编后重跑本脚本。")
         return 2
     if result == "STALE_MANIFEST":
-        print("\n[FAIL] 当前 pyd 是旧版：integrity 仍按老布局找 yyzj/pyd_hashes.json。")
+        print("\n[FAIL] 当前 pyd 是旧版：integrity 仍按旧清单约定查找。")
         print(f"       探针消息：{info.get('MSG', '')}")
-        print("       源码已把清单移到包根并删除 yyzj/，但改动尚未编进 pyd。")
+        print("       源码已把清单移到包根（integrity_manifest.json）并删除 yyzj/，但改动尚未编进 pyd。")
         print("       请运行 tools\\build-yyzj-nuitka.bat 重编后重跑本脚本。")
         return 2
     if result == "BLOCKED":

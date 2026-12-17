@@ -10,7 +10,7 @@ deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/
          requirements.txt、datas 中的原始总表（仅保留历史表与 mock 回放表）、
          根 tools/ 与 issuer/、整个 algorithms/；recognizers/ 裁到最小文件集。
          Nuitka 单 pyd 从 build/nuitka-yyzj/ 复制到包根，yyzj/ 整个丢弃，pyd 与
-         pyd_hashes.json 同级放在包根；其余 .py 编成 sourceless .pyc 并改写 .bat
+         integrity_manifest.json 同级放在包根；其余 .py 编成 sourceless .pyc 并改写 .bat
          入口。打 deploy 前须先运行 tools\build-yyzj-nuitka.bat；授权闸门保持启用。
 issuer : 独立授权包。只打 build/issuer-exe/yyzj-issuer.exe（Nuitka 单文件，
          私钥编译时内嵌；zip 内无 bat、无脚本、无 pem、无业务代码、无 .pyd），
@@ -183,7 +183,7 @@ def install_nuitka_pyd(stage: Path) -> None:
     dest = stage / pyds[0].name
     shutil.copy(pyds[0], dest)
     manifest = {dest.name: hashlib.sha256(dest.read_bytes()).hexdigest()}
-    (stage / "pyd_hashes.json").write_text(
+    (stage / "integrity_manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
     )
 

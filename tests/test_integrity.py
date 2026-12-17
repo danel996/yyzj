@@ -77,7 +77,7 @@ def test_nuitka_single_pyd_at_root_passes(tmp_path):
 def test_missing_manifest_rejected(tmp_path):
     pkg = _pkg(tmp_path)
     _write_pyd(tmp_path / PYD_NAME)
-    with pytest.raises(integrity.IntegrityError, match="缺少 pyd_hashes.json"):
+    with pytest.raises(integrity.IntegrityError, match="缺少 integrity_manifest.json"):
         integrity.check_license_module(pkg)
 
 

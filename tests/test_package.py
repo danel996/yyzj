@@ -26,7 +26,7 @@ def test_install_nuitka_pyd_replaces_sources(tmp_path, monkeypatch):
     package.install_nuitka_pyd(stage)
     assert not (stage / "yyzj").exists(), "yyzj/ 目录应整体删除"
     assert (stage / "yyzj.cp310-win_amd64.pyd").read_bytes() == b"single-pyd"
-    manifest = __import__("json").loads((stage / "pyd_hashes.json").read_text(encoding="utf-8"))
+    manifest = __import__("json").loads((stage / "integrity_manifest.json").read_text(encoding="utf-8"))
     assert set(manifest) == {"yyzj.cp310-win_amd64.pyd"}
 
 

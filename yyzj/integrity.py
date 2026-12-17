@@ -2,7 +2,7 @@
 """校验预编译授权模块完整性。
 
 dev/开发人员源码目录没有编译产物（只有明文 license.py），跳过校验；
-deploy 在包根带单个 Nuitka .pyd 和打包时生成的 pyd_hashes.json（同级），启动前按清单核对 SHA256。
+deploy 在包根带单个 Nuitka .pyd 和打包时生成的 integrity_manifest.json（同级），启动前按清单核对 SHA256。
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
-MANIFEST = "pyd_hashes.json"
+MANIFEST = "integrity_manifest.json"
 
 
 class IntegrityError(RuntimeError):

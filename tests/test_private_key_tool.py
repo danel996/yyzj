@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""签发者侧私钥临时导入/清理：导入需核对公钥成对，用完必须从工作机删除。"""
+"""授权人员侧私钥导入/清理：导入需核对公钥成对；clean 为可选清理，不强制。"""
 import hashlib
 import os
 import subprocess
@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from tools import private_key_tool as pkt
+from issuer import private_key_tool as pkt
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -23,9 +23,8 @@ def _keypair(tmp_path, key_size=1024):
     public = key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
     )
-    tools = tmp_path / "tools"
-    tools.mkdir(parents=True, exist_ok=True)
-    (tools / "public.pem").write_bytes(public)
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "public.pem").write_bytes(public)
     src = tmp_path / "offline" / "private.pem"
     src.parent.mkdir(exist_ok=True)
     src.write_bytes(private)
@@ -35,15 +34,15 @@ def _keypair(tmp_path, key_size=1024):
 @pytest.fixture
 def sandbox(tmp_path, monkeypatch):
     src = _keypair(tmp_path)
-    monkeypatch.setattr(pkt, "ROOT", tmp_path)
+    monkeypatch.setattr(pkt, "BASE", tmp_path)
     return src
 
 
 def test_import_then_clean(sandbox, tmp_path, capsys):
-    dest = tmp_path / "tools" / "private.pem"
+    dest = tmp_path / "private.pem"
     assert pkt.import_key(str(sandbox)) == 0
     assert dest.read_bytes() == sandbox.read_bytes()
-    expected = hashlib.sha256((tmp_path / "tools" / "public.pem").read_bytes()).hexdigest()
+    expected = hashlib.sha256((tmp_path / "public.pem").read_bytes()).hexdigest()
     assert expected in capsys.readouterr().out
 
     assert pkt.clean_key() == 0
@@ -54,7 +53,7 @@ def test_import_rejects_unpaired_key(sandbox, tmp_path):
     other = _keypair(tmp_path / "other")
     with pytest.raises(RuntimeError, match="不成对"):
         pkt.import_key(str(other))
-    assert not (tmp_path / "tools" / "private.pem").exists()
+    assert not (tmp_path / "private.pem").exists()
 
 
 def test_import_refuses_when_key_already_present(sandbox, tmp_path):
@@ -75,7 +74,7 @@ def test_clean_is_noop_without_key(sandbox):
 def test_private_key_bat_usage_without_args():
     env = {**os.environ, "YYZJ_NO_PAUSE": "1"}
     result = subprocess.run(
-        r"tools\private-key.bat", shell=True, cwd=ROOT, env=env,
+        r"issuer\private-key.bat", shell=True, cwd=ROOT, env=env,
         stdin=subprocess.DEVNULL, capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=60,
     )

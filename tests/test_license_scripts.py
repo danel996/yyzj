@@ -32,7 +32,7 @@ def test_activate_bat_accepts_license_path(tmp_path):
 def test_license_tool_bat_issues_serial(tmp_path):
     out = tmp_path / "serial.txt"
     result = _run(
-        r"tools\license-tool.bat", "issue",
+        r"issuer\license-tool.bat", "issue",
         "--machine", "YYZJ-MC-" + "-".join(["AAAA"] * 13),
         "--out", str(out),
     )
@@ -41,6 +41,6 @@ def test_license_tool_bat_issues_serial(tmp_path):
 
 
 def test_license_tool_bat_usage_without_args():
-    result = _run(r"tools\license-tool.bat")
+    result = _run(r"issuer\license-tool.bat")
     assert result.returncode == 2
     assert "license-tool.bat" in result.stdout

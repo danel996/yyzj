@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem Issuer side: temporarily import the private key from offline media, then clean it after issuing.
-rem Usage: private-key.bat import <path to private.pem on offline media> | clean
+rem 开发机源码工具：私钥导入 import <private.pem 路径>；可选清理 clean（零写删除）。
+rem 独立授权包只含 yyzj-issuer.exe（私钥已内嵌，无需 import/clean 工作副本），不包含本批处理。
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - private key
@@ -19,7 +19,7 @@ if /i "%~1"=="import" (
   set "RC=!ERRORLEVEL!"
 ) else (
   echo Usage: private-key.bat import ^<path to private.pem^>
-  echo       private-key.bat clean
+  echo        private-key.bat clean
   set "RC=2"
 )
 echo.

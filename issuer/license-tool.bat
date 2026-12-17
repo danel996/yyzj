@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
-rem 授权管理方侧授权工具：keygen 生成密钥；issue --machine 机器码 [--out 输出文件] 签发序列号
+rem 开发机源码工具：keygen 生成密钥；issue --machine 机器码 [--out 输出文件] 生成授权序列号。
+rem 独立授权包只含 yyzj-issuer.exe（交互式纯授权），不包含本批处理。
 chcp 65001 >nul
 cd /d "%~dp0"
 title yyzj - license tool

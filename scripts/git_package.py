@@ -1,17 +1,16 @@
 # -*- coding: utf-8 -*-
-"""把当前分支的已提交源码和完整 git 历史打成协同开发包。
+"""把当前分支的已提交源码打成协同开发包（不含 .git）。
 
     python scripts/git_package.py
 
-没有远程仓库时，把 packages/git-yyzj-*.zip 发给其他开发人员；对方解压后
-直接得到带 .git 的独立仓库，可照常提交、建分支，再把 git bundle / patch
-或改好的仓库传回。只打当前分支已提交内容（要求工作区干净），不含 .pixi
-等忽略文件与未跟踪文件；issuer/private.pem 例外，会一并打入（git 忽略它，
-对方仓库状态仍干净），按密件保管和传递。
+没有远程仓库时，把 packages/git-yyzj-*.zip 发给其他开发人员；包内只有
+当前分支已提交的跟踪文件和 issuer/private.pem，不含 .git，也不含 .pixi
+等忽略文件与未跟踪文件。要求工作区干净；private.pem 按密件保管和传递。
 """
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -35,6 +34,14 @@ def _git(repo: Path, *args: str) -> str:
         detail = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
         raise RuntimeError(f"git {' '.join(args)} 失败：{detail}")
     return result.stdout.strip()
+
+
+def _rmtree(path: Path) -> None:
+    # Windows 下 git 对象文件带只读属性，直接 rmtree 会拒绝访问。
+    def retry(func, target, _exc):
+        os.chmod(target, 0o777)
+        func(target)
+    shutil.rmtree(path, onerror=retry)
 
 
 def _require_clean(repo: Path) -> None:
@@ -72,13 +79,7 @@ def package_repo(repo_root: Path | None = None, out_dir: Path | None = None,
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip()
             raise RuntimeError(f"git clone 失败：{detail}")
-        _git(stage, "remote", "remove", "origin")
-        # 清掉 clone 写入的源仓库路径等信息，避免把本机目录带进分发包。
-        _git(stage, "reflog", "expire", "--expire=now", "--all")
-        for name in ("FETCH_HEAD", "ORIG_HEAD"):
-            extra = stage / ".git" / name
-            if extra.exists():
-                extra.unlink()
+        _rmtree(stage / ".git")
         shutil.copy2(private_key, stage / "issuer" / "private.pem")
         _write_zip(stage, out)
 

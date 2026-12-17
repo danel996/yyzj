@@ -343,12 +343,11 @@ build-packages.bat
 - 交付包同样发给测试人员：解压后按 1.6 节优先 `pixi install`；如需另建 pip 环境，请从源码仓库取 `requirements.txt`（不随 deploy 包发布），前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
 - 独立授权包按密件交给授权人员，用于按现场机器码生成授权序列号。`private.pem` 和独立授权 exe 都是机密授权凭据，持有人必须妥善保管、不得泄露；源码里的 `private-key.bat clean` 只是可选清理，不是必须步骤。详见 `docs/开发维护人员.md`。
 
-**无远程仓库协同开发**：根目录 `git-package.bat` 把当前分支的已提交源码和完整 `.git` 历史打成
+**无远程仓库协同开发**：根目录 `git-package.bat` 把当前分支的已提交源码打成
 `packages/git-yyzj-YYYYMMDD-HHMMSS.zip`。打包前工作区必须干净；只含 git 跟踪文件，
-不含 `.pixi`、`var/`、`config/` 等忽略或未跟踪文件，但会按用户要求额外打入
-`issuer/private.pem`（仍被 `.gitignore` 忽略，对方仓库状态保持干净）。该私钥是机密授权凭据，
-源码包必须按密件通道传递，不得转发或外泄。其他开发人员解压后直接得到独立仓库，
-可正常提交、建分支；回传时用 `git bundle create back.bundle --all` 或在主仓库 `git fetch <解压目录> <分支>` 合并。
+不含 `.git`（不携带提交历史和分支信息），也不含 `.pixi`、`var/`、`config/` 等忽略或未跟踪文件，
+但会额外打入 `issuer/private.pem`。该私钥是机密授权凭据，源码包必须按密件通道传递，
+不得转发或外泄。其他开发人员解压后直接改源码，把改动文件或目录压缩传回主仓库合并即可。
 这个 zip 只用于开发协同，不是对外交付包；现场仍只发 deploy/issuer 包。
 
 ---

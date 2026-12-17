@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""无远程仓库协作：把已提交源码和 .git 打成一个可直接开发的 zip。"""
+"""无远程仓库协作：把已提交源码打成 zip，不含 .git。"""
 import subprocess
 import zipfile
 from datetime import datetime
@@ -41,7 +41,7 @@ def _extract(out, dest):
     return dest
 
 
-def test_package_contains_clean_repo_with_history(tmp_path):
+def test_package_contains_clean_sources_without_git(tmp_path):
     repo = _make_repo(tmp_path)
     (repo / ".pixi").mkdir()
     (repo / ".pixi" / "local.txt").write_text("local", encoding="utf-8")
@@ -56,16 +56,14 @@ def test_package_contains_clean_repo_with_history(tmp_path):
         names = set(zf.namelist())
     assert "README.md" in names and "issuer/public.pem" in names
     assert "issuer/private.pem" in names
-    assert ".git/HEAD" in names and ".git/config" in names
+    assert ".gitignore" in names
+    assert not any(name == ".git" or name.startswith(".git/") for name in names)
     assert ".pixi/local.txt" not in names
 
     extracted = _extract(out, tmp_path / "unzipped")
+    assert not (extracted / ".git").exists()
+    assert (extracted / "README.md").read_text(encoding="utf-8") == "hello\n"
     assert (extracted / "issuer" / "private.pem").read_text(encoding="utf-8") == "SECRET"
-    assert _git(extracted, "status", "--porcelain") == ""
-    assert _git(extracted, "rev-parse", "HEAD") == _git(repo, "rev-parse", "HEAD")
-    assert _git(extracted, "branch", "--show-current") == "main"
-    assert _git(extracted, "remote") == ""
-    assert "D:/" not in (extracted / ".git" / "config").read_text(encoding="utf-8")
 
 
 def test_package_rejects_dirty_worktree(tmp_path):
@@ -88,7 +86,6 @@ def test_package_from_linked_worktree(tmp_path):
 
     out = git_package.package_repo(repo_root=worktree, out_dir=tmp_path / "out")
     extracted = _extract(out, tmp_path / "unzipped")
-    assert _git(extracted, "branch", "--show-current") == "feature"
+    assert not (extracted / ".git").exists()
     assert (extracted / "feature.txt").read_text(encoding="utf-8") == "feature\n"
     assert (extracted / "issuer" / "private.pem").read_text(encoding="utf-8") == "SECRET"
-    assert _git(extracted, "status", "--porcelain") == ""

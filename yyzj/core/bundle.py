@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import time
 from pathlib import Path
 
 from algorithms.registry import DEFAULT_ALGORITHM
@@ -89,6 +90,25 @@ def available(models_dir: Path, version: str) -> bool:
     if d is None:
         return False
     return all((d / f).exists() for f in required_files(models_dir, version))
+
+
+def replace_dir(tmp: Path, final: Path, *, attempts: int = 8) -> Path:
+    """把写完的临时目录整体改名为正式版本目录。
+
+    Windows 上杀毒/索引进程会短暂占用刚写完的文件，rename 会偶发 WinError 5；
+    退避重试几次即可，最后一次仍失败就抛出。
+    """
+    delay = 0.05
+    for i in range(attempts):
+        try:
+            tmp.rename(final)
+            return final
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.8)
+    return final
 
 
 def remove(models_dir: Path, version: str) -> None:

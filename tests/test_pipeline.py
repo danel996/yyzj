@@ -1,5 +1,6 @@
 """端到端：bootstrap → 测试数据源 → 服务接入/预测/推送 → 审核 → 训练器上线 → 热加载 → purge-sim。"""
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -219,6 +220,37 @@ def test_version_pruning_keeps_meta(cfg, bootstrapped):
     assert all((cfg.models_dir / v / "meta.json").exists() for v in gone)   # meta 保留
     assert (cfg.models_dir / active["version"] / "rf.joblib").exists()
     assert not core.bundle.available(cfg.models_dir, gone[0])
+
+
+def test_replace_dir_retries_permission_error(tmp_path, monkeypatch):
+    """Windows 上 rename 偶发 WinError 5：短暂占用解除后应能完成改名。"""
+    tmp = tmp_path / ".v0001.tmp"
+    tmp.mkdir()
+    (tmp / "meta.json").write_text("{}", encoding="utf-8")
+    final = tmp_path / "v0001"
+    real_rename = Path.rename
+    calls = {"n": 0}
+
+    def flaky(self, target):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise PermissionError(5, "拒绝访问")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", flaky)
+    assert bundle.replace_dir(tmp, final) == final
+    assert calls["n"] == 3
+    assert (final / "meta.json").exists()
+
+    tmp2 = tmp_path / ".v0002.tmp"
+    tmp2.mkdir()
+
+    def always(self, target):
+        raise PermissionError(5, "拒绝访问")
+
+    monkeypatch.setattr(Path, "rename", always)
+    with pytest.raises(PermissionError):
+        bundle.replace_dir(tmp2, tmp_path / "v0002", attempts=2)
 
 
 def test_train_request_without_algorithm_trains_all_enabled(client, cfg):

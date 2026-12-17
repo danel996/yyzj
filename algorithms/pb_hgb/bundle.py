@@ -13,6 +13,7 @@ import joblib
 import numpy as np
 
 from algorithms.pb_hgb.models import HgbBundle
+from yyzj.core.bundle import replace_dir
 
 
 def save(bundle: HgbBundle, models_dir: Path, version: str, info: dict,
@@ -44,8 +45,7 @@ def save(bundle: HgbBundle, models_dir: Path, version: str, info: dict,
     (tmp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     if final.exists():
         shutil.rmtree(final)
-    tmp.rename(final)
-    return final
+    return replace_dir(tmp, final)
 
 
 def load(models_dir: Path, version: str) -> tuple[HgbBundle, dict]:

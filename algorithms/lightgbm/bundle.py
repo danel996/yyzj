@@ -8,6 +8,8 @@ from pathlib import Path
 
 import joblib
 
+from yyzj.core.bundle import replace_dir
+
 
 @dataclass
 class LightGbmBundle:
@@ -50,8 +52,7 @@ def save(bundle: LightGbmBundle, models_dir: Path, version: str, info: dict,
     (tmp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     if final.exists():
         shutil.rmtree(final)
-    tmp.rename(final)
-    return final
+    return replace_dir(tmp, final)
 
 
 def load(models_dir: Path, version: str) -> tuple[LightGbmBundle, dict]:

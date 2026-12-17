@@ -13,6 +13,7 @@ import joblib
 import numpy as np
 
 from algorithms.rf_lstm.models import Ensemble, _keras
+from yyzj.core.bundle import replace_dir
 
 
 def save(ens: Ensemble, models_dir: Path, version: str, info: dict, files: dict | None = None) -> Path:
@@ -41,8 +42,7 @@ def save(ens: Ensemble, models_dir: Path, version: str, info: dict, files: dict 
     (tmp / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     if final.exists():
         shutil.rmtree(final)
-    tmp.rename(final)
-    return final
+    return replace_dir(tmp, final)
 
 
 def load(models_dir: Path, version: str) -> tuple[Ensemble, dict]:

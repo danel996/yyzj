@@ -55,4 +55,4 @@ tools\build-issuer-exe.bat
 
 - 仅运行打包后的 `yyzj-issuer.exe`：Windows 64 位，无其他依赖。
 - 仅在源码仓库运行 `issuer/*.bat` / `*.py` 时需要 Python 3.10+ 与 `cryptography`（仓库内自动用 `.pixi\envs\default\python.exe`）。
-- 仅编译 exe 时需要 Nuitka（`pixi install` 已含 `nuitka==4.4.3`）与 MSVC。
+- 仅编译 exe 时需要 Nuitka（`pixi install` 已含 `nuitka==4.4.3`）与 Build Tools for Visual Studio（`https://aka.ms/vs/stable/vs_BuildTools.exe`，勾选「使用 C++ 的桌面开发」工作负载）。

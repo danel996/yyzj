@@ -3,7 +3,8 @@
 
     python scripts/package.py deploy|issuer [--dry-run]
 
-deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/、docs/、所有
+deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/、
+         docs/ 中除现场人员.md、现场与Mock运行.md外的全部文档、所有
          node_modules/、web/ 下除 dist/ 外的全部与 dist 下 *.gz、scripts/accept_*.py /
          split_*.py / package.py / build_packages.py、根 build-packages.bat 与
          requirements.txt、datas 中的原始总表（仅保留历史表与 mock 回放表）、
@@ -52,13 +53,16 @@ ALWAYS_EXCLUDE_FILES = {"skills-lock.json"}
 # deploy 额外排除：测试、元文档、scripts 下的现场无关脚本。
 DEPLOY_ROOT_EXCLUDE_FILES = {"todo.md", "claude.md", "changelog.md", "agents.md",
                              "agents.local.md", "readme.md", "requirements.txt",
-                             ".gitattributes", ".gitignore", "build-packages.bat"}
+                             ".gitattributes", ".gitignore", "build-packages.bat",
+                             "git-package.bat"}
 DEPLOY_SCRIPT_PREFIXES = ("accept_", "split_")
 # 开发/打包专用脚本不进 deploy（launch.py、machine_code.py 现场运行必需，保留）。
-DEPLOY_SCRIPT_EXCLUDE = {"package.py", "build_packages.py"}
+DEPLOY_SCRIPT_EXCLUDE = {"package.py", "build_packages.py", "git_package.py"}
 # datas 里仅作拆分生成源的原始总表不进现场包；历史表与 mock 回放表保留。
 DEPLOY_DATAS_EXCLUDE = {"40108工作面矿压数据_左前立柱.xlsx",
                         "40109总推进距离矿压数据.xlsx"}
+# deploy 只带现场与 mock 运行需要看的两份文档（放 docs/ 目录）。
+DEPLOY_DOCS_KEEP = {"现场人员.md", "现场与Mock运行.md"}
 # deploy 时 recognizers/<id>/ 只需这些物理文件：
 #   - plugin.py / train.py：发现靠扫描物理 plugin.py、trainable 靠物理 train.py；
 #     真正的实现已编进 Nuitka pyd（见 build-yyzj-nuitka.bat）。
@@ -96,7 +100,7 @@ def _deploy_ignore(dir_path: str, names: list[str]) -> set[str]:
             ignored.add(name)
         elif name == "node_modules":
             ignored.add(name)
-        elif name == "docs" and base == ROOT:
+        elif base == ROOT / "docs" and name not in DEPLOY_DOCS_KEEP:
             ignored.add(name)
         elif base == ROOT / "web" and name != "dist":
             ignored.add(name)  # web 只保留 dist

@@ -68,9 +68,16 @@ def test_root_pixi_and_meta_excluded():
     assert "README.md" in ignored
 
 
-def test_deploy_excludes_root_docs():
+def test_deploy_keeps_only_two_field_docs():
     root = str(ROOT)
-    assert "docs" in _deploy_ignore(root, ["docs", "README.md"])
+    assert "README.md" in _deploy_ignore(root, ["docs", "README.md"])
+    assert "docs" not in _deploy_ignore(root, ["docs", "README.md"])
+    docs = str(ROOT / "docs")
+    ignored = _deploy_ignore(docs, ["现场人员.md", "现场与Mock运行.md",
+                                    "开发维护人员.md", "README.md", "superpowers"])
+    assert "现场人员.md" not in ignored
+    assert "现场与Mock运行.md" not in ignored
+    assert {"开发维护人员.md", "README.md", "superpowers"} <= ignored
 
 
 def test_deploy_excludes_tests_meta_and_unrelated_scripts():
@@ -88,9 +95,10 @@ def test_deploy_excludes_tests_meta_and_unrelated_scripts():
     scripts = str(ROOT / "scripts")
     ignored = _deploy_ignore(scripts, [
         "accept_40180.py", "split_40086.py", "package.py", "build_packages.py",
-        "launch.py", "machine_code.py",
+        "git_package.py", "launch.py", "machine_code.py",
     ])
-    assert {"accept_40180.py", "split_40086.py", "package.py", "build_packages.py"} <= ignored
+    assert {"accept_40180.py", "split_40086.py", "package.py", "build_packages.py",
+            "git_package.py"} <= ignored
     assert "launch.py" not in ignored
     assert "machine_code.py" not in ignored
 
@@ -185,7 +193,7 @@ def test_workflow_artifacts_not_packaged():
     assert "build" not in _deploy_ignore(root + "/build/nuitka-yyzj", ["yyzj.cp310-win_amd64.pyd"])
 
     extra = ["README.md", ".gitattributes", ".gitignore", ".git", "node_modules",
-             "build-packages.bat", "requirements.txt"]
+             "build-packages.bat", "git-package.bat", "requirements.txt"]
     assert set(extra) <= _deploy_ignore(root, extra)
     assert "node_modules" in _deploy_ignore(str(ROOT / "web"), ["node_modules"])
     assert "requirements.txt" in _deploy_ignore(root, ["requirements.txt"])

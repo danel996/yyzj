@@ -37,7 +37,7 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 
 ### 1.2 部署：复制目录
 
-1. 用 `package-deploy.bat` 打出现场交付包（不含 `.pixi`）。
+1. 用 `build-packages.bat` 打出现场交付包（不含 `.pixi`）。
 2. 解压到现场机器，建议放在类似 `D:\yyzj\` 的英文短路径。
 3. 在解压目录执行 `pixi install`，按 `pixi.toml`/`pixi.lock` 建 Python 3.10 环境。
 4. 双击 **`check.bat`**，应看到解释器为现场自建 `.pixi`、依赖齐全、授权状态有效（或具体原因）。
@@ -54,7 +54,7 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 没执行 `pixi install` 时，`check.bat` 会报 `Bundled interpreter not found`。
 处理办法是在解压目录执行 `pixi install`，不要临时装系统 Python——`.bat` 不会回退到系统解释器。
 
-`requirements.txt` 仅在开发机上重建 `.pixi` 环境时作为版本对照，现场用不到。
+`requirements.txt` 仅在开发机上重建 `.pixi` 环境时作为版本对照，现场用不到，不随 deploy 包发布。
 
 ### 1.3 启动与首次配置
 
@@ -238,8 +238,8 @@ python run.py check
 #### 1.6.4 前端开发（可选）
 
 前端是独立的 Vite + Vue3 工程，不使用 Python 环境。**只有开发/修改前端时才需要本节**；
-仅改后端、训练逻辑或打包时不需要安装 Node.js 和前端依赖，`package-deploy.bat` / `package-maintainer.bat`
-会直接带上仓库中已有的 `web/dist`。
+仅改后端或训练逻辑时不需要安装 Node.js 和前端依赖；打 deploy 包会运行 `npm run build` 重建 `web/dist`
+（需要 Node/npm，见 1.9）；独立授权包与前端无关。
 
 ```bash
 cd web
@@ -296,23 +296,33 @@ check.bat
 会检查配置库、每个工作面的 `source.type=opcua`、支架范围与 `n_supports` 是否一致、
 历史表/模型是否存在。OPC 地址和点位在页面配置，不需要安装数据库驱动。
 
-### 1.9 打包（现场部署包 / 维护者包）
+### 1.9 打包（现场交付包 / 独立授权包）
 
-项目根目录提供两个双击脚本，通过项目自带 Python（`scripts/package.py`）打包，无需安装额外打包工具：
+**对外发给技术/现场只有两个程序包**：`deploy-yyzj-*.zip`（现场部署，需要授权才能跑业务命令）和
+`issuer-yyzj-*.zip`（独立授权程序，只负责生成授权序列号，不含业务代码和 pyd）。
 
-| 脚本                 | 用途       | 包含                                                     | 排除                                                                        | 输出                                       |
-| -------------------- | ---------- | -------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
-| `package-deploy.bat` | 现场部署包 | 全部 `.py` 编成的 sourceless `.pyc`（无 `.py`）、`web/dist`、预编译授权 `.pyd`（无 `license.py`） | `.pixi/`、`.git*`、`README.md`、`tests/`、`docs/`、根 `TODO.md`/`CLAUDE.md`/`changelog.md`/`AGENTS*.md`、所有 `node_modules/`、`web/` 下除 `dist/` 外全部、`scripts/accept_*.py` 与 `split_*.py`、`.venv/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 | `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip` |
-| `package-maintainer.bat` | 维护者包 | 源码、`web/dist`、根 `tools/`（签发工具、公钥、**私钥**、预编译 `.pyd`） | `.pixi/`、`.venv/`、`web/node_modules/`、`var/`、`packages/`、各算法 `package_exclude`、缓存、`serial.txt` | `packages/maintainer-yyzj-YYYYMMDD-HHMMSS.zip` |
+项目根目录只有一个双击脚本 **`build-packages.bat`**（底层 `scripts/build_packages.py`），一键完成：
 
-两个脚本都会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
+1. 编译 Nuitka 单 pyd（调用 `tools/build_yYZJ_nuitka.py`；单独入口 `tools/build-yyzj-nuitka.bat`）
+2. 运行 `tools/verify_deploy_gate.py` 校验授权闸门
+3. 编译授权 exe（`tools/build_issuer_exe.py`，编译时把 `issuer/private.pem` 内嵌进 exe，并核对公私钥成对）
+4. 打现场交付包 `packages/deploy-yyzj-YYYYMMDD-HHMMSS.zip`
+5. 打独立授权包 `packages/issuer-yyzj-YYYYMMDD-HHMMSS.zip`
+6. 打印两个 zip 的路径、大小、SHA256 和内容摘要
+
+| 产物 | 包含 | 排除 |
+| --- | --- | --- |
+| `packages/deploy-yyzj-*.zip` | 单个 Nuitka `.pyd`（含 `yyzj`/`recognizers`/`algorithms`），其余 `.py` 编成 sourceless `.pyc`、`web/dist` | `.pixi/`、`.git*`、`README.md`、`tests/`、`docs/`、根 `TODO.md`/`CLAUDE.md`/`changelog.md`/`AGENTS*.md`、所有 `node_modules/`、`web/` 下除 `dist/` 外全部、`scripts/accept_*.py` / `split_*.py` / `package.py` / `build_packages.py`、根 `build-packages.bat`、`requirements.txt`、`datas` 中两份原始总表（仅保留历史表与 mock 回放表）、`web/dist` 下 `.gz` 副本、根 `tools/` 与 `issuer/`、`.venv/`、`var/`、`packages/`、各算法 `package_exclude`、缓存 |
+| `packages/issuer-yyzj-*.zip` | 仅 `yyzj-issuer.exe`（Nuitka 纯授权程序，内置 Python/cryptography，编译时内嵌私钥；无 bat/脚本/密钥文件/README） | 业务代码、`.pyd`、`.pixi/` 等一律不带 |
+
+deploy 打包还会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.git/`、`__pycache__/`、
 `.code-review-graph/`，以及运行时生成的 `var/`、`config/`、`packages/`、本机 Agent 工具与工作流
 目录 `.claude/`、`.opencode/`、`.agents/`、`.comet/`、`.codex/`、`.dsh/`、`.omp/`、`.worktrees/`、
-`.superpowers/`，本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接；
-维护者包还会排除 `*.pyc`。
+`.superpowers/`，本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接。
 两种包都不含 `.pixi`。交付包把全部 `.py` 编成同目录 sourceless `.pyc`、删掉源码（`.bat` 入口同步改成
-`.pyc`），带预编译授权 `.pyd`、删掉明文 `license.py`，业务命令需要授权（由入口校验）；维护者包保留明文
-`license.py` 和根 `tools/`，便于另一台电脑重建环境与签发序列号。
+`.pyc`），带预编译授权 `.pyd`、删掉明文 `license.py`，业务命令需要授权（由入口校验）；独立授权包只含
+单个 `yyzj-issuer.exe`，解压后双击 exe，粘贴机器码回车即可生成授权序列号（输出到屏幕并写 `serial.txt`），
+无需参数、无需安装 Python/pixi。
 现场/测试人员自建 Python 3.10（win64）环境即可，不需要 Cython/MSVC；
 其他 Python 版本与 `.pyc` 魔数及 `cp310-win_amd64` ABI 都不匹配。交付包内 `tests/` 也只剩 `.pyc`，
 `pytest` 收集不到测试，需在源码仓库跑 `run.py test`。
@@ -322,15 +332,16 @@ check.bat
 使用方式：
 
 ```bat
-package-deploy.bat
-package-maintainer.bat
+build-packages.bat
 ```
 
+- 可用 `build-packages.bat --reuse-exe`：授权 exe 已是最新时跳过重编，其余步骤照常执行。
 - 输出目录统一为项目根目录下的 `packages/`，不会重复打包自身。
-- 脚本先把文件复制到 `%TEMP%` 下的临时目录，再压缩为 zip；两种包都不含 `.pixi/`，体积较小。
+- 编译机需 `pip install nuitka==4.4.3` 和 MSVC C++ 工具集（Nuitka 自动探测）；现场 `pixi install` 不会装它们。
+- 单独编译 pyd 可运行 `tools/build-yyzj-nuitka.bat`；单独编译授权 exe 可运行 `tools/build-issuer-exe.bat`。
 - 现场部署包解压后先 `pixi install` 建 Python 3.10 环境，再运行 `check.bat`、`serve.bat`，在页面新建工作面并按引导配置；不需要 Cython/MSVC。
-- 交付包同样发给测试人员：解压后按 1.6 节选择 `pixi install` 或 `pip install -r requirements.txt`，前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
-- 维护者包发给第二位维护者签发序列号；包内带 `tools\license_tool.py`、公钥和 **`private.pem`**，持有该 zip 即可签发序列号，必须按密件经加密受控通道交付，不得发给现场或测试人员。详见 `docs/开发维护人员.md`。
+- 交付包同样发给测试人员：解压后按 1.6 节优先 `pixi install`；如需另建 pip 环境，请从源码仓库取 `requirements.txt`（不随 deploy 包发布），前端按 1.6.4 节安装依赖。包内预编译授权 `.pyd` 绑定 `cp310-win_amd64`，自建环境须用 Python 3.10（Windows 64 位）；业务命令要先激活（见 `docs/现场人员.md`），测试人员无需安装 Cython/MSVC。开发/联调直接跑仓库源码即可，源码是免授权模式。
+- 独立授权包按密件交给授权人员，用于按现场机器码生成授权序列号。`private.pem` 和独立授权 exe 都是机密授权凭据，持有人必须妥善保管、不得泄露；源码里的 `private-key.bat clean` 只是可选清理，不是必须步骤。详见 `docs/开发维护人员.md`。
 
 ---
 
@@ -818,8 +829,8 @@ recognizers/               切刀识别器插件（每个子目录一次交付�
   40086-20261108/          逐刀快照（40086 演示：mock 回放 40108 第 1001–1025 刀，无模型）
   40108-20261108/          40108 现场工作面识别模型（压力特征 + 模型，221 架，可按面训练）
   40109-20261108/          逐刀快照（40109 演示：mock 回放真实第 401–422 刀，无模型）
-packages/                  打包输出（package-dev.bat / package-deploy.bat 生成）
-scripts/                   launch.py（守护启动）、package.py（打包）、split_*.py（拆历史数据）
+packages/                  打包输出（build-packages.bat 生成）
+scripts/                   launch.py（守护启动）、machine_code.py（机器码）、package.py/build_packages.py（打包）、split_*.py（拆历史数据）
 algorithms/                 算法集成包（外部研究者交付 main.py，平台负责集成）
   registry.py               算法导出配置：名称/包/配置 section/版本文件/有效口径
   rf_lstm/                  算法：随机森林–长短期记忆网络堆叠集成回归模型

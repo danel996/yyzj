@@ -16,7 +16,7 @@
 
 ## 目标 / 非目标 / 反目标
 
-- 目标：授权模块 `.pyd` 化；序列号机器绑定、离线签发/激活；无有效授权业务命令拒绝启动；
+- 目标：授权模块 `.pyd` 化；序列号机器绑定、离线授权/激活；无有效授权业务命令拒绝启动；
   现场能导出机器码、输入序列号、排障。
 - 非目标：全量源码混淆/二进制、在线激活、加密狗、绝对防破解、授权到期时间、按功能分级。
 - 反目标：不冻结 tensorflow/torch/numpy；不改 `importlib` 插件发现机制；不让现场无法看日志。
@@ -48,7 +48,7 @@
 
 ### 序列号与激活模型
 
-- **密钥**：RSA-2048 密钥对。私钥只在授权管理方生成器 `tools/license_tool.py` 持有，不进交付包、不进 git；
+- **密钥**：RSA-2048 密钥对。私钥只在授权人员生成器 `tools/license_tool.py` 持有，不进交付包、不进 git；
   公钥编进 `.pyd`。非对称保证提取公钥也签不了序列号。
 - **机器码**：`SHA256(磁盘卷序列号 + MAC 地址)` 的 base32 短串。取 `C:\` 卷序列号
   （`ctypes` 调 `GetVolumeInformationW`）和 `uuid.getnode()`，大写去分隔符后拼接哈希。
@@ -79,7 +79,7 @@
   Python 的 `.pyd` 加载优先级高于 `.py`，import 写法不变。
 - dev 包保留明文 `yyzj/license.py`，便于开发。
 
-### 授权管理方侧工具（不随包发布）
+### 授权人员侧工具（不随包发布）
 
 新增 `tools/`（加入 `package.py` 的 `ALWAYS_EXCLUDE`），含 `license_tool.py`：
 
@@ -89,7 +89,7 @@
 
 ### 现场流程
 
-- 首次：双击 `machine-code.bat` → 发给授权管理方 → `license_tool.py issue` → `run.py activate <序列号>`。
+- 首次：双击 `machine-code.bat` → 发给授权人员 → `license_tool.py issue` → `run.py activate <序列号>`。
 - 换硬件：机器码变，`activate` 提示机器码不符，重走上面流程。
 
 ### 打包改动

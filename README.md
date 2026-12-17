@@ -16,17 +16,18 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 
 ## 1. 运行方式
 
-**现场不安装 Python，也不安装 pixi。** Python 解释器与全部依赖已随项目放在 `.pixi/envs/default/` 里，
-把整个项目目录拷过去就能跑。
+**现场不需要另装 Python，但需要 pixi**：交付包不含 `.pixi/`，解压后执行 `pixi install`，按
+`pixi.toml`/`pixi.lock` 生成 `.pixi\envs\default\` 解释器与全部依赖；`.bat` 只调用这个解释器。
+开发机直接使用仓库自带的 `.pixi/`。
 
 ### 1.1 环境
 
 | 项       | 说明                                                                                                              |
 | -------- | ----------------------------------------------------------------------------------------------------------------- |
-| 解释器   | 项目自带 `.pixi/envs/default/python.exe`（Python 3.10.9，含 TensorFlow 2.20 / scikit-learn / FastAPI 等全部依赖） |
-| 体积     | 整个项目约 **2.3 GB**，其中 `.pixi/` 约 2.0 GB、`web/node_modules` 约 250 MB（可删）                              |
-| 操作系统 | Windows 10 / 11 64 位。运行库（MSVC vcruntime、UCRT）已随 `.pixi` 一并携带                                        |
-| Node.js  | **不需要**（除非开发/修改前端）。前端产物 `web/dist` 已随项目提供，打包脚本会原样带上                            |
+| 解释器   | `.pixi\envs\default\python.exe`（Python 3.10.9，含 TensorFlow 2.20 / scikit-learn / FastAPI 等全部依赖）。开发机随仓库已有；现场由 `pixi install` 生成 |
+| 交付包   | deploy 包约 12 MB（含单个 `.pyd` 与独立 `yyzj-machine-code.exe`），不含 `.pixi/` 与 `web/node_modules/`         |
+| 操作系统 | Windows 10 / 11 64 位。运行库（vcruntime、UCRT）随 pixi 生成的 Python 环境提供                                  |
+| Node.js  | 现场运行**不需要**；仅打包 deploy 包（会 `npm run build` 重建 `web/dist`，需要 Node/npm）或开发/修改前端时需要  |
 
 **只使用 `.pixi/envs/default/python.exe`**：`.bat` 直接调用它，找不到就报错退出，不会回退到系统 `python`。
 手工执行命令时请写完整路径：
@@ -35,7 +36,7 @@ OPC mock 是独立程序 `opcua_mock_server_40109.bat`（40109）或 `opcua_mock
 .pixi\envs\default\python.exe run.py check
 ```
 
-### 1.2 部署：复制目录
+### 1.2 部署：解压交付包
 
 1. 用 `build-packages.bat` 打出现场交付包（不含 `.pixi`）。
 2. 解压到现场机器，建议放在类似 `D:\yyzj\` 的英文短路径。
@@ -257,8 +258,8 @@ Node.js 要求 20.19+；`node_modules/` 可删除，首次重新安装即可。
 文本资源 gzip。因此 **重新构建后普通刷新即可生效，不需要强制刷新**；旧页面请求到已删除 chunk 时，
 路由会提示并自动刷新一次。
 
-> 打包脚本只负责收集 `web/dist`，不会自动构建。修改 `web/src` 后请先执行 `npm run build`，
-> 否则打出来的包仍是旧的前端产物。
+> 打 deploy 包时（`scripts\package.py deploy` / `build-packages.bat`）会自动执行 `npm run build` 重建
+> `web/dist`，打包机需要 Node/npm；单独调试前端时手动 `npm run build` 即可。
 
 #### 1.6.5 开发与现场部署对照
 
@@ -320,13 +321,13 @@ deploy 打包还会额外排除 `.venv/`、`.pytest_cache/`、`.reasonix/`、`.g
 `.code-review-graph/`，以及运行时生成的 `var/`、`config/`、`packages/`、本机 Agent 工具与工作流
 目录 `.claude/`、`.opencode/`、`.agents/`、`.comet/`、`.codex/`、`.dsh/`、`.omp/`、`.worktrees/`、
 `.superpowers/`，本机代码索引 `.codegraph/`，并跳过外部参考目录的符号链接。
-两种包都不含 `.pixi`。交付包把全部 `.py` 编成同目录 sourceless `.pyc`、删掉源码（`.bat` 入口同步改成
-`.pyc`），带预编译授权 `.pyd`、删掉明文 `license.py`，业务命令需要授权（由入口校验）；独立授权包只含
-单个 `yyzj-issuer.exe`，解压后双击 exe，粘贴机器码回车即可生成授权序列号（输出到屏幕并写 `serial.txt`），
-无需参数、无需安装 Python/pixi。
+两种包都不含 `.pixi`。交付包把根 `yyzj\` 目录（含 `license.py`、`algorithms\`）整个替换成包根单个 `.pyd`，
+其余 `.py` 编成同目录 sourceless `.pyc`（`.bat` 入口同步改成 `.pyc`），业务命令需要授权（由入口校验）；
+独立授权包只含单个 `yyzj-issuer.exe`，解压后双击 exe，粘贴机器码回车即可生成授权序列号
+（输出到屏幕并写 `serial.txt`），无需参数、无需安装 Python/pixi。
 现场/测试人员自建 Python 3.10（win64）环境即可，不需要 Cython/MSVC；
-其他 Python 版本与 `.pyc` 魔数及 `cp310-win_amd64` ABI 都不匹配。交付包内 `tests/` 也只剩 `.pyc`，
-`pytest` 收集不到测试，需在源码仓库跑 `run.py test`。
+其他 Python 版本与 `.pyc` 魔数及 `cp310-win_amd64` ABI 都不匹配。交付包不含 `tests\` 目录，
+需在源码仓库跑 `run.py test`。
 表中“配置”指 `pixi.toml`、`pixi.lock` 等随源码分发的项目配置文件；运行时生成的中心配置库在
 `config/` 目录下，不会随包交付。各算法子目录下的 `.pixi/` 是开发环境，两种包都不打包。
 

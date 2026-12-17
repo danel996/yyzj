@@ -14,7 +14,8 @@ import time
 import uuid
 from pathlib import Path
 
-# 构建时由 Cython 编译脚本注入；空串表示 dev 未启用授权校验。
+# 构建时由 Nuitka 脚本（tools/build_yYZJ_nuitka.py::inject_public_key）注入；
+# 空串表示 dev 未启用授权校验。
 PUBLIC_KEY_PEM = ""
 
 
@@ -22,7 +23,9 @@ class LicenseError(Exception):
     """授权失败。消息即现场提示文案。"""
 
 
-_ALLOWED_COMMANDS = ("check", "machine-code", "activate", "web-build", "test")
+# 免授权闸门的命令，与 run.py main() 的放行名单保持一致
+# （machine-code 已改为独立 yyzj-machine-code.exe，不再是 run.py 命令）。
+_ALLOWED_COMMANDS = ("check", "activate", "web-build", "test")
 _MACHINE_PREFIX = "YYZJ-MC-"
 _SERIAL_PREFIX = "YYZJ-"
 

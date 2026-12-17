@@ -6,7 +6,7 @@
 deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/、
          docs/ 中除现场人员.md、现场与Mock运行.md外的全部文档、所有
          node_modules/、web/ 下除 dist/ 外的全部与 dist 下 *.gz、scripts/accept_*.py /
-         split_*.py / package.py / build_packages.py / machine_code.py、根 build-packages.bat 与
+         split_*.py / package.py / build_packages.py / git_package.py / machine_code.py、根 build-packages.bat / git-package.bat 与
          requirements.txt、datas 中的原始总表（仅保留历史表与 mock 回放表）、
          根 tools/ 与 issuer/、整个 algorithms/；recognizers/ 裁到最小文件集。
          Nuitka 单 pyd 从 build/nuitka-yyzj/ 复制到包根，yyzj/ 整个丢弃，pyd 与

@@ -7,7 +7,7 @@ platforms = ["win-64"]
 version = "0.1.0"
 
 [tasks]
-# 全部任务都走 run.py，与现场不装 pixi 时的启动方式保持一致。
+# 全部任务都走 run.py，与现场双击 .bat 的启动方式保持一致。
 # 等价的原命令见 README.md「运行方式」。
 # 用 40109 历史数据训练初始模型 v0001
 bootstrap = "python run.py bootstrap"

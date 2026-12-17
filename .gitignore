@@ -22,13 +22,12 @@ var/
 packages/
 # 日志
 *.log
-# 厂商授权私钥/公钥与 Cython 中间产物（不入库、不随包发）
-tools/private.pem
+# 厂商授权私钥/公钥与中间产物（不入库、不随包发）
+issuer/private.pem
 license.c
 build/
-# 公钥与预编译 .pyd 随仓库分发，其他开发者无需 Cython/MSVC 即可打包、签发
-!tools/public.pem
-!tools/license*.pyd
+# 签发公钥随仓库分发，其他开发者即可编译 .pyd；私钥不入库
+!issuer/public.pem
 
 # 算法包独立开发环境（algorithms/rf_lstm/.pixi 等，约 GB 级，设备本地重建）
 algorithms/*/.pixi/
@@ -89,5 +88,7 @@ config/
 .agents/
 .comet/
 openspec/
+.superpowers/
+.workbuddy/
 # 这些必须放在 Comet 托管块之后：块内 !/.comet/ 与 !/.comet/config.yaml 是反向放行，
 # 放在块前会被覆盖，导致 .comet/config.yaml 仍被跟踪。

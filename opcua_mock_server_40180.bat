@@ -23,7 +23,7 @@ if not exist "%PY%" (
   exit /b 1
 )
 set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%"
-"%PY%" -m yyzj.ingest.mock_opcua_40180 %*
+"%PY%" -c "import sys;sys.argv[0]='mock40180';from yyzj.ingest.mock_opcua_40180 import main;sys.exit(main())" %*
 echo.
 echo OPC UA mock 40180 stopped.
 pause

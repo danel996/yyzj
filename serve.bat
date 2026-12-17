@@ -11,7 +11,7 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%"
+set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%" & set "PYTHONPATH=%CD%;%PYTHONPATH%"
 rem Run through scripts\launch.py. Python stays in the foreground of THIS console;
 rem the launcher's job object kills the whole tree if Ctrl+C is followed by cmd's
 rem "Terminate batch job" or the console window is closed. Never use "start /b":

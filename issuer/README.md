@@ -27,8 +27,8 @@
 独立授权包只含 exe；下面的脚本都在源码仓库 `issuer/` 内，供开发人员生成/轮换密钥与源码授权使用：
 
 ```bat
-rem 首次或密钥轮换时生成密钥对（覆盖 private.pem / public.pem）
-issuer\license-tool.bat keygen
+rem 首次或密钥轮换时生成密钥对（覆盖 private.pem / public.pem；可直接双击运行）
+issuer\keygen.bat
 
 rem 从离线介质导入已有私钥（核对与 public.pem 成对）
 issuer\private-key.bat import <private.pem 路径>

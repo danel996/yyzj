@@ -24,7 +24,7 @@ PLACEHOLDER = 'PUBLIC_KEY_PEM = ""'
 def inject_public_key(source: Path, pem_path: Path) -> None:
     """把公钥注入授权模块源码的 PUBLIC_KEY_PEM 占位符。"""
     if not pem_path.is_file():
-        raise RuntimeError(f"缺少 {pem_path}，请先运行 issuer\\license-tool.bat keygen")
+        raise RuntimeError(f"缺少 {pem_path}，请先运行 issuer\\keygen.bat")
     text = source.read_text(encoding="utf-8")
     if PLACEHOLDER not in text:
         raise RuntimeError("license.py 中没有 PUBLIC_KEY_PEM 占位，无法注入")
@@ -42,7 +42,7 @@ def main() -> int:
         return 2
     pem = ROOT / "issuer" / "public.pem"
     if not pem.is_file():
-        print(f"× 缺少 {pem}，请先运行 issuer\\license-tool.bat keygen")
+        print(f"× 缺少 {pem}，请先运行 issuer\\keygen.bat")
         return 2
 
     work = Path(tempfile.mkdtemp(prefix="yyzj-nuitka-src-"))

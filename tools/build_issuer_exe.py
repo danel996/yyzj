@@ -30,7 +30,7 @@ EXE = OUT_DIR / "yyzj-issuer.exe"
 def _check_pair() -> int:
     """核对 private.pem 与 public.pem 成对；不匹配拒绝编译。"""
     if not PRIVATE_KEY.is_file():
-        print(f"× 缺少私钥 {PRIVATE_KEY}，请先在开发机执行 issuer\\license-tool.bat keygen")
+        print(f"× 缺少私钥 {PRIVATE_KEY}，请先在开发机执行 issuer\\keygen.bat")
         return 2
     if not PUBLIC_KEY.is_file():
         print(f"× 缺少公钥 {PUBLIC_KEY}")

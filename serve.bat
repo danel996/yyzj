@@ -12,12 +12,6 @@ if not exist "%PY%" (
   pause
   exit /b 1
 )
-if not exist "%PYW%" (
-  echo [ERROR] GUI interpreter not found: %PYW%
-  echo         Run pixi install in this folder to create the Python 3.10 environment.
-  pause
-  exit /b 1
-)
 set "PATH=%CD%\.pixi\envs\default;%CD%\.pixi\envs\default\Library\bin;%PATH%" & set "PYTHONPATH=%CD%;%PYTHONPATH%"
 rem Tray host runs under pythonw.exe (no console). cmd must use `start` here:
 rem a GUI exe launched directly keeps this batch window alive until it exits.

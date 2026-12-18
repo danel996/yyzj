@@ -23,13 +23,13 @@
 
 ## 约束
 
-- 只用标准库；deploy 包靠 `pixi install` 提供 `pythonw.exe`。
+- 只用标准库；deploy 包直接启动 `yyzj-tray.exe`，不依赖 `pythonw.exe` 路径。
 - deploy 包中 `scripts/*.py` 会被编译成 `.pyc`，`scripts/package.py` 的 `rewrite_bat_entries` 需认识新入口。
 
 ## 改动文件
 
 - 新增 `scripts/serve_tray.py`
 - 修改 `serve.bat`
-- 新增 `tools/build_tray_exe.py`、`tools/build-yyzj-tray.bat`
+- 新增 `tools/build_tray_exe.py`（由 `build-packages.bat` 调用，无单独 bat）
 - 修改 `scripts/package.py`（`entries` 增加 `scripts\serve_tray.py`；deploy 复制 `yyzj-tray.exe`）
 - 修改 `scripts/build_packages.py`（构建链加入托盘 exe）

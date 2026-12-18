@@ -78,11 +78,8 @@ def test_package_installs_tray_exe():
     assert "install_tray_exe(stage)" in text
 
 
-def test_deploy_scripts_launch_bundled_exe(tmp_path):
+def test_deploy_bat_launches_bundled_exe(tmp_path):
     bat = tmp_path / "serve.bat"
-    vbs = tmp_path / "serve.vbs"
     bat.write_text('start "" "%PYW%" scripts\\serve_tray.py %*\n', encoding="utf-8")
-    vbs.write_text('cmd = Q(pyw) & " " & Q(entry)\n', encoding="utf-8")
     package.rewrite_bat_entries(tmp_path)
     assert 'start "" "%~dp0yyzj-tray.exe" %*' in bat.read_text(encoding="utf-8")
-    assert 'cmd = Q(root & "\\yyzj-tray.exe")' in vbs.read_text(encoding="utf-8")

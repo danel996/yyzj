@@ -208,8 +208,8 @@ def install_tray_exe(stage: Path) -> None:
     exe = ROOT / "build" / "tray-exe" / TRAY_EXE
     if not exe.is_file():
         raise RuntimeError(
-            f"缺少托盘启动器 exe {exe}；请先运行 tools\\build-yyzj-tray.bat"
-            "（直接双击 build-packages.bat 会自动编译并打包）"
+            f"缺少托盘启动器 exe {exe}；请先双击 build-packages.bat"
+            "（自动编译并打包）"
         )
     shutil.copy2(exe, stage / exe.name)
 
@@ -239,9 +239,9 @@ def compile_sources_to_pyc(stage: Path) -> None:
 
 
 def rewrite_bat_entries(stage: Path) -> None:
-    """deploy：bat/vbs 的 .py 入口改成 .pyc；托盘入口改用包根 yyzj-tray.exe。"""
+    """deploy：bat 的 .py 入口改成 .pyc；托盘入口改用包根 yyzj-tray.exe。"""
     entries = ("scripts\\launch.py", "scripts\\serve_tray.py", "run.py")
-    for bat in sorted([*stage.rglob("*.bat"), *stage.rglob("*.vbs")]):
+    for bat in sorted(stage.rglob("*.bat")):
         text = bat.read_text(encoding="utf-8", errors="replace")
         new = text
         for entry in entries:
@@ -250,11 +250,6 @@ def rewrite_bat_entries(stage: Path) -> None:
             new = new.replace(
                 'start "" "%PYW%" scripts\\serve_tray.pyc %*',
                 'start "" "%~dp0' + TRAY_EXE + '" %*',
-            )
-        elif bat.name.lower() == "serve.vbs":
-            new = new.replace(
-                'cmd = Q(pyw) & " " & Q(entry)',
-                'cmd = Q(root & "\\' + TRAY_EXE + '")',
             )
         if new != text:
             bat.write_text(new, encoding="utf-8")

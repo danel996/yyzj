@@ -201,6 +201,17 @@ def install_machine_code_exe(stage: Path) -> None:
     shutil.copy2(exe, stage / exe.name)
 
 
+def install_tray_exe(stage: Path) -> None:
+    """deploy：把托盘启动器 exe 放到包根，现场双击即可启动，不依赖 bat/pythonw 路径。"""
+    exe = ROOT / "build" / "tray-exe" / "yyzj-tray.exe"
+    if not exe.is_file():
+        raise RuntimeError(
+            f"缺少托盘启动器 exe {exe}；请先运行 tools\\build-yyzj-tray.bat"
+            "（直接双击 build-packages.bat 会自动编译并打包）"
+        )
+    shutil.copy2(exe, stage / exe.name)
+
+
 def _is_recognizer_marker(src: Path, stage: Path) -> bool:
     """识别器目录里的 plugin.py/train.py 必须留物理文件：发现/可训练判定靠 is_file()。
 
@@ -227,8 +238,8 @@ def compile_sources_to_pyc(stage: Path) -> None:
 
 def rewrite_bat_entries(stage: Path) -> None:
     """deploy：bat 调用的 .py 入口改成 .pyc，配合源码删除。"""
-    entries = ("scripts\\launch.py", "run.py")
-    for bat in sorted(stage.rglob("*.bat")):
+    entries = ("scripts\\launch.py", "scripts\\serve_tray.py", "run.py")
+    for bat in sorted([*stage.rglob("*.bat"), *stage.rglob("*.vbs")]):
         text = bat.read_text(encoding="utf-8", errors="replace")
         new = text
         for entry in entries:
@@ -297,6 +308,7 @@ def build(mode: str, dry_run: bool = False) -> Path:
         if mode == "deploy":
             install_nuitka_pyd(stage)
             install_machine_code_exe(stage)
+            install_tray_exe(stage)
             compile_sources_to_pyc(stage)
             rewrite_bat_entries(stage)
         out_dir.mkdir(parents=True, exist_ok=True)

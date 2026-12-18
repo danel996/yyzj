@@ -4,16 +4,17 @@
 用法：
     python scripts/build_packages.py [--reuse-exe]
 
-默认强制重编 Nuitka pyd 和两个 exe（授权 exe 内嵌当前 issuer/private.pem）；
+默认强制重编 Nuitka pyd 和三个 exe（授权 exe 内嵌当前 issuer/private.pem）；
 --reuse-exe 在 exe 已是最新时跳过重编，节省时间。
 
 步骤：
     1. tools/build-yYZJ_nuitka.bat      编译 build/nuitka-yyzj/yyzj.cp310-win_amd64.pyd
     2. tools/verify_deploy_gate.py      确认 pyd 内的授权闸门生效
     3. tools/build_machine_code_exe.py  编译 build/machine-code-exe/yyzj-machine-code.exe
-    4. tools/build_issuer_exe.py        编译 build/issuer-exe/yyzj-issuer.exe（内嵌私钥）
-    5. scripts/package.py deploy        打 packages/deploy-yyzj-*.zip
-    6. scripts/package.py issuer        打 packages/issuer-yyzj-*.zip
+    4. tools/build_tray_exe.py          编译 build/tray-exe/yyzj-tray.exe（无控制台托盘）
+    5. tools/build_issuer_exe.py        编译 build/issuer-exe/yyzj-issuer.exe（内嵌私钥）
+    6. scripts/package.py deploy        打 packages/deploy-yyzj-*.zip
+    7. scripts/package.py issuer        打 packages/issuer-yyzj-*.zip
 
 输出：两个 zip 的路径、大小、SHA256 与内容摘要。
 """
@@ -32,7 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts import package
-from tools import build_issuer_exe, build_machine_code_exe
+from tools import build_issuer_exe, build_machine_code_exe, build_tray_exe
 
 
 def _section(title: str) -> None:
@@ -50,12 +51,12 @@ def _run(cmd: list[str], extra_env: dict[str, str] | None = None) -> int:
 
 
 def _check_keys() -> int:
-    _section("0/6 检查授权密钥")
+    _section("0/7 检查授权密钥")
     return build_issuer_exe._check_pair()
 
 
 def _build_pyd() -> int:
-    _section("1/6 编译 Nuitka 单 pyd")
+    _section("1/7 编译 Nuitka 单 pyd")
     script = ROOT / "tools" / "build_yYZJ_nuitka.py"
     if not script.is_file():
         print(f"× 缺少 {script}")
@@ -69,7 +70,7 @@ def _build_pyd() -> int:
 
 
 def _verify_gate() -> int:
-    _section("2/6 校验 deploy 授权闸门")
+    _section("2/7 校验 deploy 授权闸门")
     script = ROOT / "tools" / "verify_deploy_gate.py"
     if not script.is_file():
         print(f"× 缺少 {script}")
@@ -106,25 +107,31 @@ def build_all(force_exe: bool = True) -> int:
     if rc != 0:
         return rc
 
-    _section("3/6 编译机器码 exe")
+    _section("3/7 编译机器码 exe")
     rc = build_machine_code_exe.build(force=force_exe)
     if rc != 0:
         print(f"× 机器码 exe 编译失败（exit {rc}）")
         return rc
 
-    _section("4/6 编译授权 exe")
+    _section("4/7 编译托盘启动器 exe")
+    rc = build_tray_exe.build(force=force_exe)
+    if rc != 0:
+        print(f"× 托盘启动器 exe 编译失败（exit {rc}）")
+        return rc
+
+    _section("5/7 编译授权 exe")
     rc = build_issuer_exe.build(force=force_exe)
     if rc != 0:
         print(f"× 授权 exe 编译失败（exit {rc}）")
         return rc
 
-    _section("5/6 打现场交付包（deploy）")
+    _section("6/7 打现场交付包（deploy）")
     deploy_out = package.build("deploy")
     if not deploy_out.is_file():
         print(f"× 未找到交付包 {deploy_out}")
         return 1
 
-    _section("6/6 打独立授权包（issuer）")
+    _section("7/7 打独立授权包（issuer）")
     issuer_out = package.build("issuer")
     if not issuer_out.is_file():
         print(f"× 未找到授权包 {issuer_out}")
@@ -140,7 +147,7 @@ def build_all(force_exe: bool = True) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="一键编译 pyd、机器码 exe、授权 exe 并打包 deploy/issuer")
     parser.add_argument("--reuse-exe", action="store_true",
-                        help="机器码 exe 与授权 exe 已是最新时跳过重编（默认强制重编）")
+                        help="机器码、托盘、授权三个 exe 已是最新时跳过重编（默认强制重编）")
     args = parser.parse_args(argv)
     return build_all(force_exe=not args.reuse_exe)
 

@@ -219,7 +219,10 @@ class ProcessSupervisor:
         self.status()          # 先把已退出的旧子进程记为 failed、中断它的任务
         return self._spawn(
             "trainer", "",
-            [sys.executable, "-m", "yyzj.trainer", "daemon", "--config-db", str(self.store.path)],
+            [sys.executable, "-c",
+             "import sys; sys.argv[0]='yyzj-trainer'; "
+             "from yyzj.trainer.__main__ import main; sys.exit(main())",
+             "daemon", "--config-db", str(self.store.path)],
             "trainer-child.log",
         )
 

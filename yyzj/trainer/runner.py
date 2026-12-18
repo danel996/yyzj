@@ -261,7 +261,10 @@ def _run_one(store, cfg: Config, job: dict, task: dict, limiter: SlotLimiter, *,
         except OSError:
             pass
         argv = [
-            sys.executable, "-m", "yyzj.trainer", "worker",
+            sys.executable, "-c",
+            "import sys; sys.argv[0]='yyzj-trainer'; "
+            "from yyzj.trainer.__main__ import main; sys.exit(main())",
+            "worker",
             "--config-db", str(store.path),
             "--job", str(job_id),
             "--face", str(cfg.face.id),

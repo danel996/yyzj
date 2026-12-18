@@ -195,3 +195,12 @@ def test_auto_enqueue_batches_all_due_algorithms(tmp_path):
     assert {t["algorithm"] for t in algorithms} == {"RF_LSTM", "LightGBM"}
     assert all(t["mode"] == "finetune" for t in algorithms)
 
+
+def test_trainer_children_avoid_python_m():
+    """Nuitka pyd loader has no get_code(); python -m yyzj.trainer dies in deploy."""
+    for rel in ("yyzj/trainer/runner.py", "yyzj/server/processes.py"):
+        text = (Path(__file__).resolve().parent.parent / rel).read_text(encoding="utf-8")
+        assert '"-m", "yyzj.trainer"' not in text
+        assert '"-c",' in text
+        assert "from yyzj.trainer.__main__ import main" in text
+

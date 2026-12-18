@@ -70,10 +70,13 @@ def option_value(args: list[str], name: str) -> str | None:
 
 def child_command(args: list[str]) -> list[str]:
     """与 serve.bat 原来的调用逐字一致；%* 对应这里的 args。"""
+    # deploy 包把 run.py 编成 run.pyc 并删掉源码，托盘 exe 是编译产物，
+    # 无法靠 bat 改写，必须在运行时按 ROOT 实际文件挑入口。
+    run = "run.py" if (ROOT / "run.py").is_file() else "run.pyc"
     return [
         str(PYTHON), str(LAUNCH),
         "--restart-exit-code", "75", "--max-restarts", "5", "--restart-delay", "2",
-        "--", "run.py", "serve", *args,
+        "--", run, "serve", *args,
     ]
 
 

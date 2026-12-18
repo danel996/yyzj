@@ -14,6 +14,13 @@ def test_child_command():
     assert cmd[11:] == ["--port", "8001"]
 
 
+def test_child_command_deploy_pyc(monkeypatch, tmp_path):
+    monkeypatch.setattr(tray, "ROOT", tmp_path)
+    (tmp_path / "run.pyc").touch()
+    cmd = tray.child_command([])
+    assert cmd[9] == "run.pyc"
+
+
 def test_option_value():
     assert tray.option_value(["--port", "8001"], "--port") == "8001"
     assert tray.option_value(["--port=8002"], "--port") == "8002"

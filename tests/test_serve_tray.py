@@ -40,6 +40,85 @@ def test_restart_stops_before_start(monkeypatch):
     assert calls == ["stop", "start"]
 
 
+def test_stop_child_signals_event_and_waits(monkeypatch):
+    """退出/重启先点亮事件，让 launch.py 走 finally；不直接 TerminateProcess。"""
+    app = tray.TrayApp([])
+    calls = []
+    monkeypatch.setattr(tray.kernel32, "SetEvent", lambda h: calls.append("set") or True)
+    app.stop_event = 1
+
+    class FakeChild:
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            return 0
+
+        def terminate(self):
+            calls.append("terminate")
+
+        def kill(self):
+            calls.append("kill")
+
+    app.child = FakeChild()
+    app.stop_child()
+    assert calls[0] == "set"
+    assert ("wait", 5) in calls
+    assert "terminate" not in calls
+    assert "kill" not in calls
+
+
+def test_stop_child_terminates_on_timeout(monkeypatch):
+    app = tray.TrayApp([])
+    calls = []
+    monkeypatch.setattr(tray.kernel32, "SetEvent", lambda h: True)
+    app.stop_event = 1
+
+    state = {"first_wait": True}
+
+    class FakeChild:
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            calls.append(("wait", timeout))
+            if state["first_wait"]:
+                state["first_wait"] = False
+                raise tray.subprocess.TimeoutExpired("launch.py", timeout)
+            return 0
+
+        def terminate(self):
+            calls.append("terminate")
+
+        def kill(self):
+            calls.append("kill")
+
+    app.child = FakeChild()
+    app.stop_child()
+    assert "terminate" in calls
+
+
+def test_start_child_passes_stop_event(monkeypatch, tmp_path):
+    seen = {}
+    app = tray.TrayApp([])
+    app.stop_event = 1
+    app.stop_event_name = "Local\\yyzj-test-stop"
+    monkeypatch.setattr(tray, "CONSOLE_LOG", tmp_path / "serve.log")
+    monkeypatch.setattr(tray.kernel32, "ResetEvent", lambda h: seen.setdefault("reset", h))
+
+    class FakePopen:
+        def __init__(self, cmd, **kw):
+            seen["cmd"] = cmd
+            seen["env"] = kw["env"]
+
+    monkeypatch.setattr(tray.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(app, "set_tip", lambda text: None)
+    app.start_child()
+    assert seen["env"]["YYZJ_STOP_EVENT"] == "Local\\yyzj-test-stop"
+    assert "reset" in seen
+
+
 def test_no_auto_respawn_on_exit_75(monkeypatch):
     app = tray.TrayApp([])
     started = []

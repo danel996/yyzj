@@ -89,6 +89,8 @@ if os.name == "nt":
     kernel32.CloseHandle.restype = wintypes.BOOL
     kernel32.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wintypes.BOOL]
     kernel32.SetConsoleCtrlHandler.restype = wintypes.BOOL
+    kernel32.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.OpenEventW.restype = wintypes.HANDLE
 
 
 def _enable_ctrl_c() -> None:
@@ -146,6 +148,22 @@ def _parent_gone(handle) -> bool:
     return bool(handle) and kernel32.WaitForSingleObject(handle, 0) == WAIT_OBJECT_0
 
 
+# 托盘宿主退出/重启前点亮此事件，让本进程走正常 finally 结束子进程。
+# 直接 TerminateProcess 不执行 finally；Job 创建/分配失败时那样会留下 python.exe 孤儿。
+_STOP_EVENT = None
+
+
+def _open_stop_event():
+    name = os.environ.get("YYZJ_STOP_EVENT")
+    if os.name != "nt" or not name:
+        return None
+    return kernel32.OpenEventW(SYNCHRONIZE, False, name)
+
+
+def _stop_requested() -> bool:
+    return bool(_STOP_EVENT) and kernel32.WaitForSingleObject(_STOP_EVENT, 0) == WAIT_OBJECT_0
+
+
 def _terminate(job, child) -> None:
     if job:
         kernel32.TerminateJobObject(job, KILL_EXIT_CODE)
@@ -160,6 +178,9 @@ def _wait_windows(child, job, parent) -> int:
         rc = child.poll()
         if rc is not None:
             return rc
+        if _stop_requested():
+            _terminate(job, child)
+            return child.wait()
         if _parent_gone(parent):
             _terminate(job, child)
             return child.wait()
@@ -207,6 +228,7 @@ def _parse_args(argv: list[str]) -> tuple[int | None, int, float, list[str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    global _STOP_EVENT
     restart_code, max_restarts, delay, args = _parse_args(
         list(sys.argv[1:] if argv is None else argv))
     if not args:
@@ -229,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 130
 
     _enable_ctrl_c()
+    _STOP_EVENT = _open_stop_event()
     job = _create_job()
     parent = _open_parent()
     child = subprocess.Popen([sys.executable, *args], cwd=ROOT)
@@ -271,6 +294,9 @@ def main(argv: list[str] | None = None) -> int:
                 child.wait()
         if parent:
             kernel32.CloseHandle(parent)
+        if _STOP_EVENT:
+            kernel32.CloseHandle(_STOP_EVENT)
+            _STOP_EVENT = None
 
 
 if __name__ == "__main__":

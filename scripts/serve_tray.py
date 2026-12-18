@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import uuid
 import webbrowser
 from ctypes import wintypes
 from pathlib import Path
@@ -196,6 +197,15 @@ if os.name == "nt":
     kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
     kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
     kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CreateEventW.argtypes = [
+        wintypes.LPVOID, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel32.CreateEventW.restype = wintypes.HANDLE
+    kernel32.SetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.SetEvent.restype = wintypes.BOOL
+    kernel32.ResetEvent.argtypes = [wintypes.HANDLE]
+    kernel32.ResetEvent.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
 
 
 def _last_error() -> int:
@@ -261,6 +271,13 @@ class TrayApp:
         self.hicon = None
         self.taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
         self.notified = False
+        # launch.py 监听此事件：点亮后它走正常 finally 结束整棵进程树。
+        # 不能用 TerminateProcess 代替——那会跳过 finally，Job 失效时留下 python.exe 孤儿。
+        self.stop_event_name = f"Local\\yyzj-tray-stop-{uuid.uuid4().hex}"
+        self.stop_event = (
+            kernel32.CreateEventW(None, True, False, self.stop_event_name)
+            if os.name == "nt" else None
+        )
 
     def _log_line(self, text: str) -> None:
         try:
@@ -274,6 +291,9 @@ class TrayApp:
         CONSOLE_LOG.parent.mkdir(parents=True, exist_ok=True)
         self.log = CONSOLE_LOG.open("a", encoding="utf-8", buffering=1)
         env = {**os.environ, "YYZJ_NO_CONSOLE_LOG": "1"}
+        if self.stop_event:
+            kernel32.ResetEvent(self.stop_event)
+            env["YYZJ_STOP_EVENT"] = self.stop_event_name
         kwargs = {}
         if os.name == "nt":
             # Nuitka onefile 宿主会让孩子拿到控制台；显式禁止，避免黑窗复现。
@@ -289,12 +309,17 @@ class TrayApp:
         child = self.child
         self.child = None
         if child is not None and child.poll() is None:
-            child.terminate()
+            if self.stop_event:
+                kernel32.SetEvent(self.stop_event)
             try:
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+                child.terminate()
+                try:
+                    child.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
         if self.log is not None:
             self.log.close()
             self.log = None

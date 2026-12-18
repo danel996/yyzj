@@ -12,7 +12,8 @@ deploy : 现场交付包。排除 .pixi/、.git*、根 README/元文档、tests/
          Nuitka 单 pyd 从 build/nuitka-yyzj/ 复制到包根，yyzj/ 整个丢弃，pyd 与
          integrity_manifest.json 同级放在包根；独立机器码 exe 从 build/machine-code-exe/
          复制到包根（不依赖 Python/pixi）；其余 .py 编成 sourceless .pyc 并改写 .bat
-         入口。打 deploy 前须先运行 tools\build-yyzj-nuitka.bat 与 tools\build-machine-code-exe.bat；
+         入口，托盘入口改为包根的 yyzj-tray.exe（不依赖 pythonw 路径）。打 deploy 前须先运行
+         tools\build-yyzj-nuitka.bat 与 tools\build-machine-code-exe.bat；
          授权闸门保持启用。
 issuer : 独立授权包。只打 build/issuer-exe/yyzj-issuer.exe（Nuitka 单文件，
          私钥编译时内嵌；zip 内无 bat、无脚本、无 pem、无业务代码、无 .pyd），
@@ -60,6 +61,7 @@ DEPLOY_ROOT_EXCLUDE_FILES = {"todo.md", "claude.md", "changelog.md", "agents.md"
 DEPLOY_SCRIPT_PREFIXES = ("accept_", "split_")
 # 开发/打包专用脚本不进 deploy（launch.py 现场运行必需，保留；machine_code.py 已编进独立 exe）。
 DEPLOY_SCRIPT_EXCLUDE = {"package.py", "build_packages.py", "git_package.py", "machine_code.py"}
+TRAY_EXE = "yyzj-tray.exe"
 # datas 里仅作拆分生成源的原始总表不进现场包；历史表与 mock 回放表保留。
 DEPLOY_DATAS_EXCLUDE = {"40108工作面矿压数据_左前立柱.xlsx",
                         "40109总推进距离矿压数据.xlsx"}
@@ -203,7 +205,7 @@ def install_machine_code_exe(stage: Path) -> None:
 
 def install_tray_exe(stage: Path) -> None:
     """deploy：把托盘启动器 exe 放到包根，现场双击即可启动，不依赖 bat/pythonw 路径。"""
-    exe = ROOT / "build" / "tray-exe" / "yyzj-tray.exe"
+    exe = ROOT / "build" / "tray-exe" / TRAY_EXE
     if not exe.is_file():
         raise RuntimeError(
             f"缺少托盘启动器 exe {exe}；请先运行 tools\\build-yyzj-tray.bat"
@@ -237,13 +239,23 @@ def compile_sources_to_pyc(stage: Path) -> None:
 
 
 def rewrite_bat_entries(stage: Path) -> None:
-    """deploy：bat 调用的 .py 入口改成 .pyc，配合源码删除。"""
+    """deploy：bat/vbs 的 .py 入口改成 .pyc；托盘入口改用包根 yyzj-tray.exe。"""
     entries = ("scripts\\launch.py", "scripts\\serve_tray.py", "run.py")
     for bat in sorted([*stage.rglob("*.bat"), *stage.rglob("*.vbs")]):
         text = bat.read_text(encoding="utf-8", errors="replace")
         new = text
         for entry in entries:
             new = new.replace(entry, entry + "c")
+        if bat.name.lower() == "serve.bat":
+            new = new.replace(
+                'start "" "%PYW%" scripts\\serve_tray.pyc %*',
+                'start "" "%~dp0' + TRAY_EXE + '" %*',
+            )
+        elif bat.name.lower() == "serve.vbs":
+            new = new.replace(
+                'cmd = Q(pyw) & " " & Q(entry)',
+                'cmd = Q(root & "\\' + TRAY_EXE + '")',
+            )
         if new != text:
             bat.write_text(new, encoding="utf-8")
 
